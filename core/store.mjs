@@ -45,8 +45,10 @@ export const prGateView = (state, w) => ({ ...w, support: supportOf(state, w.id)
 export function derivedCtx(state, id, { prState = () => null, owner } = {}) {
   const rec = d => state.work[d];
   const w = rec(id), keys = new Set([w?.source?.key, ...(w?.aliases || [])].filter(Boolean));
+  const open = Object.entries(state.questions).filter(([, q]) => q.status === 'open' && (q.work === id || keys.has(q.item)));
   return {
-    openQuestions: Object.values(state.questions).filter(q => q.status === 'open' && (q.work === id || keys.has(q.item))).length,
+    openQuestions: open.length,
+    openQuestionIds: open.map(([k]) => k),
     openDeps: (rec(id)?.deps || []).filter(d => !W.SATISFIES_DEPS.includes(rec(d)?.phase)),
     samePr: samePrHolds(state, w),
     depPhase: d => rec(d)?.phase,

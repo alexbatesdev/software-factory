@@ -195,3 +195,20 @@ test('a fixes request received mid-round is not pending once that round finishes
  const a = w.assignments.at(-1); a.history.push({ status: 'started', at: '2026-11-18T16:54:00Z', by: 's' }); a.status = 'done';
  assert.ok(W.stranded(w, '2026-11-18T17:30:00Z'), 'the round it was folded into is done and the feedback is still open');
 });
+
+test('a no-change fixes round whose only open finding is held on an open question asks for no new fixes round; once answered, it does (W-657: W-77 F52 on TB-272)', () => {
+ const later = { ...ctx, now: '2026-11-22T00:00:00Z', openQuestionIds: ['TB-272'] };
+ let w = ev(ready(), { type: 'discovery', inScope: true, text: 'row cost leaks the seeded date' }, later);
+ const F = w.findings.at(-1).id;
+ assert.throws(() => ev(w, { type: 'finding', findingId: F, status: 'held', waitingOn: 'TB-9', note: 'x' }, later), /open question/);
+ w = ev(w, { type: 'finding', findingId: F, status: 'held', waitingOn: 'TB-272', note: 'full-window cost for non-readers, per TB-272' }, later);
+ assert.equal(w.findings.at(-1).status, 'open', 'still open: the gate keeps refusing it');
+ w.requests.at(-1).ack = { by: 'sup', outcome: 'received', at: later.now };
+ const before = w.requests.length;
+ const x = ev(assign(w), done, later);
+ assert.equal(x.phase, 'fixes');
+ assert.equal(x.requests.length, before, 'no fixes request while TB-272 is open');
+ const y = ev(assign(w), done, { ...later, openQuestionIds: [] });
+ assert.equal(y.requests.at(-1).type, 'fixes', 'answered: the finding asks for its round again');
+ assert.ok(y.requests.length > before);
+});

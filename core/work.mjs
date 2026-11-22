@@ -467,9 +467,16 @@ export function applyEvent(work, e, ctx) {
       break;
     case 'finding': {
       const f = w.findings.find(x => x.id === e.findingId) || fail(`No finding ${e.findingId}.`);
-      if (!['resolved', 'accepted', 'open'].includes(e.status)) fail('A finding is open, resolved or accepted.');
+      if (!['resolved', 'accepted', 'open', 'held'].includes(e.status)) fail('A finding is open, resolved, accepted or held.');
       if (e.status === 'accepted' && !e.note) fail('Accepting a finding without fixing it needs a note saying why.');
-      Object.assign(f, { status: e.status, note: e.note || null, at: ctx.now });
+      if (e.status === 'held') {
+        // W-657: a held finding stays open (the gate still refuses it) but asks for no fixes round while its question is open.
+        if (!(ctx.openQuestionIds || []).includes(e.waitingOn)) fail(`A held finding waits on an open question on ${w.id}; ${e.waitingOn || '(none)'} isn't one.`);
+        Object.assign(f, { status: 'open', heldOn: e.waitingOn, note: e.note || null, at: ctx.now });
+        note(w, ctx, `Finding ${f.id} held on ${e.waitingOn}: ${e.note}. No fixes round is requested for it until that is answered.`);
+        break;
+      }
+      Object.assign(f, { status: e.status, note: e.note || null, at: ctx.now }); delete f.heldOn;
       note(w, ctx, `Finding ${f.id} ${e.status}${e.note ? `: ${e.note}` : ''}.`);
       break;
     }
@@ -1089,6 +1096,8 @@ const WITHDRAW_CANCELLED_FROM = '2026-11-09T22:00:00.000Z';
 const FEEDBACK_ANY_HEAD_FROM = '2026-11-09T20:00:00.000Z';
 const HEAL_WAIVER_FROM = '2026-11-06T21:18:00.000Z';
 const DECLINE_SETTLES_FROM = '2026-11-06T20:38:00.000Z';
+/** Open findings that wait on a question still open on the record (W-657). */
+const heldFindings = (w, ctx) => w.findings.filter(f => f.status === 'open' && f.heldOn && (ctx.openQuestionIds || []).includes(f.heldOn));
 /** Fixes with nothing pending strands a record: queue the request unless one is already open for this head. */
 function requestFixes(w, ctx) {
   if (w.requests.some(r => r.type === 'fixes' && !r.ack && sameSha(r.head, w.head))) return;
@@ -1124,7 +1133,12 @@ function finishNoChangeProbe(w, a, ctx) {
     const waived = ctx.now < REVIEW_CAP_FROM && (w.internalReviewWaivers || []).some(x => sameSha(x.head, w.head) && x.prUrl === w.links?.pr);
     if (baseline.phase === 'awaiting_human_approval' && normalize({ ...w, phase: 'awaiting_human_approval' }, ctx).phase === 'awaiting_human_approval' && remote.isDraft === false && !open) w.phase = 'awaiting_human_approval';
     else if (!open && remote.isDraft === false && (waived || gate(w, ctx).ok)) enterApprovalWait(w, ctx, `no-change ${a.id} at ${remote.head}`);
-    else if (open) { w.phase = 'fixes'; w.approvalWait = null; if (ctx.now >= FINDINGS_FOLLOW_HEAD_FROM) requestFixes(w, ctx); }
+    else if (open) {
+      w.phase = 'fixes'; w.approvalWait = null;
+      const held = heldFindings(w, ctx);
+      if (held.length && held.length === w.findings.filter(f => f.status === 'open').length) note(w, ctx, `Every open finding waits on ${[...new Set(held.map(f => f.heldOn))].join(', ')}: no fixes round until it's answered.`);
+      else if (ctx.now >= FINDINGS_FOLLOW_HEAD_FROM) requestFixes(w, ctx);
+    }
     else { w.approvalWait = null; w.phase = baseline.phase === 'ready_for_human' && gate(w, ctx).ok ? 'ready_for_human' : ['review', 'rereview'].includes(baseline.phase) ? baseline.phase : 'rereview'; if (w.phase !== 'ready_for_human') requestRereview(w, ctx); }
   }
   note(w, ctx, `No-change assignment ${a.id} finished at unchanged ${remote.head}; PR work is now ${w.phase}.`);
