@@ -5,7 +5,7 @@ import { isTrustedReviewSeat } from './capabilities.mjs';
 // The ready gate lives here so no route can set `ready_for_human` or `done` around it.
 
 export const PHASES = ['proposed', 'intake', 'clarification', 'ready', 'queued', 'implementation',
-  'review', 'fixes', 'rereview', 'ready_for_human', 'awaiting_human_approval', 'awaiting_alex_review', 'done', 'cancelled'];
+  'review', 'fixes', 'rereview', 'ready_for_human', 'awaiting_human_approval', 'awaiting_alex_review', 'awaiting_confirmation', 'done', 'cancelled'];
 // Kinds that finish as a PR need the review/check gate; the rest finish with an accepted artifact.
 export const PR_KINDS = ['build', 'pr-feedback'];
 // A review runs in the worker's pane, but the record stays its supervisor's (W-172); other assignments take the owner.
@@ -153,6 +153,8 @@ export function updateWork(work, fields, ctx) {
 const QUESTIONS_KEEP_READY_FROM = '2026-11-12T06:15:00.000Z';
 const PARKED_FIXES_HEAR_FROM = '2026-11-12T20:30:00.000Z';
 const MERGE_CANCELS_JOBS_FROM = '2026-11-13T00:45:00.000Z';
+// W-677: from here a merged support record waits for the customer's case to be confirmed fixed before it closes.
+const SUPPORT_CONFIRMS_FROM = '2026-11-30T18:30:00.000Z';
 const REVIEW_SETTLES_REQUEST_FROM = '2026-11-16T19:30:00.000Z';
 const ALEX_LIFTS_DEFERRAL_FROM = '2026-11-16T19:45:00.000Z';
 const IN_SCOPE_OPENS_FIXES_FROM = '2026-11-16T20:30:00.000Z';
@@ -433,9 +435,10 @@ export function applyEvent(work, e, ctx) {
     case 'merged': {
       // The poller saw the PR(s) this work is implemented in merge, verified on GitHub just now. Teamwork closure stays human.
       if (!e.prs?.length || e.prs.some(p => p.state !== 'MERGED')) fail('Closing as merged needs every PR verified merged just now.');
-      w.phase = 'done';
+      const confirms = w.support && ctx.now >= SUPPORT_CONFIRMS_FROM;
+      w.phase = confirms ? 'awaiting_confirmation' : 'done';
       w.completion = { kind: 'merged', prs: e.prs.map(p => ({ url: p.url, mergedAt: p.mergedAt || null })), at: ctx.now, by: ctx.by };
-      note(w, ctx, `Done: ${e.prs.map(p => `#${String(p.url).split('/pull/')[1]}`).join(', ')} merged. Not closed in Teamwork.${e.outstanding?.length ? ` Alex merged past: ${e.outstanding.join('; ')}.` : ''}`);
+      note(w, ctx, `${confirms ? 'Merged' : 'Done'}: ${e.prs.map(p => `#${String(p.url).split('/pull/')[1]}`).join(', ')} merged. ${confirms ? "Open until the customer's case is confirmed fixed: ask checkpoint confirmed with who confirmed it and the link (W-677)." : 'Not closed in Teamwork.'}${e.outstanding?.length ? ` Alex merged past: ${e.outstanding.join('; ')}.` : ''}`);
       if (e.outstanding?.length) w.waitingOn = null;
       if (ctx.now >= MERGE_CANCELS_JOBS_FROM) {
         const live = (w.assignments || []).filter(x => LIVE_ASSIGNMENT.includes(x.status));

@@ -42,7 +42,7 @@ export function groupIndex(works, bySource) {
 export function mergeCloses(works, bySource, { prState, openQuestions, track }) {
   const g = groupIndex(works, bySource), out = [];
   // Alex's merge is his decision, so a wait or open question doesn't hold the record open (W-248); it is named in the close.
-  const live = w => w && !TERMINAL.includes(w.phase) && track(w) !== 'excluded';
+  const live = w => w && !TERMINAL.includes(w.phase) && w.phase !== 'awaiting_confirmation' && track(w) !== 'excluded';
   const merged = id => prState(works[id].links?.pr) === 'MERGED';
   for (const w of Object.values(works)) {
     if (!live(w)) continue;

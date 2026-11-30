@@ -4,7 +4,7 @@ import * as W from '../core/work.mjs';
 import { categoryOf } from './category.mjs';
 import { waitingOn, lostAnswer, reachesAlex } from '../core/derive.mjs';
 
-export const PHASE_LABEL = { proposed: 'Proposed', intake: 'Intake', clarification: 'Needs clarification', ready: 'Ready to start', queued: 'Queued', implementation: 'Being built', review: 'In review', fixes: 'Fixing review findings', rereview: 'Re-review', ready_for_human: 'Internal review passed', awaiting_human_approval: 'Waiting for review / approval', awaiting_alex_review: 'Alex to submit his review', done: 'Done', cancelled: 'Cancelled' };
+export const PHASE_LABEL = { proposed: 'Proposed', intake: 'Intake', clarification: 'Needs clarification', ready: 'Ready to start', queued: 'Queued', implementation: 'Being built', review: 'In review', fixes: 'Fixing review findings', rereview: 'Re-review', ready_for_human: 'Internal review passed', awaiting_human_approval: 'Waiting for review / approval', awaiting_alex_review: 'Alex to submit his review', awaiting_confirmation: "Merged, waiting on the customer's confirmation", done: 'Done', cancelled: 'Cancelled' };
 // Until someone acknowledges the review or fixes request, the phase says "requested", not "in review".
 const REQUESTED = { review: ['review', 'Review requested'], rereview: ['review', 'Re-review requested'], fixes: ['fixes', 'Fixes requested'] };
 

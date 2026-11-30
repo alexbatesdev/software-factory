@@ -148,6 +148,10 @@ export function fold(state, row, { supervisors = [] } = {}) {
       const next = W.syncIntake(w, { bucket: w.triage?.bucket || 'clarify', openQuestions: derivedCtx(state, w.id).openQuestions });
       if (next.phase !== w.phase) state.work[w.id] = { ...next, updates: [...w.updates, { at: observed.now, by: observed.by, text: `Questions answered; ${next.phase === 'ready' ? 'ready to queue' : `back to ${next.phase}`}.` }] };
     }
+    // W-677: Alex's sign-off that the customer's case is fixed closes the merged support record.
+    const cq = state.questions[q];
+    if (kind === 'answer' && cq?.checkpoint === 'confirmed' && cq.answer?.choice === 'a' && w?.phase === 'awaiting_confirmation')
+      state.work[w.id] = { ...w, phase: 'done', completion: { ...w.completion, confirmed: { question: q, by: observed.by, at: observed.now } }, updates: [...w.updates, { at: observed.now, by: observed.by, text: `Done: the customer's case is confirmed fixed (${q}). Not closed in Teamwork.` }] };
     // An answered or closed question releases a record wait that names it (W-375), from ANSWER_RELEASES_FROM for replay.
     if (observed.now >= ANSWER_RELEASES_FROM && state.questions[q]?.status !== 'open')
       for (const r of Object.values(state.work)) if (r.waitingOn?.who === q)

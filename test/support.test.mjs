@@ -97,3 +97,25 @@ test('an implementation round on support work is refused until Alex signs off in
     assert.equal((await f.act(S1, 'assign', { work: 'W-1', assignmentId: 'R2', kind: 'implementation', status: 'queued', owner: S1, evidence: 'brief', supersedes: 'R1', expectedVersion: 1 }))[0], 200);
   } finally { f.close(); }
 });
+
+test("a merged support record stays open until Alex signs off that the customer's case is fixed; one merged before W-677 still replays as done", async () => {
+  const { mergeCloses } = await import('../core/units.mjs');
+  const pr = 'https://github.com/builtforteams/built-rails/pull/1';
+  const merge = (f, now) => f.store.append({ kind: 'event', target: 'W-1', payload: { type: 'merged', prs: [{ url: pr, state: 'MERGED' }] } }, { now, by: 'poller (merged)' });
+  const old = await serve();
+  try { merge(old, '2026-11-20T00:00:00.000Z'); assert.equal(old.store.state.work['W-1'].phase, 'done'); } finally { old.close(); }
+  const f = await serve();
+  try {
+    f.store.append({ kind: 'update', target: 'W-1', payload: { links: { pr } } }, { now: NOW, by: 'test' });
+    merge(f, NOW);
+    assert.equal(f.store.state.work['W-1'].phase, 'awaiting_confirmation');
+    assert.deepEqual(mergeCloses(f.store.state.work, {}, { prState: () => 'MERGED', openQuestions: () => 0, track: () => 'auto' }), [], 'the merge poller does not close it again');
+    await f.act(S1, 'ask', ask('confirmed', { evidence: 'Casey on the task: the customer sees the right grades now (link).' }));
+    await f.act('local-head', 'answer', { id: 'TB-1', choice: 'b', note: 'that was before the deploy' });
+    assert.equal(f.store.state.work['W-1'].phase, 'awaiting_confirmation', 'sent back: still open');
+    await f.act(S1, 'ask', ask('confirmed', { evidence: 'Casey, after the deploy (link).' }));
+    await f.act('local-head', 'answer', { id: 'TB-2', choice: 'a' });
+    assert.equal(f.store.state.work['W-1'].phase, 'done');
+    assert.equal(f.store.state.work['W-1'].completion.confirmed.question, 'TB-2');
+  } finally { f.close(); }
+});
