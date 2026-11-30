@@ -151,3 +151,16 @@ test('a merged support record satisfies the records that depend on it (W-677)', 
     assert.deepEqual(derivedCtx(f.store.state, 'W-2').openDeps, []);
   } finally { f.close(); }
 });
+
+test('checkpoint details sent as lists or objects are kept readable, and an empty one counts as missing (W-681)', async () => {
+  const f = await serve();
+  try {
+    const details = { threadRead: { comments: 6, attachments: ['grades.csv'] }, facts: ['One position each.', 'Validation tables are correct.'], hypothesis: "Casey: the ADP job title's level." };
+    assert.equal((await f.act(S1, 'ask', ask('intake', { details })))[0], 200);
+    const q = f.store.state.questions['TB-1'];
+    assert.match(q.details.facts, /One position each\.[\s\S]*Validation tables are correct\./);
+    assert.match(q.details.threadRead, /"attachments"[\s\S]*grades\.csv/);
+    assert.doesNotMatch(JSON.stringify(q.details), /object Object/);
+    assert.match((await f.act(S1, 'ask', ask('intake', { details: { ...details, facts: [] } })))[1].error, /facts/);
+  } finally { f.close(); }
+});

@@ -24,11 +24,13 @@ export function checkpointAsk(a, w) {
   const need = CHECKPOINTS[a.checkpoint] || fail(`checkpoint is one of ${Object.keys(CHECKPOINTS).join(', ')}.`);
   if (!w) fail('A checkpoint is asked on a support record: give work.');
   if (a.audience || a.threadId) fail('A checkpoint goes to Alex only: no audience or threadId, nothing is posted outside the factory.');
+  // A seat may send a detail as a list or an object: it is kept readable, never "[object Object]" (W-681).
+  const text = v => typeof v === 'string' ? v.trim() : v == null ? '' : JSON.stringify(v, null, 2).replace(/^(\{\}|\[\]|null)$/, '');
   const details = a.details || {};
-  const missing = Object.keys(need).filter(k => !String(details[k] ?? '').trim());
+  const missing = Object.keys(need).filter(k => !text(details[k]));
   if (missing.length) fail(`A ${a.checkpoint} checkpoint needs details: ${missing.map(k => `${k} (${need[k]})`).join('; ')}.`);
   if (a.checkpoint === 'ready' && !w.head) fail('A ready checkpoint is asked on a PR head; this record has none yet.');
-  return { checkpoint: a.checkpoint, details: Object.fromEntries(Object.keys(need).map(k => [k, String(details[k]).slice(0, 4000)])), ...(a.checkpoint === 'ready' && { head: w.head }) };
+  return { checkpoint: a.checkpoint, details: Object.fromEntries(Object.keys(need).map(k => [k, text(details[k]).slice(0, 4000)])), ...(a.checkpoint === 'ready' && { head: w.head }) };
 }
 
 /** True once Alex signed off this checkpoint on the record (a ready one at that head); a withdrawn, superseded or sent-back one never counts. */
