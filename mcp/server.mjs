@@ -81,11 +81,13 @@ export const toolsFor = role => Object.entries(TOOLS).filter(([, t]) => role && 
  * @param api {get(path, seat), post(action, args, seat), tools?(seat)} tools: the server's current table for the seat
  * @returns handle(message) → response or null (for notifications); handle.changed() → true once when the table moved since tools/list
  */
-export function createMcp({ config, seatOf, api }) {
+export function createMcp({ config, seatOf, api, toolsWaitMs = 5000 }) {
   let seat;
   // Read every call: a pane relabelled mid-session (a seat rename) must act as its new seat.
   // A session outlives schema changes (11-09: done lost report), so the server's table wins; this process's own is the fallback.
-  const mine = async () => { seat = await seatOf(); const remote = await api.tools?.(seat).catch(() => null); return Array.isArray(remote) ? remote : toolsFor(roleOf(config, seat)); };
+  // The wait is short because a client times tools/list out (Claude Code at 30s) while a restarting server is still refusing (W-668).
+  const serverTable = s => Promise.race([api.tools?.(s).catch(() => null), new Promise(r => setTimeout(r, toolsWaitMs, null).unref?.())]);
+  const mine = async () => { seat = await seatOf(); const remote = await serverTable(seat); return Array.isArray(remote) ? remote : toolsFor(roleOf(config, seat)); };
   let listed;
   const text = (body, isError = false) => ({ content: [{ type: 'text', text: typeof body === 'string' ? body : JSON.stringify(body, null, 1) }], isError });
   async function call(name, args = {}) {

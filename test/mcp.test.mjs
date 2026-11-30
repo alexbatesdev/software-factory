@@ -62,3 +62,10 @@ test("a running session's tools come from the server's current table, and a chan
   assert.equal(await mcp.changed(), false, 'a server blip announces nothing');
   assert.ok((await mcp(rpc('tools/list'))).result.tools.some(t => t.name === 'route'), 'server down: its own table');
 });
+
+test('tools/list answers with its own table while the server is still restarting, inside a client timeout', async () => {
+  const api = { ...fake(), tools: () => new Promise(() => {}) };
+  const mcp = createMcp({ config, seatOf: async () => 'questions router', api, toolsWaitMs: 20 });
+  const tools = (await mcp(rpc('tools/list'))).result.tools;
+  assert.ok(tools.some(t => t.name === 'route'));
+});
