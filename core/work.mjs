@@ -75,7 +75,8 @@ export const BLOCKER_FROM = '2026-11-20T00:00:00.000Z';
 export const PARK_ENDS_WITH_JOB_FROM = '2026-11-20T20:30:00.000Z';
 export const isBlocker = f => f.status === 'open' && f.source?.at >= BLOCKER_FROM && (f.source.type === 'changes_requested' || (f.source.type === 'threads' && !!f.source.human));
 export const isHotfix = w => !!w.hotfix || /^hotfix\//.test(w.links?.branch || '');
-const rank = w => isHotfix(w) ? 0 : (w.findings || []).some(isBlocker) ? 1 : Math.min(w.priority ?? 3, w.support ? 2 : 3);
+// Support goes ahead of every non-support job, Alex-prioritised ones included (Alex, 11-30, W-680); within a rank, priority then oldest.
+const rank = w => isHotfix(w) ? 0 : w.support ? 1 : (w.findings || []).some(isBlocker) ? 2 : 2 + (w.priority ?? 3);
 export const queueOrder = (a, b) => rank(a) - rank(b) || (a.priority ?? 3) - (b.priority ?? 3) || Number(a.id.slice(2)) - Number(b.id.slice(2));
 // A dependency counts as finished once its work is through internal review.
 export const SATISFIES_DEPS = ['ready_for_human', 'awaiting_human_approval', 'awaiting_confirmation', 'done'];

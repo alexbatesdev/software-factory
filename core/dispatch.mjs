@@ -180,7 +180,7 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
     out.push({ id: w.id, action: w.phase === 'ready' ? 'queue' : 'request', owner, to,
       reason: `${isHotfix(w) ? 'production hotfix: ' : w.priority === 1 ? 'priority: ' : ''}${w.phase}, no open questions or dependencies, ${to} is free${bound ? ` (${bound.why})` : `, least loaded (${spread})`}${flags}` });
   };
-  // Priority and support work go before any job not mid-flight, a parked job's resume included (Alex, 11-09).
+  // Priority and support work go before any job not mid-flight, a parked job's resume included (Alex, 11-09); support first (W-680).
   const first = w => w.priority === 1 || w.support || isHotfix(w);
   order.filter(first).forEach(place);
   // A job the factory paused for a disk recycle resumes before other parked work (W-571): it was stopped mid-round.

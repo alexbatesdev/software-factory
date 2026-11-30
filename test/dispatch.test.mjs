@@ -224,9 +224,13 @@ test("only a company repo's work needs Alex's go for a new PR; Alex's own toolin
   assert.match(at(undefined).reason, /Alex's go/, 'no repo means the default repo');
 });
 
-test('support work queues ahead of ordinary work; priority-1 work still cuts in first (Alex, 11-09)', () => {
+test('support work queues ahead of every non-support job, Alex-prioritised ones included (Alex, 11-30, W-680)', () => {
   const order = autoDispatchPlan([loose('W-1'), loose('W-2', { support: true }), loose('W-3', { priority: 1 })], { ...cfg, supervisors: { [S1]: {} } }).filter(p => p.action).map(p => p.id);
-  assert.deepEqual(order, ['W-3']);
+  assert.deepEqual(order, ['W-2']);
+  const supports = autoDispatchPlan([loose('W-4', { support: true }), loose('W-5', { support: true }), loose('W-6', { support: true, priority: 1 })], { ...cfg, supervisors: { [S1]: {} } }).filter(p => p.action).map(p => p.id);
+  assert.deepEqual(supports, ['W-6'], 'within support: the one Alex prioritised first');
+  const oldest = autoDispatchPlan([loose('W-8', { support: true }), loose('W-7', { support: true })], { ...cfg, supervisors: { [S1]: {} } }).filter(p => p.action).map(p => p.id);
+  assert.deepEqual(oldest, ['W-7'], 'then the oldest');
   const two = autoDispatchPlan([loose('W-1'), loose('W-2', { support: true })], { ...cfg, supervisors: { [S1]: {} } }).filter(p => p.action).map(p => p.id);
   assert.deepEqual(two, ['W-2']);
 });
