@@ -723,6 +723,12 @@ export function applyEvent(work, e, ctx) {
       note(w, ctx, `Assignment ${a.id} cancelled. Evidence: ${e.evidence}.`);
       break;
     }
+    case 'support_thread': {
+      // W-685: the factory read the support task's whole thread; supervisors hand the snapshot to their worker.
+      w.supportThread = { path: e.path, commentIds: e.commentIds || [], total: e.total ?? null, hash: e.hash, at: ctx.now };
+      note(w, ctx, `Teamwork thread snapshot ${e.hash}: ${(e.commentIds || []).length} comment(s), at ${e.path}.`);
+      break;
+    }
     case 'reopen_support': {
       // W-684 repair: a support record a no-change diagnosis closed before the fix goes back to wait on its sign-offs.
       if (w.phase !== 'done' || w.completion?.kind !== 'no-change' || (w.assignments || []).find(x => x.id === w.completion.assignment)?.kind !== 'discovery') fail(`${w.id} wasn't closed by a no-change diagnosis round; only that can be reopened.`);

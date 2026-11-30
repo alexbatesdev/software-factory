@@ -10,7 +10,7 @@ import { boardView } from '../views/board.mjs';
 
 const S1 = 'sup: stream-1', NOW = '2026-11-30T20:00:00.000Z', PR = 'https://github.com/builtforteams/built-rails/pull/1';
 const config = { roles: { 'local-head': 'local-head', 'board lead': 'factory-lead', 'triage board worker': 'factory-developer' }, routing: { supervisors: { [S1]: {} } } };
-const INTAKE = { threadRead: 'All 6 comments.', facts: 'One position each.', hypothesis: "Casey: the ADP job title's level." };
+const INTAKE = { threadRead: 'Description and comment 6394739 read.', facts: 'One position each.', hypothesis: "Casey: the ADP job title's level." };
 const ROOT = { cause: 'The ADP job title row carries the level.', evidence: 'app/x.rb:12; the customer screenshot shows the title row.', unverified: "Kyverna's staged rows.", alternatives: 'Historical assignment: the task says one position.' };
 const DETAILS = { intake: INTAKE, 'root-cause': ROOT, ready: {}, confirmed: { evidence: 'Casey on the task after the deploy (link).' } };
 const ask = (checkpoint, extra = {}) => ({ title: `${checkpoint} for W-1`, work: 'W-1', wwbd: 'no passage applies', checkpoint, details: DETAILS[checkpoint], distinct: true, ...extra });
@@ -35,6 +35,7 @@ async function serve({ support = true } = {}) {
   const head = sha => store.append({ kind: 'observe_head', target: 'W-1', payload: { sha, via: 'github', isDraft: true } }, { now: NOW, by: 'github' });
   await act('local-head', 'create', { title: 'Customer case' });
   store.append({ kind: 'update', target: 'W-1', payload: { links: { pr: PR }, ...(support && { support: true }) } }, { now: NOW, by: 'test' });
+  if (support) store.append({ kind: 'event', target: 'W-1', payload: { type: 'support_thread', path: 'data/support-threads/W-1.md', commentIds: ['6394739'], total: 1, hash: 'abc123' } }, { now: NOW, by: 'teamwork' });
   return { store, act, sign, head, close: () => server.close() };
 }
 
@@ -155,7 +156,7 @@ test('a merged support record satisfies the records that depend on it (W-677)', 
 test('checkpoint details sent as lists or objects are kept readable, and an empty one counts as missing (W-681)', async () => {
   const f = await serve();
   try {
-    const details = { threadRead: { comments: 6, attachments: ['grades.csv'] }, facts: ['One position each.', 'Validation tables are correct.'], hypothesis: "Casey: the ADP job title's level." };
+    const details = { threadRead: { comments: ['6394739'], attachments: ['grades.csv'] }, facts: ['One position each.', 'Validation tables are correct.'], hypothesis: "Casey: the ADP job title's level." };
     assert.equal((await f.act(S1, 'ask', ask('intake', { details })))[0], 200);
     const q = f.store.state.questions['SO-1'];
     assert.match(q.details.facts, /One position each\.[\s\S]*Validation tables are correct\./);
@@ -210,4 +211,25 @@ test("a support record's diagnosis round closing with no change ends the round, 
     assert.equal(re[0], 200, JSON.stringify(re[1]));
     assert.equal(f.store.state.work['W-1'].phase, 'ready');
   } finally { f.close(); }
+});
+
+test("a support intake is refused until it names every comment in the factory's own thread snapshot, whichever seat files it (W-685)", async () => {
+  const { threadSnapshot } = await import('../core/support.mjs');
+  const snap = threadSnapshot({ id: 'W-1' }, { id: '41625126', name: 'Generous Brands workflow', description: 'Update the workflow.', total: 3, attachments: ['template.pdf'],
+    comments: [{ id: '6400001', by: 1, at: '2026-11-29', body: 'Template attached.' }, { id: '6400002', by: 2, at: '2026-11-30', body: 'Finance moves to step 2.' }] });
+  assert.deepEqual(snap.commentIds, ['6400001', '6400002']);
+  assert.match(snap.text, /template\.pdf[\s\S]*Comment 6400001[\s\S]*Comment 6400002[\s\S]*1 older comment\(s\) were not returned/);
+  const f = await serve();
+  try {
+    f.store.append({ kind: 'event', target: 'W-1', payload: { type: 'support_thread', path: 'data/support-threads/W-1.md', commentIds: snap.commentIds, total: 3, hash: snap.hash } }, { now: NOW, by: 'teamwork' });
+    const [code, body] = await f.act(S1, 'ask', ask('intake', { details: { ...INTAKE, threadRead: 'Task text only; this seat cannot read Teamwork comments.' } }));
+    assert.equal(code, 409);
+    assert.match(body.error, /6400001, 6400002/);
+    assert.equal((await f.act(S1, 'ask', ask('intake', { details: { ...INTAKE, threadRead: 'Description, comments 6400001 and 6400002, template.pdf.' } })))[0], 200);
+  } finally { f.close(); }
+  const none = await serve();
+  try {
+    delete none.store.state.work['W-1'].supportThread;
+    assert.match((await none.act(S1, 'ask', ask('intake')))[1].error, /no Teamwork thread snapshot yet/);
+  } finally { none.close(); }
 });

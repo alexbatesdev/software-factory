@@ -1,5 +1,6 @@
 // Alex's support checkpoints (W-677): a support record moves past intake, root cause, ready and deploy only on his sign-off.
 // Each checkpoint is an ask on the record; prod data is an exception he sends on himself (a prod-read ask), never routine.
+import { createHash } from 'node:crypto';
 import { sameSha } from './work.mjs';
 
 const fail = msg => { throw new Error(msg); };
@@ -39,3 +40,15 @@ export const signedOff = (state, id, cp, { head } = {}) => Object.values(state.q
 
 /** The checkpoints Alex signs before this one, in his order: intake, root cause, then ready. */
 export const BEFORE = { 'root-cause': ['intake'], ready: ['intake', 'root-cause'] };
+
+/** W-685: the thread snapshot a supervisor hands its worker, and what the intake sign-off must cover. */
+export function threadSnapshot(w, t) {
+  const omitted = t.total > t.comments.length ? `\n\n**${t.total - t.comments.length} older comment(s) were not returned by the API.**` : '';
+  const text = [`# ${w.id}: Teamwork task ${t.id} thread`, `${t.name}`, '', '## Description', t.description || '(empty)', '',
+    `## Attachments named`, t.attachments.length ? t.attachments.map(a => `- ${a}`).join('\n') : '(none listed)', '',
+    `## Comments (${t.comments.length}, oldest first)`, ...t.comments.map(c => `### Comment ${c.id} (${c.at}, user ${c.by})\n${c.body}`)].join('\n') + omitted;
+  return { text, commentIds: t.comments.map(c => c.id), total: t.total, hash: createHash('sha1').update(text).digest('hex').slice(0, 12) };
+}
+
+/** The snapshot's comment ids an intake's threadRead doesn't name. */
+export const unreadComments = (thread, threadRead) => (thread?.commentIds || []).filter(id => !String(threadRead || '').includes(id));

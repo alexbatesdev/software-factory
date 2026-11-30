@@ -110,3 +110,11 @@ export async function taskComments(id) {
   const c = await client(), me = (await c.getCurrentUser())?.id ?? null, { comments } = await c.getTaskComments(id, { limit: 20 });
   return { me, comments: comments.filter(x => !x.deleted).map(x => ({ id: `tw-comment-${x.id}`, by: x.postedByUserId ?? null, at: x.postedDateTime ?? '', body: stripHtml(x.body || ''), sync: SYNC_NOTICE.test(x.body || ''), url: `https://${process.env.TEAMWORK_SITE}/app/tasks/${id}?c=${x.id}` })) };
 }
+
+/** W-685: a support task's whole thread (description, every comment oldest first, attachment names), as the factory reads it. */
+export async function taskThread(id) {
+  const c = await client(), { task } = await c.getTask(Number(id)), { comments, total } = await c.getTaskComments(Number(id), { limit: 250 });
+  const files = [...(task?.attachments || []), ...comments.flatMap(x => x.attachments || [])].map(a => a?.name || a?.originalName || a?.fileName).filter(Boolean);
+  return { id: String(id), name: task?.name || '', description: stripHtml(task?.description || ''), total: total ?? comments.length, attachments: files,
+    comments: comments.filter(x => !x.deleted).map(x => ({ id: String(x.id), by: x.postedByUserId ?? null, at: x.postedDateTime ?? '', body: stripHtml(x.body || '') })).reverse() };
+}

@@ -1,8 +1,8 @@
 // Decision precedence (Alex, 11-30, W-678): a product decision beats a TB answer, a newer TB answer beats an older one it
 // contradicts, and an answer that may contradict an earlier decision is checked with Alex before it is recorded.
 import { CHECKPOINTS } from './support.mjs';
+import { taskOf } from './projects.mjs';
 
-const taskOf = w => String(w?.source?.key || '').match(/^tw-(\d+)$/)?.[1] || String(w?.links?.source || w?.links?.teamwork || '').match(/tasks\/(\d+)/)?.[1] || null;
 
 /** The planning project a record belongs to: its Teamwork project, else a project slug its branch, PR or title names. */
 export function projectOf(w, planning = []) {

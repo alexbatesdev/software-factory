@@ -24,12 +24,13 @@ import { mergeCloses, holdReleases, closedPrWithdrawals, questionHolds, watchedP
 import { TERMINAL, trackOf, stranded, observeHealth, skipNotes, REVIEW_CAP_FROM } from '../core/work.mjs';
 import { readPrLines, readPrHealth, readPrs, readMain, readCompare, readGrowth, readOpenPrFiles, readTeamPrs } from '../sources/github.mjs';
 import { duplicateCommands, unbuiltProposals, repoOf } from '../core/duplicates.mjs';
-import { readTasks, readTopParents, readTaskFeedback, createTask, getTask, findTask, readTree, postTaskComment, taskComments } from '../sources/teamwork.mjs';
+import { readTasks, readTopParents, readTaskFeedback, createTask, getTask, findTask, readTree, postTaskComment, taskComments, taskThread } from '../sources/teamwork.mjs';
 import { readPlanning } from '../sources/planning.mjs';
 import { circleReady, readJobFailures } from '../sources/circleci.mjs';
 import { compareCheck, compareWarnings, withStaleness } from '../core/ci-compare.mjs';
 import { runBrakeman, AUDIT_CHECK } from '../sources/audit.mjs';
-import { buildProjects, projectNote, projectRoots, resolveSpec, specFollowUps, specView, triageCreates } from '../core/projects.mjs';
+import { buildProjects, projectNote, projectRoots, resolveSpec, specFollowUps, specView, triageCreates, taskOf } from '../core/projects.mjs';
+import { threadSnapshot } from '../core/support.mjs';
 import { list as readFleet, herdrRaw } from '../fleet/herdr.mjs';
 import { seatsOf, planSeatRestarts, stopSeat, startSeat, seatRenames } from '../fleet/factory.mjs';
 import { toolsFor } from '../mcp/server.mjs';
@@ -745,6 +746,21 @@ every(config.poll.githubMs, githubTick);
 every(1800000, projectsTick);
 every(config.poll.githubMs, rerequestTick);
 every(config.poll.teamworkMs, teamworkTick);
+// W-685: the factory reads every open support record's whole Teamwork thread, so an intake never depends on what a seat can reach.
+const THREADS = join(ROOT, 'data/support-threads');
+async function supportThreadTick() {
+  mkdirSync(THREADS, { recursive: true });
+  for (const w of Object.values(store.state.work).filter(x => supportOf(store.state, x.id) && !['done', 'cancelled'].includes(x.phase) && taskOf(x))) {
+    try {
+      const snap = threadSnapshot(w, await taskThread(taskOf(w)));
+      if (snap.hash === w.supportThread?.hash) continue;
+      const path = join(THREADS, `${w.id}.md`);
+      writeFileSync(path, snap.text);
+      apply([{ kind: 'event', target: w.id, payload: { type: 'support_thread', path, commentIds: snap.commentIds, total: snap.total, hash: snap.hash } }], 'teamwork');
+    } catch (e) { once(`support thread ${w.id}: ${e.message}`); }
+  }
+}
+every(config.poll.supportThreadMs ?? 600000, supportThreadTick);
 every(RC.healthMs, recycleTick);
 every(60000, artifactTick);
 every(60000, duplicateTick);
