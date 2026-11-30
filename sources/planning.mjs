@@ -27,6 +27,7 @@ export async function readPlanning(dir = PLANNING_DIR, run = exec) {
     return { slug, commit, specBlob: blobs.get('spec.md') || null, spec: { teamworkTask: spec.teamworkTask, reqs: spec.reqs },
       readme: parseReadme(readme), reqs: Object.values(spec.reqs).filter(r => !r.removed).length, openDecisions: open.length, decisions: open.map(({ id, title, text }) => ({ id, title, text })),
       testPlans: Object.keys(testPlanReqs), testPlanReqs, testPlanFiles: Object.fromEntries(files.map(f => [f.split('/').pop().match(/^(\d+)-/)[1], dir + f])),
+      settled: parseDecisions(decisions).filter(d => d.status === 'decided').map(({ id, title, text }) => ({ id, title, text })),
       factoryPlan: !!factoryPlan.trim(), factoryDecisions: parseDecisions(factoryLog).filter(d => d.status === 'open').map(({ id, title, text }) => ({ id, title, text })) };
   }));
 }
