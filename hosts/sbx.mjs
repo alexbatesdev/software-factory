@@ -30,7 +30,8 @@ const STALE_DAYS = 3;
 // GitHub unreachable: still blocks the recycle, but is no evidence the work is unpushed (W-549).
 const UNKNOWN = { problem: "GitHub couldn't be asked whether it has these commits", blocking: true, unknown: true };
 export function parsePreflight(out) {
-  return String(out).split('\n').filter(Boolean).map(l => l.split('\t')).flatMap(([path, dirty, state, age, untracked, head, url]) => [
+  return String(out).split('\n').filter(Boolean).map(l => l.split('\t')).flatMap(([path, dirty, state, age, untracked, head, url, generated]) => [
+    ...(Number(generated) > 0 ? [{ path, problem: `${generated} file(s) with only generated annotate_models schema comments changed`, blocking: false }] : []),
     ...(Number(dirty) > 0 ? [{ path, problem: `${dirty} uncommitted change(s)`, blocking: true }] : []),
     ...(Number(untracked) > 0 ? [{ path, problem: `${untracked} untracked file(s)`, blocking: false }] : []),
     ...(state === 'unpushed' ? [{ path, problem: `commits GitHub doesn't have (${age} day(s) old)`, blocking: Number(age) < STALE_DAYS, head, url }] : []),
@@ -41,7 +42,8 @@ export function parsePreflight(out) {
 
 // Workers push by HTTPS URL (SSH is blocked in the VM), which never updates origin/* refs, so "pushed" is asked of GitHub:
 // HEAD is a branch tip there, inside its branch, or inside main; the host asks GitHub about the rest (settleOnGitHub).
-// Build output and spamton-* don't count. Prints `<path>\t<tracked changes>\t<ok|replaced|unpushed|unknown>\t<days since HEAD's commit>\t<untracked files>\t<HEAD>\t<remote>`.
+// Build output and spamton-* don't count, nor a file whose only changes are annotate_models "Schema Information" comments (W-688).
+// Prints `<path>\t<tracked changes>\t<ok|replaced|unpushed|unknown>\t<days since HEAD's commit>\t<untracked files>\t<HEAD>\t<remote>\t<generated files>`.
 const BUILT_RAILS_SBX = '/Users/alex.bates/Code/repos/built-rails-a';
 export const PREFLIGHT = `cd "$WORKSPACE_DIR" 2>/dev/null || cd ${BUILT_RAILS_SBX}
 url=$(git remote get-url origin | sed -E 's#^git@github.com:#https://github.com/#')
@@ -50,6 +52,12 @@ git fetch -q "$url" main:refs/factory/main </dev/null 2>/dev/null
 git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r d; do
   st=$(git -C "$d" status --porcelain 2>/dev/null | grep -vE ' public/javascripts/| spamton-')
   dirty=$(printf '%s\\n' "$st" | grep -v '^??' | grep -c . ); untracked=$(printf '%s\\n' "$st" | grep -c '^??')
+  gen=0
+  for f in $(printf '%s\\n' "$st" | sed -n 's/^ M //p'); do
+    ch=$(git -C "$d" diff -U0 -- "$f" | grep -E '^[+-]' | grep -vE '^(\\+\\+\\+|---) ')
+    if [ -n "$ch" ] && ! printf '%s\\n' "$ch" | grep -qvE '^[+-]#' && grep -q 'Schema Information' "$d/$f"; then gen=$((gen + 1)); fi
+  done
+  dirty=$((dirty - gen))
   head=$(git -C "$d" rev-parse HEAD); branch=$(git -C "$d" symbolic-ref --short -q HEAD)
   age=$(( ( $(date +%s) - $(git -C "$d" log -1 --format=%ct) ) / 86400 ))
   if printf '%s\\n' "$heads" | cut -f1 | grep -qx "$head" || git -C "$d" merge-base --is-ancestor "$head" refs/factory/main 2>/dev/null; then state=ok
@@ -57,7 +65,7 @@ git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r d; do
     if git -C "$d" fetch -q "$url" "$branch" </dev/null 2>/dev/null && git -C "$d" merge-base --is-ancestor "$head" FETCH_HEAD; then state=ok; else state=replaced; fi
   elif [ "$reach" = no ]; then state=unknown
   else state=unpushed; fi
-  printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$d" "$dirty" "$state" "$age" "$untracked" "$head" "$url"
+  printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$d" "$dirty" "$state" "$age" "$untracked" "$head" "$url" "$gen"
 done`;
 
 /** `df -P /`, then `--`, then the agent's elapsed seconds (none when no agent runs), as {diskPct, agentSince (epoch ms)}. */

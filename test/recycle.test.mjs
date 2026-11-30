@@ -288,3 +288,21 @@ test("a quit swallowed by Codex's rate-limit nudge keeps the current model, neve
   assert.equal(exitChoice(screen.replace('2. Keep current model\n', '4. Keep current model\n'), '/quit'), '4', 'the number shown, not a guess');
   assert.match(stuckScreen(screen), /Keep current model \(never show again\).*enter select/);
 });
+
+test('generated annotate_models schema comments in a checkout are reported but never block its recycle; a real change still does (W-688)', async () => {
+  const { PREFLIGHT, parsePreflight } = await import('../hosts/sbx.mjs');
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(`${tmpdir()}/spamton-preflight-`), sh = c => execFileSync('bash', ['-c', c], { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } });
+  sh(`git init -q --bare -b main origin.git
+    git clone -q origin.git repo 2>/dev/null && cd repo
+    printf '# == Schema Information\\n#\\n#  a :int\\n#  b :int\\n#  c :int\\n#  d :int\\n#  id :bigint\\nclass Company\\nend\\n' > company.rb && printf 'class Person\\nend\\n' > person.rb
+    git add . && git commit -q -m base && git push -q origin main
+    printf '# == Schema Information\\n#\\n#  a :int\\n#  b :int\\n#  c :int\\n#  d :int\\n#  id :bigint\\n#  customer_health_champion_id :integer\\nclass Company\\nend\\n' > company.rb`);
+  writeFileSync(`${dir}/pf.sh`, PREFLIGHT);
+  const rows = () => parsePreflight(sh(`WORKSPACE_DIR=${dir}/repo bash pf.sh`)).filter(r => r.path.endsWith('/repo'));
+  assert.deepEqual(rows().map(r => [r.problem, r.blocking]), [['1 file(s) with only generated annotate_models schema comments changed', false]]);
+  sh(`cd repo && printf 'class Person\\n  def x; end\\nend\\n' > person.rb`);
+  assert.deepEqual(rows().filter(r => r.blocking).map(r => r.problem), ['1 uncommitted change(s)'], 'real work still blocks');
+});
