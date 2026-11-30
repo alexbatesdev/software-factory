@@ -9,7 +9,7 @@ import { mergeCloses } from '../core/units.mjs';
 import { boardView } from '../views/board.mjs';
 
 const S1 = 'sup: stream-1', NOW = '2026-11-30T20:00:00.000Z', PR = 'https://github.com/builtforteams/built-rails/pull/1';
-const config = { roles: { 'local-head': 'local-head', 'board lead': 'factory-lead' }, routing: { supervisors: { [S1]: {} } } };
+const config = { roles: { 'local-head': 'local-head', 'board lead': 'factory-lead', 'triage board worker': 'factory-developer' }, routing: { supervisors: { [S1]: {} } } };
 const INTAKE = { threadRead: 'All 6 comments.', facts: 'One position each.', hypothesis: "Casey: the ADP job title's level." };
 const ROOT = { cause: 'The ADP job title row carries the level.', evidence: 'app/x.rb:12; the customer screenshot shows the title row.', unverified: "Kyverna's staged rows.", alternatives: 'Historical assignment: the task says one position.' };
 const DETAILS = { intake: INTAKE, 'root-cause': ROOT, ready: {}, confirmed: { evidence: 'Casey on the task after the deploy (link).' } };
@@ -179,5 +179,35 @@ test("support checkpoints reach Alex in their own channel with SO ids, never in 
     assert.match(cp.details.facts, /One position each\./);
     await f.act(S1, 'progress', { work: 'W-1', waitingOn: 'SO-1' });
     assert.equal(f.store.state.work['W-1'].waitingOn?.who, 'SO-1', 'a record can wait on a checkpoint by its SO id');
+  } finally { f.close(); }
+});
+
+test("a support record's diagnosis round closing with no change ends the round, not the record; reopen repairs one closed before the fix (W-684)", async () => {
+  const diagnose = async f => {
+    assert.equal((await f.act(S1, 'assign', { work: 'W-1', assignmentId: 'R1', kind: 'discovery', status: 'started', owner: S1, evidence: 'brief' }))[0], 200);
+    const [code, body] = await f.act(S1, 'done', { work: 'W-1', assignmentId: 'R1', expectedVersion: 1, noChange: { verifiedOn: 'bc489ef', evidence: 'Discovery only (support intake, W-677)' } });
+    assert.equal(code, 200, JSON.stringify(body));
+  };
+  const plain = await serve({ support: false });
+  try {
+    plain.store.append({ kind: 'update', target: 'W-1', payload: { links: { pr: null } } }, { now: NOW, by: 'test' });
+    await plain.act(S1, 'ask', { title: 'Check it?', options: [{ key: 'a', text: 'yes' }], work: 'W-1', wwbd: 'no passage applies' });
+    await plain.act('local-head', 'answer', { id: 'TB-1', choice: 'a', contradicts: [] });
+    await diagnose(plain);
+    assert.equal(plain.store.state.work['W-1'].phase, 'done', 'other work still closes as no-change');
+  } finally { plain.close(); }
+  const f = await serve();
+  try {
+    f.store.append({ kind: 'update', target: 'W-1', payload: { links: { pr: null } } }, { now: NOW, by: 'test' });
+    await diagnose(f);
+    assert.equal(f.store.state.work['W-1'].phase, 'ready', 'waits on its sign-offs, then its fix round');
+    assert.equal(f.store.state.work['W-1'].completion, null);
+    // The W-670 shape: closed by a no-change diagnosis before this fix (no support flag on the event).
+    f.store.append({ kind: 'event', target: 'W-1', payload: { type: 'assign', assignmentId: 'R2', kind: 'discovery', status: 'started', owner: S1, evidence: 'brief' } }, { now: NOW, by: S1 });
+    f.store.append({ kind: 'event', target: 'W-1', payload: { type: 'assignment_done', assignmentId: 'R2', expectedVersion: 1, noChange: { verifiedOn: 'bc489ef', evidence: 'Discovery only' } } }, { now: NOW, by: S1 });
+    assert.equal(f.store.state.work['W-1'].phase, 'done');
+    const re = await f.act('triage board worker', 'reopen', { work: 'W-1', note: 'W-684: closed before its sign-offs' });
+    assert.equal(re[0], 200, JSON.stringify(re[1]));
+    assert.equal(f.store.state.work['W-1'].phase, 'ready');
   } finally { f.close(); }
 });

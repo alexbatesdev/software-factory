@@ -128,6 +128,8 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     if (tw && !tw.proposal && !args.proposal && args.support !== true && !String(args.alexAsked || '').trim() && wouldAwaitPrApproval(prGateView(s, { ...tw, ...(args.repo ? { repo: args.repo } : {}), carriesOut: [...(tw.carriesOut || []), ...(args.carriesOut ? [args.carriesOut] : [])] }), config.prApproval)) return [409, { error: `${args.work} will wait in Alex's New PRs list, so triage it ready with a proposal: {prompted (what made the agent file it), addresses (what the PR fixes), whyThisFix (why this is the right fix), since (how long the issue has existed, with evidence), customerImpact (what changes for existing customers, or "none")}.` }];
     // A new PR nobody asked for starts only after Alex's dashboard click (Alex, 11-09), whoever assigns it.
     if (action === 'assign' && args.kind !== 'review' && s.work[args.work] && needsPrApproval(prGateView(s, s.work[args.work]), config.prApproval)) return [409, { error: `${args.work} would open a new PR that no Teamwork task asked for: it waits for Alex's go on the dashboard (New PRs). Don't ask it as a question.` }];
+    if (action === 'done' && args.noChange && supportOf(s, args.work)) args = { ...args, support: true };
+    if (action === 'reopen' && !supportOf(s, args.work)) return [409, { error: `${args.work} is not support work; reopen is only for a support record a diagnosis round closed (W-684).` }];
     // W-678: before an answer is recorded, the earlier decisions it may contradict are put to whoever records it.
     const answering = action === 'answer' && s.questions[args.id]?.status === 'open' && !s.questions[args.id].checkpoint && s.questions[args.id];
     if (answering) {

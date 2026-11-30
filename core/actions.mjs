@@ -28,13 +28,14 @@ const BUILD = {
     const actor = a.actor ? { actor: a.actor } : {};
     return [...branchLink(a.work, a.branch), ev(a.work, a.assignmentId ? { type: 'progress', assignmentId: a.assignmentId, expectedVersion: a.expectedVersion, stage: a.stage, waitingOn: a.waitingOn, text: a.text, ...(a.owner && { owner: a.owner }), ...actor } : a.discovery ? (a.inScope ? { type: 'discovery', inScope: true, text: a.text ? `${a.discovery}: ${a.text}` : a.discovery } : { type: 'discovery', text: a.discovery, objective: a.text }) : a.waitingOn === 'clear' ? { type: 'wait', clear: true, evidence: a.text } : a.waitingOn ? { type: 'wait', who: a.waitingOn, what: a.text || 'parked', evidence: a.text || a.waitingOn, ...actor } : { type: 'note', text: a.text })];
   },
+  reopen: a => { need(a, 'work', 'note'); return [ev(a.work, { type: 'reopen_support', note: a.note })]; },
   done: a => {
     need(a, 'work');
     // A PR Alex replaced (W-371: hotfix to production) is unlinked first, so the record still carries one PR.
     const swap = a.pr && a.replacesPr ? [{ kind: 'update', target: a.work, payload: { links: { pr: null } } }] : [];
     const link = a.pr ? [...swap, { kind: 'update', target: a.work, payload: { links: { pr: a.pr } } }] : [];
     return [...link, ev(a.work, a.assignmentId
-      ? { type: 'assignment_done', assignmentId: a.assignmentId, expectedVersion: a.expectedVersion, head: a.head, ...(a.noChange ? { noChange: a.noChange } : {}) }
+      ? { type: 'assignment_done', assignmentId: a.assignmentId, expectedVersion: a.expectedVersion, head: a.head, ...(a.noChange ? { noChange: a.noChange } : {}), ...(a.support && { support: true }) }
       : { type: 'implementation_done', head: a.head })];
   },
   review: a => { need(a, 'work', 'head', 'result'); return [ev(a.work, { type: 'review', head: a.head, from: a.from, result: a.result, by: a.by, link: a.link, findings: a.findings })]; },

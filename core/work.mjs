@@ -313,7 +313,7 @@ export function applyEvent(work, e, ctx) {
   let spawn;
   const terminal = TERMINAL.includes(w.phase);
   // A closed record may still clear a leftover job (W-383) or hand over its key (W-365).
-  if (terminal && !['note', 'ack', 'delivery', 'relate', 'cancel_assignment'].includes(e.type) && !(e.type === 'absorb' && w.phase === 'cancelled')) fail(`${w.id} is ${w.phase}.`);
+  if (terminal && !['note', 'ack', 'delivery', 'relate', 'cancel_assignment', 'reopen_support'].includes(e.type) && !(e.type === 'absorb' && w.phase === 'cancelled')) fail(`${w.id} is ${w.phase}.`);
 
   switch (e.type) {
     case 'waive_internal_review':
@@ -723,6 +723,13 @@ export function applyEvent(work, e, ctx) {
       note(w, ctx, `Assignment ${a.id} cancelled. Evidence: ${e.evidence}.`);
       break;
     }
+    case 'reopen_support': {
+      // W-684 repair: a support record a no-change diagnosis closed before the fix goes back to wait on its sign-offs.
+      if (w.phase !== 'done' || w.completion?.kind !== 'no-change' || (w.assignments || []).find(x => x.id === w.completion.assignment)?.kind !== 'discovery') fail(`${w.id} wasn't closed by a no-change diagnosis round; only that can be reopened.`);
+      w.phase = 'ready'; w.completion = null;
+      note(w, ctx, `Reopened: ${e.note}`);
+      break;
+    }
     case 'assignment_done': {
       const a = currentAssignment(w, e.assignmentId, e.expectedVersion);
       const held = w.findings.filter(f => f.status === 'open' && f.source?.joins === a.id);
@@ -736,6 +743,8 @@ export function applyEvent(work, e, ctx) {
         // Its PR already merged (W-251): the check ran on main, so it closes the record like work with no PR.
         const merged = ctx.prState?.state === 'MERGED' && ctx.prState.url === w.links?.pr;
         if (prLinked(w) && !merged) finishNoChangeProbe(w, a, ctx);
+        // W-684: a support record's diagnosis ends its round, not the record: it waits on Alex's sign-offs, then a fix round.
+        else if (e.support && a.kind === 'discovery') { w.phase = 'ready'; note(w, ctx, `${a.id}'s diagnosis is done; ${w.id} stays open for its sign-offs (W-677), then its fix round.`); }
         else closeNoChange(w, a, ctx, e.noChange.evidence, merged);
         break;
       }
