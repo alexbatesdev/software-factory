@@ -78,7 +78,7 @@ export const isHotfix = w => !!w.hotfix || /^hotfix\//.test(w.links?.branch || '
 const rank = w => isHotfix(w) ? 0 : (w.findings || []).some(isBlocker) ? 1 : Math.min(w.priority ?? 3, w.support ? 2 : 3);
 export const queueOrder = (a, b) => rank(a) - rank(b) || (a.priority ?? 3) - (b.priority ?? 3) || Number(a.id.slice(2)) - Number(b.id.slice(2));
 // A dependency counts as finished once its work is through internal review.
-export const SATISFIES_DEPS = ['ready_for_human', 'awaiting_human_approval', 'done'];
+export const SATISFIES_DEPS = ['ready_for_human', 'awaiting_human_approval', 'awaiting_confirmation', 'done'];
 const UPDATABLE = ['title', 'objective', 'priority', 'deps', 'owner', 'stream', 'streamPin', 'parent', 'links', 'kind', 'checksApplicable', 'requiredChecks', 'repo', 'externalDeps', 'aliases', 'support', 'model', 'effort', 'alexAsked', 'designCheck'];
 // What a record may ask its worker to run with (Alex, 11-11, deep-model): a Claude model alias, and an effort both agents accept.
 export const TUNING = { model: ['sonnet', 'opus', 'haiku'], effort: ['low', 'medium', 'high', 'xhigh'] };
@@ -435,7 +435,8 @@ export function applyEvent(work, e, ctx) {
     case 'merged': {
       // The poller saw the PR(s) this work is implemented in merge, verified on GitHub just now. Teamwork closure stays human.
       if (!e.prs?.length || e.prs.some(p => p.state !== 'MERGED')) fail('Closing as merged needs every PR verified merged just now.');
-      const confirms = w.support && ctx.now >= SUPPORT_CONFIRMS_FROM;
+      const mergedAt = e.prs.map(p => p.mergedAt).filter(Boolean).sort().at(-1) || ctx.now;
+      const confirms = (e.support ?? w.support) && mergedAt >= SUPPORT_CONFIRMS_FROM;
       w.phase = confirms ? 'awaiting_confirmation' : 'done';
       w.completion = { kind: 'merged', prs: e.prs.map(p => ({ url: p.url, mergedAt: p.mergedAt || null })), at: ctx.now, by: ctx.by };
       note(w, ctx, `${confirms ? 'Merged' : 'Done'}: ${e.prs.map(p => `#${String(p.url).split('/pull/')[1]}`).join(', ')} merged. ${confirms ? "Open until the customer's case is confirmed fixed: ask checkpoint confirmed with who confirmed it and the link (W-677)." : 'Not closed in Teamwork.'}${e.outstanding?.length ? ` Alex merged past: ${e.outstanding.join('; ')}.` : ''}`);
@@ -1228,7 +1229,7 @@ export function prReadyPreflight(w, remote, ctx = {}) {
   const r = [];
   if (w.phase !== 'ready_for_human') r.push(`${w.id} is ${w.phase}, not ready for review.`);
   if (w.mergeHold?.draft) r.push(`Kept draft: ${w.mergeHold.why}.`);
-  if (ctx.supportReady === false) r.push(`A support PR goes ready only when Alex signs off its ready checkpoint at ${w.head} (W-677): ask checkpoint ready on ${w.id}.`);
+  if (ctx.supportReady === false) r.push(`A support PR goes ready only after Alex signs off its intake, root-cause and ready checkpoints, ready at ${w.head} (W-677).`);
   const g = gate(w, ctx);
   if (!g.ok) r.push(...g.reasons);
   const a = w.prReadyAuth;

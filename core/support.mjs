@@ -1,5 +1,7 @@
 // Alex's support checkpoints (W-677): a support record moves past intake, root cause, ready and deploy only on his sign-off.
 // Each checkpoint is an ask on the record; prod data is an exception he sends on himself (a prod-read ask), never routine.
+import { sameSha } from './work.mjs';
+
 const fail = msg => { throw new Error(msg); };
 
 /** What each checkpoint ask must carry, as plain sentences the asker writes. */
@@ -31,4 +33,7 @@ export function checkpointAsk(a, w) {
 
 /** True once Alex signed off this checkpoint on the record (a ready one at that head); a withdrawn, superseded or sent-back one never counts. */
 export const signedOff = (state, id, cp, { head } = {}) => Object.values(state.questions || {}).some(q =>
-  q.work === id && q.checkpoint === cp && q.status === 'answered' && q.answer?.choice === 'a' && (!head || q.head === head));
+  q.work === id && q.checkpoint === cp && q.status === 'answered' && q.answer?.choice === 'a' && (!head || sameSha(q.head, head)));
+
+/** The checkpoints Alex signs before this one, in his order: intake, root cause, then ready. */
+export const BEFORE = { 'root-cause': ['intake'], ready: ['intake', 'root-cause'] };

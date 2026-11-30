@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { boardView } from '../views/board.mjs';
 import { reachesAlex } from './derive.mjs';
 import { supportOf, prGateView } from './store.mjs';
-import { checkpointAsk, checkpointOptions, signedOff } from './support.mjs';
+import { checkpointAsk, checkpointOptions, signedOff, BEFORE } from './support.mjs';
 import { decideTaskRequests, STUCK_MS } from './task-requests.mjs';
 import { decideAwsRequests } from './aws-access.mjs';
 import { sameClassMissing, escapes, needsPrApproval, awaitsPrApproval, wouldAwaitPrApproval, DEFAULT_REPO, TERMINAL } from './work.mjs';
@@ -127,12 +127,14 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     // A new PR nobody asked for starts only after Alex's dashboard click (Alex, 11-09), whoever assigns it.
     if (action === 'assign' && args.kind !== 'review' && s.work[args.work] && needsPrApproval(prGateView(s, s.work[args.work]), config.prApproval)) return [409, { error: `${args.work} would open a new PR that no Teamwork task asked for: it waits for Alex's go on the dashboard (New PRs). Don't ask it as a question.` }];
     // W-677: support work is diagnosed and signed off before anyone builds a fix, however the round is assigned.
-    const unsigned = action === 'assign' && args.kind === 'implementation' && supportOf(s, args.work) ? ['intake', 'root-cause'].filter(cp => !signedOff(s, args.work, cp)) : [];
-    if (unsigned.length) return [409, { error: `${args.work} is support work: an implementation round starts only after Alex signs off its ${unsigned.join(' and ')} checkpoint${unsigned.length > 1 ? 's' : ''} (W-677). Assign a discovery round to diagnose it, then ask checkpoint ${unsigned[0]} with its details and park the round on that TB-n.` }];
+    const unsigned = action === 'assign' && ['implementation', 'fixes'].includes(args.kind) && supportOf(s, args.work) ? ['intake', 'root-cause'].filter(cp => !signedOff(s, args.work, cp)) : [];
+    if (unsigned.length) return [409, { error: `${args.work} is support work: a fix round starts only after Alex signs off its ${unsigned.join(' and ')} checkpoint${unsigned.length > 1 ? 's' : ''} (W-677). Assign a discovery round to diagnose it, then ask checkpoint ${unsigned[0]} with its details and park the round on that TB-n.` }];
     // W-677: a support checkpoint goes to Alex alone, with the details he signs off and options only the factory sets.
     if (action === 'ask' && args.checkpoint) {
       if (!supportOf(s, args.work)) return [409, { error: `${args.work || 'A record'} is not a support record; checkpoints are for support work (W-677).` }];
-      try { args = { ...args, ...checkpointAsk(args, s.work[args.work]), options: checkpointOptions(args.checkpoint), recommend: 'a' }; } catch (e) { return [400, { error: e.message }]; }
+      try { args = { ...args, ...checkpointAsk(args, s.work[args.work]), options: checkpointOptions(args.checkpoint), recommend: null }; } catch (e) { return [400, { error: e.message }]; }
+      const first = (BEFORE[args.checkpoint] || []).filter(cp => !signedOff(s, args.work, cp));
+      if (first.length) return [409, { error: `${args.work}'s ${args.checkpoint} checkpoint comes after Alex signs off ${first.join(' and ')} (W-677).` }];
     }
     if (action === 'route' && args.setOwner) args = { ...args, setOwnerOf: s.questions[args.id]?.work || undefined };
     // An ack or a create names the calling seat, never a claimed name.

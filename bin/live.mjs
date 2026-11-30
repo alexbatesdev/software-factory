@@ -462,7 +462,7 @@ async function mergeTick() {
     const prs = await readPrs(c.prs);
     if (prs.length !== c.prs.length || prs.some(p => p.state !== 'MERGED')) continue;
     const open = Object.entries(s.questions).filter(([, q]) => q.status === 'open' && q.work === c.id).map(([id]) => id);
-    apply([{ kind: 'event', target: c.id, payload: { type: 'merged', prs, ...(c.outstanding.length && { outstanding: c.outstanding }) } },
+    apply([{ kind: 'event', target: c.id, payload: { type: 'merged', prs, support: supportOf(s, c.id), ...(c.outstanding.length && { outstanding: c.outstanding }) } },
       ...open.map(id => ({ kind: 'question_close', target: id, payload: { note: `${c.id}'s PR merged, which settles it` } }))], 'poller (merged)');
   }
 }

@@ -24,6 +24,7 @@ export function foldQuestion(state, { kind, target, payload: p, ctx }) {
   const next = structuredClone(q);
   if (kind === 'answer') {
     if (q.status === 'superseded') fail(`${target} was superseded by a later triage.`);
+    if (q.checkpoint && p.choice === 'rec') fail(`${target} is a W-677 checkpoint: only Alex's own choice signs it off, never "rec".`);
     const choice = p.choice === 'rec' ? q.recommend : p.choice;
     const key = choice ? (q.options || []).find(o => o.key.toLowerCase() === String(choice).toLowerCase())?.key || fail(`${target} has no option (${choice}).`) : null;
     next.status = 'answered';

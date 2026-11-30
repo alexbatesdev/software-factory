@@ -5,6 +5,7 @@ import { sourceIndex } from '../core/correlate.mjs';
 import { isPrUnit, groupIndex } from '../core/units.mjs';
 import { statusOf, awaitingReview, PHASE_LABEL } from './status.mjs';
 import { supportOf, prGateView } from '../core/store.mjs';
+import { signedOff } from '../core/support.mjs';
 
 // Who a card waits on decides its section. Agents (seats, triage, reviewer panes) are the factory.
 const AGENT = /^(sup|sbx): |^triage$|^trusted-review|^questions router$|^board lead$|^factory lead$|^local-head$|^factory$|^triage board worker$|^factory-developer$|^agent-unblocker$|^board$|^board \(|^factory \(/;
@@ -161,6 +162,9 @@ export function boardView(state, { supervisors = [], units = [], prs = new Map()
     if (prs.get(pr)?.state === 'CLOSED' && st.waiting && !/is closed/.test(st.waiting.text)) st.waiting = { ...st.waiting, text: `${st.waiting.text} (${n} is closed)` };
     const fixing = pr && !W.BUILDING.includes(w.phase) && Object.values(state.work).find(o => o.id !== w.id && o.links?.pr === pr && W.BUILDING.includes(o.phase));
     if (fixing && w.phase === 'awaiting_human_approval') st.waiting = { who: 'factory', text: `${n} is being fixed under ${fixing.id}` };
+    // W-677: support work waits on Alex's checkpoints; name the one it needs.
+    if (w.phase === 'awaiting_confirmation') st.waiting = { who: 'factory', text: `Merged; waiting on confirmation the customer's case is fixed (checkpoint confirmed)` };
+    if (w.phase === 'ready_for_human' && supportOf(state, w.id) && !signedOff(state, w.id, 'ready', { head: w.head })) st.waiting = { who: 'factory', text: `Waiting on its ready checkpoint (W-677): its supervisor files it, then Alex signs it off` };
     const heldOn = (w.externalDeps || []).map(d => d.question).find(id => state.questions[id]?.status === 'open') || null;
     if (heldOn) st.waiting = { who: 'you', text: `Waiting on you: ${heldOn} (${state.questions[heldOn].title})` };
     const c = { id: w.id, title: w.title, kind: w.kind, running: started && !W.TERMINAL.includes(w.phase) ? { id: started.id, kind: started.kind, owner: started.owner } : null, queue: q || null, priority: w.priority === 1, phase: w.phase, phaseLabel: w.waitingOn && W.PRE_QUEUE.includes(w.phase) ? 'Waiting' : PHASE_LABEL[w.phase], stream: w.stream || null, pr: w.links?.pr || null,

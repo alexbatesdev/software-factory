@@ -53,7 +53,7 @@ export function derivedCtx(state, id, { prState = () => null, owner } = {}) {
     openDeps: (rec(id)?.deps || []).filter(d => !W.SATISFIES_DEPS.includes(rec(d)?.phase)),
     samePr: samePrHolds(state, w),
     // W-677: a support PR goes ready only on Alex's sign-off at its current head.
-    supportReady: supportOf(state, id) ? signedOff(state, id, 'ready', { head: w?.head }) : null,
+    supportReady: supportOf(state, id) ? ['intake', 'root-cause'].every(cp => signedOff(state, id, cp)) && signedOff(state, id, 'ready', { head: w?.head }) : null,
     depPhase: d => rec(d)?.phase,
     depWorkerDone: d => [...(rec(d)?.assignments || [])].reverse().find(a => a.kind !== 'review')?.status === 'done',
     parked: (w?.assignments || []).filter(W.parked).map(a => {

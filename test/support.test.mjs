@@ -1,14 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { openStore } from '../core/store.mjs';
+import { openStore, derivedCtx } from '../core/store.mjs';
 import { createApi } from '../core/api.mjs';
 import { signedOff } from '../core/support.mjs';
+import { prReadyPreflight } from '../core/work.mjs';
+import { mergeCloses } from '../core/units.mjs';
+import { boardView } from '../views/board.mjs';
 
-const S1 = 'sup: stream-1', NOW = '2026-11-30T20:00:00.000Z';
+const S1 = 'sup: stream-1', NOW = '2026-11-30T20:00:00.000Z', PR = 'https://github.com/builtforteams/built-rails/pull/1';
 const config = { roles: { 'local-head': 'local-head', 'board lead': 'factory-lead' }, routing: { supervisors: { [S1]: {} } } };
+const INTAKE = { threadRead: 'All 6 comments.', facts: 'One position each.', hypothesis: "Casey: the ADP job title's level." };
 const ROOT = { cause: 'The ADP job title row carries the level.', evidence: 'app/x.rb:12; the customer screenshot shows the title row.', unverified: "Kyverna's staged rows.", alternatives: 'Historical assignment: the task says one position.' };
-const ask = (checkpoint, details, extra = {}) => ({ title: `${checkpoint} for W-1`, work: 'W-1', wwbd: 'no passage applies', checkpoint, details, distinct: true, ...extra });
+const DETAILS = { intake: INTAKE, 'root-cause': ROOT, ready: {}, confirmed: { evidence: 'Casey on the task after the deploy (link).' } };
+const ask = (checkpoint, extra = {}) => ({ title: `${checkpoint} for W-1`, work: 'W-1', wwbd: 'no passage applies', checkpoint, details: DETAILS[checkpoint], distinct: true, ...extra });
 
 async function serve({ support = true } = {}) {
   const store = openStore(':memory:', { supervisors: [S1] });
@@ -19,103 +24,130 @@ async function serve({ support = true } = {}) {
     const r = await fetch(`${base}/api/actions`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-seat': seat, 'x-factory': '1' }, body: JSON.stringify({ action, args }) });
     return [r.status, await r.json()];
   };
+  /** Ask a checkpoint and have Alex answer it (a signs off, b sends back); returns its TB-n. */
+  const sign = async (cp, choice = 'a', extra = {}) => {
+    const [code, body] = await act(S1, 'ask', ask(cp, extra));
+    assert.equal(code, 200, JSON.stringify(body));
+    const id = Object.keys(store.state.questions).at(-1);
+    await act('local-head', 'answer', { id, choice });
+    return id;
+  };
+  const head = sha => store.append({ kind: 'observe_head', target: 'W-1', payload: { sha, via: 'github', isDraft: true } }, { now: NOW, by: 'github' });
   await act('local-head', 'create', { title: 'Customer case' });
-  if (support) store.append({ kind: 'update', target: 'W-1', payload: { support: true } }, { now: NOW, by: 'test' });
-  return { store, act, close: () => server.close() };
+  store.append({ kind: 'update', target: 'W-1', payload: { links: { pr: PR }, ...(support && { support: true }) } }, { now: NOW, by: 'test' });
+  return { store, act, sign, head, close: () => server.close() };
 }
 
 test('a checkpoint is asked only on a support record, with every detail Alex signs off and nothing sent outside the factory (W-677)', async () => {
   const plain = await serve({ support: false });
-  try { assert.equal((await plain.act(S1, 'ask', ask('root-cause', ROOT)))[0], 409); } finally { plain.close(); }
+  try { assert.equal((await plain.act(S1, 'ask', ask('intake')))[0], 409); } finally { plain.close(); }
   const f = await serve();
   try {
-    const [code, body] = await f.act(S1, 'ask', ask('root-cause', { cause: 'x' }));
+    const [code, body] = await f.act(S1, 'ask', ask('intake', { details: { threadRead: 'yes' } }));
     assert.equal(code, 400);
-    assert.match(body.error, /evidence.*unverified.*alternatives/);
-    assert.match((await f.act(S1, 'ask', ask('root-cause', ROOT, { audience: 'product' })))[1].error, /nothing is posted outside/);
-    assert.equal((await f.act(S1, 'ask', ask('ready', {})))[0], 400, 'a ready checkpoint needs a PR head');
-    assert.equal((await f.act(S1, 'ask', ask('root-cause', ROOT, { options: [{ key: 'z', text: 'ship it' }], recommend: 'z' })))[0], 200);
+    assert.match(body.error, /facts.*hypothesis/);
+    assert.match((await f.act(S1, 'ask', ask('intake', { audience: 'product' })))[1].error, /nothing is posted outside/);
+    assert.equal((await f.act(S1, 'ask', ask('intake', { options: [{ key: 'z', text: 'ship it' }], recommend: 'z' })))[0], 200);
     const q = f.store.state.questions['TB-1'];
-    assert.equal(q.checkpoint, 'root-cause');
-    assert.deepEqual(q.details, ROOT);
+    assert.equal(q.checkpoint, 'intake');
+    assert.deepEqual(q.details, INTAKE);
     assert.deepEqual(q.options.map(o => o.key), ['a', 'b'], 'the factory sets the options, so "a" always means signed off');
+    assert.equal(q.recommend, null, 'the factory never recommends signing its own checkpoint');
+    assert.match((await f.act('local-head', 'answer', { id: 'TB-1', choice: 'rec' }))[1].error, /only Alex's own choice/);
+  } finally { f.close(); }
+});
+
+test("checkpoints come in Alex's order: root cause after intake, ready after both (W-677)", async () => {
+  const f = await serve();
+  try {
+    assert.match((await f.act(S1, 'ask', ask('root-cause')))[1].error, /after Alex signs off intake/);
+    await f.sign('intake');
+    f.head('abc1234def');
+    assert.match((await f.act(S1, 'ask', ask('ready')))[1].error, /after Alex signs off root-cause/);
+    await f.sign('root-cause');
+    await f.sign('ready');
   } finally { f.close(); }
 });
 
 test('a checkpoint counts only once Alex signs it off: sent back, withdrawn or asked at another head never passes (W-677)', async () => {
   const f = await serve();
   try {
-    await f.act(S1, 'ask', ask('root-cause', ROOT));
-    assert.equal(signedOff(f.store.state, 'W-1', 'root-cause'), false, 'open');
-    await f.act('local-head', 'answer', { id: 'TB-1', choice: 'b', note: 'check the staged rows first' });
-    assert.equal(signedOff(f.store.state, 'W-1', 'root-cause'), false, 'sent back');
-    await f.act(S1, 'ask', ask('root-cause', ROOT));
+    await f.sign('intake', 'b');
+    assert.equal(signedOff(f.store.state, 'W-1', 'intake'), false, 'sent back');
+    await f.act(S1, 'ask', ask('intake'));
     await f.act(S1, 'ask', { withdraw: 'TB-2', note: 'new evidence' });
-    assert.equal(signedOff(f.store.state, 'W-1', 'root-cause'), false, 'withdrawn');
-    await f.act(S1, 'ask', ask('root-cause', ROOT));
-    await f.act('local-head', 'answer', { id: 'TB-3', choice: 'a' });
-    assert.equal(signedOff(f.store.state, 'W-1', 'root-cause'), true);
-    assert.equal(signedOff(f.store.state, 'W-1', 'intake'), false, 'each checkpoint is signed on its own');
-    f.store.state.work['W-1'].head = 'abc1234';
-    await f.act(S1, 'ask', ask('ready', {}));
-    await f.act('local-head', 'answer', { id: 'TB-4', choice: 'a' });
-    assert.equal(signedOff(f.store.state, 'W-1', 'ready', { head: 'abc1234' }), true);
-    assert.equal(signedOff(f.store.state, 'W-1', 'ready', { head: 'def5678' }), false, 'a new head needs a new sign-off');
+    assert.equal(signedOff(f.store.state, 'W-1', 'intake'), false, 'withdrawn');
+    await f.sign('intake');
+    assert.equal(signedOff(f.store.state, 'W-1', 'intake'), true);
+    assert.equal(signedOff(f.store.state, 'W-1', 'root-cause'), false, 'each checkpoint is signed on its own');
+    await f.sign('root-cause');
+    f.head('abc1234');
+    await f.sign('ready');
+    assert.equal(signedOff(f.store.state, 'W-1', 'ready', { head: 'abc1234def5678' }), true, 'the same commit, at full length');
+    assert.equal(signedOff(f.store.state, 'W-1', 'ready', { head: 'fff9999' }), false, 'a new head needs a new sign-off');
   } finally { f.close(); }
 });
 
-test('a support PR is marked ready only after Alex signs off the ready checkpoint at its head; other records are untouched (W-677)', async () => {
-  const { derivedCtx } = await import('../core/store.mjs'), { prReadyPreflight } = await import('../core/work.mjs');
+test('a support PR is marked ready only after Alex signs off intake, root cause and ready at its head; other records are untouched (W-677)', async () => {
   const gated = f => prReadyPreflight(f.store.state.work['W-1'], null, derivedCtx(f.store.state, 'W-1')).some(r => /W-677/.test(r));
   const plain = await serve({ support: false });
-  try { plain.store.state.work['W-1'].head = 'abc1234'; assert.equal(gated(plain), false); } finally { plain.close(); }
+  try { plain.head('abc1234'); assert.equal(gated(plain), false); } finally { plain.close(); }
   const f = await serve();
   try {
-    f.store.state.work['W-1'].head = 'abc1234';
+    f.head('abc1234');
     assert.equal(gated(f), true);
-    await f.act(S1, 'ask', ask('ready', {}));
-    await f.act('local-head', 'answer', { id: 'TB-1', choice: 'a' });
+    await f.sign('intake');
+    await f.sign('root-cause');
+    assert.equal(gated(f), true, 'diagnosis signed, ready not yet');
+    await f.sign('ready');
     assert.equal(gated(f), false);
-    f.store.state.work['W-1'].head = 'def5678';
+    f.head('def5678');
     assert.equal(gated(f), true, 'a fixes push after the sign-off needs a new one');
   } finally { f.close(); }
 });
 
-test('an implementation round on support work is refused until Alex signs off intake and root cause, however it is assigned (W-677)', async () => {
+test('a fix round on support work is refused until Alex signs off intake and root cause, however it is assigned (W-677)', async () => {
   const f = await serve();
-  const impl = n => f.act('board lead', 'assign', { work: 'W-1', assignmentId: `R${n}`, kind: 'implementation', status: 'queued', owner: S1, evidence: 'brief' });
+  const fix = kind => f.act('board lead', 'assign', { work: 'W-1', assignmentId: 'R2', kind, status: 'queued', owner: S1, evidence: 'brief' });
   try {
     assert.equal((await f.act(S1, 'assign', { work: 'W-1', assignmentId: 'R1', kind: 'discovery', status: 'started', owner: S1, evidence: 'brief' }))[0], 200, 'diagnosis may start at once');
-    const [code, body] = await impl(2);
+    const [code, body] = await fix('implementation');
     assert.equal(code, 409);
     assert.match(body.error, /intake and root-cause/);
-    await f.act(S1, 'ask', ask('intake', { threadRead: 'All 6 comments.', facts: 'One position each.', hypothesis: "Casey: the ADP job title's level." }));
-    await f.act('local-head', 'answer', { id: 'TB-1', choice: 'a' });
-    assert.match((await impl(2))[1].error, /root-cause checkpoint/);
-    await f.act(S1, 'ask', ask('root-cause', ROOT));
-    await f.act('local-head', 'answer', { id: 'TB-2', choice: 'a' });
+    assert.equal((await fix('fixes'))[0], 409, 'nor a fixes round');
+    await f.sign('intake');
+    assert.match((await fix('implementation'))[1].error, /root-cause checkpoint/);
+    await f.sign('root-cause');
     assert.equal((await f.act(S1, 'assign', { work: 'W-1', assignmentId: 'R2', kind: 'implementation', status: 'queued', owner: S1, evidence: 'brief', supersedes: 'R1', expectedVersion: 1 }))[0], 200);
   } finally { f.close(); }
 });
 
-test("a merged support record stays open until Alex signs off that the customer's case is fixed; one merged before W-677 still replays as done", async () => {
-  const { mergeCloses } = await import('../core/units.mjs');
-  const pr = 'https://github.com/builtforteams/built-rails/pull/1';
-  const merge = (f, now) => f.store.append({ kind: 'event', target: 'W-1', payload: { type: 'merged', prs: [{ url: pr, state: 'MERGED' }] } }, { now, by: 'poller (merged)' });
-  const old = await serve();
-  try { merge(old, '2026-11-20T00:00:00.000Z'); assert.equal(old.store.state.work['W-1'].phase, 'done'); } finally { old.close(); }
+test("a support PR merged from W-677 on stays open until Alex signs off the customer's case is fixed; one merged before closes as before", async () => {
+  const merge = (f, { mergedAt, support } = {}) => f.store.append({ kind: 'event', target: 'W-1', payload: { type: 'merged', prs: [{ url: PR, state: 'MERGED', mergedAt }], ...(support !== undefined && { support }) } }, { now: NOW, by: 'poller (merged)' });
+  const before = await serve();
+  try { merge(before, { mergedAt: '2026-11-20T00:00:00Z' }); assert.equal(before.store.state.work['W-1'].phase, 'done', 'merged before the cutoff, seen after it'); } finally { before.close(); }
+  const spun = await serve({ support: false });
+  try { merge(spun, { support: true }); assert.equal(spun.store.state.work['W-1'].phase, 'awaiting_confirmation', 'support inherited from the record it came from'); } finally { spun.close(); }
   const f = await serve();
   try {
-    f.store.append({ kind: 'update', target: 'W-1', payload: { links: { pr } } }, { now: NOW, by: 'test' });
-    merge(f, NOW);
+    merge(f);
     assert.equal(f.store.state.work['W-1'].phase, 'awaiting_confirmation');
     assert.deepEqual(mergeCloses(f.store.state.work, {}, { prState: () => 'MERGED', openQuestions: () => 0, track: () => 'auto' }), [], 'the merge poller does not close it again');
-    await f.act(S1, 'ask', ask('confirmed', { evidence: 'Casey on the task: the customer sees the right grades now (link).' }));
-    await f.act('local-head', 'answer', { id: 'TB-1', choice: 'b', note: 'that was before the deploy' });
+    assert.match(boardView(f.store.state).find(c => c.id === 'W-1').waiting.text, /customer's case is fixed/);
+    await f.sign('confirmed', 'b');
     assert.equal(f.store.state.work['W-1'].phase, 'awaiting_confirmation', 'sent back: still open');
-    await f.act(S1, 'ask', ask('confirmed', { evidence: 'Casey, after the deploy (link).' }));
-    await f.act('local-head', 'answer', { id: 'TB-2', choice: 'a' });
+    const id = await f.sign('confirmed');
     assert.equal(f.store.state.work['W-1'].phase, 'done');
-    assert.equal(f.store.state.work['W-1'].completion.confirmed.question, 'TB-2');
+    assert.equal(f.store.state.work['W-1'].completion.confirmed.question, id);
+  } finally { f.close(); }
+});
+
+test('a merged support record satisfies the records that depend on it (W-677)', async () => {
+  const f = await serve();
+  try {
+    await f.act('local-head', 'create', { title: 'Follow-up' });
+    f.store.append({ kind: 'update', target: 'W-2', payload: { deps: ['W-1'] } }, { now: NOW, by: 'test' });
+    f.store.append({ kind: 'event', target: 'W-1', payload: { type: 'merged', prs: [{ url: PR, state: 'MERGED' }] } }, { now: NOW, by: 'poller (merged)' });
+    assert.deepEqual(derivedCtx(f.store.state, 'W-2').openDeps, []);
   } finally { f.close(); }
 });
