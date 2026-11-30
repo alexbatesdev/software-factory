@@ -1,5 +1,6 @@
 // The factory's decision log: every command is one append-only row, and state is the fold of the rows.
 // Observations a reducer reads (now, GitHub reads) are stored on the row, so a replay never consults live data.
+import { signedOff } from './support.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import * as W from './work.mjs';
 import { parseAcs } from './derive.mjs';
@@ -51,6 +52,8 @@ export function derivedCtx(state, id, { prState = () => null, owner } = {}) {
     openQuestionIds: open.map(([k]) => k),
     openDeps: (rec(id)?.deps || []).filter(d => !W.SATISFIES_DEPS.includes(rec(d)?.phase)),
     samePr: samePrHolds(state, w),
+    // W-677: a support PR goes ready only on Alex's sign-off at its current head.
+    supportReady: supportOf(state, id) ? signedOff(state, id, 'ready', { head: w?.head }) : null,
     depPhase: d => rec(d)?.phase,
     depWorkerDone: d => [...(rec(d)?.assignments || [])].reverse().find(a => a.kind !== 'review')?.status === 'done',
     parked: (w?.assignments || []).filter(W.parked).map(a => {

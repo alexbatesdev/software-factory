@@ -63,3 +63,20 @@ test('a checkpoint counts only once Alex signs it off: sent back, withdrawn or a
     assert.equal(signedOff(f.store.state, 'W-1', 'ready', { head: 'def5678' }), false, 'a new head needs a new sign-off');
   } finally { f.close(); }
 });
+
+test('a support PR is marked ready only after Alex signs off the ready checkpoint at its head; other records are untouched (W-677)', async () => {
+  const { derivedCtx } = await import('../core/store.mjs'), { prReadyPreflight } = await import('../core/work.mjs');
+  const gated = f => prReadyPreflight(f.store.state.work['W-1'], null, derivedCtx(f.store.state, 'W-1')).some(r => /W-677/.test(r));
+  const plain = await serve({ support: false });
+  try { plain.store.state.work['W-1'].head = 'abc1234'; assert.equal(gated(plain), false); } finally { plain.close(); }
+  const f = await serve();
+  try {
+    f.store.state.work['W-1'].head = 'abc1234';
+    assert.equal(gated(f), true);
+    await f.act(S1, 'ask', ask('ready', {}));
+    await f.act('local-head', 'answer', { id: 'TB-1', choice: 'a' });
+    assert.equal(gated(f), false);
+    f.store.state.work['W-1'].head = 'def5678';
+    assert.equal(gated(f), true, 'a fixes push after the sign-off needs a new one');
+  } finally { f.close(); }
+});

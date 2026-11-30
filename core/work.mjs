@@ -1225,6 +1225,7 @@ export function prReadyPreflight(w, remote, ctx = {}) {
   const r = [];
   if (w.phase !== 'ready_for_human') r.push(`${w.id} is ${w.phase}, not ready for review.`);
   if (w.mergeHold?.draft) r.push(`Kept draft: ${w.mergeHold.why}.`);
+  if (ctx.supportReady === false) r.push(`A support PR goes ready only when Alex signs off its ready checkpoint at ${w.head} (W-677): ask checkpoint ready on ${w.id}.`);
   const g = gate(w, ctx);
   if (!g.ok) r.push(...g.reasons);
   const a = w.prReadyAuth;
