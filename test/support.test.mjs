@@ -239,3 +239,14 @@ test("a support intake is refused until it names every comment in the factory's 
     assert.equal((await none.act(S1, 'ask', { ...ask('intake'), work: 'W-2' }))[0], 200, "a spun-off record's intake covers its parent's thread");
   } finally { none.close(); }
 });
+
+test("a support record carries its Teamwork thread as an artifact a worker reads through the factory, apart from review reports (W-686)", async () => {
+  const { readRecord } = await import('../mcp/server.mjs'), { pendingArtifacts } = await import('../core/artifacts.mjs');
+  const f = await serve();
+  try {
+    f.store.append({ kind: 'artifact', payload: { key: 'W-1@thread:abc123', work: 'W-1', head: null, link: 'data/support-threads/W-1.md', from: 'host', status: 'retained', found: 'data/support-threads/W-1.md', sha256: 'f'.repeat(64), bytes: 900 } }, { now: NOW, by: 'teamwork' });
+    const arts = readRecord(f.store.state, 'W-1').artifacts;
+    assert.equal(arts.find(a => a.key === 'W-1@thread:abc123').url, `/api/artifacts/${'f'.repeat(64)}`);
+    assert.deepEqual(pendingArtifacts(f.store.state), [], 'not a review report waiting to be copied');
+  } finally { f.close(); }
+});

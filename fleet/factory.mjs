@@ -1,3 +1,4 @@
+import { codexOverrides } from './stream-tools.mjs';
 // The software factory's seats, and what it takes to bring each one up. Planners are pure; the effects take herdr as an argument.
 import os from 'node:os';
 import { execFile } from 'node:child_process';
@@ -18,7 +19,7 @@ export const QUIT = { claude: '/exit', codex: '/quit' };
 export function seatsOf(config) {
   const was = label => Object.entries(config.routing?.renamed || {}).filter(([, to]) => to === label).map(([from]) => from);
   const streams = Object.entries(config.routing?.supervisors || {}).filter(([, s]) => s.workspace).flatMap(([label, s]) => [
-    { label, kind: s.supervisorKind || 'claude', role: 'stream-supervisor', workspace: s.workspace, tab: ORCHESTRATOR_TAB },
+    { label, kind: s.supervisorKind || 'claude', role: 'stream-supervisor', workspace: s.workspace, tab: ORCHESTRATOR_TAB, ...(s.supervisorKind === 'codex' && config.streamTools && { codexArgs: codexOverrides(config.streamTools) }) },
     ...(s.worker ? [{ label: s.worker, kind: 'sbx', agent: agentOf(config, s.worker), workspace: s.workspace, tab: WORKER_TAB }] : []),
   ]);
   return [...(config.factory?.seats || []).filter(s => s.enabled !== false), ...streams].map(s => ({ ...s, was: was(s.label) }));
@@ -143,7 +144,7 @@ export async function startSeat(seat, pane, herdr) {
   // Codex sessions run in one shared app-server daemon whose environment names the pane that started it, so each Codex
   // seat is told its own pane, for its commands and for the factory server that finds its seat by pane (W-560, W-557).
   // No "Update available" dialog parks a host Codex seat at start; W-299 covers sbx workers (W-669).
-  const own = seat.kind === 'codex' ? ['-c', `shell_environment_policy.set.HERDR_PANE_ID="${pane}"`, '-c', `mcp_servers.software-factory.env.HERDR_PANE_ID="${pane}"`, '-c', 'check_for_update_on_startup=false'] : [];
+  const own = seat.kind === 'codex' ? ['-c', `shell_environment_policy.set.HERDR_PANE_ID="${pane}"`, '-c', `mcp_servers.software-factory.env.HERDR_PANE_ID="${pane}"`, '-c', 'check_for_update_on_startup=false', ...(seat.codexArgs || [])] : [];
   const args = seat.kind === 'codex' ? (seat.resume ? ['resume', ...own, seat.resume] : seat.role ? [...own,`You are the "${seat.label}" seat of the software factory. Read ${os.homedir()}/Code/.claude/agents/${seat.role}.md now and act as that role for this whole session. Your factory tools are the software-factory MCP tools; the factory knows your seat from your pane label.`] : [])
     : seat.role ? ['--agent', seat.role] : [];
   await pause(4000); // a fresh shell isn't ready for agent start straight away

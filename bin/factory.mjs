@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { herdrRaw as herdr } from '../fleet/herdr.mjs';
+import { toolsDrift } from '../fleet/stream-tools.mjs';
 import { seatsOf, planFactory, planStop, slotFor, startSeat, stopSeat, argvOf as argvIn, resumedSession, agentSettingIn } from '../fleet/factory.mjs';
 import { bridgeLine, adoptSandbox, sandboxOf, restoreBaseline } from '../hosts/sbx.mjs';
 import { openStore } from '../core/store.mjs';
@@ -135,5 +136,12 @@ async function rename() {
 
 if (cmd === 'down') await down();
 else if (cmd === 'rename') await rename();
-else if (cmd === 'up' || cmd === 'status') await up(cmd === 'up');
+else if (cmd === 'up' || cmd === 'status') {
+  await up(cmd === 'up');
+  // W-686: a stream's tooling comes from config.streamTools; a Claude role file that drifts from it is reported here.
+  if (config.streamTools) {
+    const d = toolsDrift(fs.readFileSync(path.join(os.homedir(), 'Code/.claude/agents/stream-supervisor.md'), 'utf8'), config.streamTools);
+    if (d.missing.length || d.extra.length) console.log(`stream-supervisor.md tools drift from config.streamTools (missing: ${d.missing.join(', ') || 'none'}; extra: ${d.extra.join(', ') || 'none'}): node bin/stream-tools.mjs --script <path> writes the fix for Alex`);
+  }
+}
 else { console.error(`unknown command ${cmd}: status | up | down | rename`); process.exit(2); }

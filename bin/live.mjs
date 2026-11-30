@@ -43,7 +43,7 @@ import { syncResolvedThreads } from '../effects/threads.mjs';
 import { syncQuestionThreads, syncQuestionRoutes } from '../effects/question-threads.mjs';
 import { autoReadyTick } from '../effects/pr-ready.mjs';
 import { planRecycles, releaseFinished, blockKey, diskNote } from '../core/recycle.mjs';
-import { retainArtifacts, unretainedStreams } from '../core/artifacts.mjs';
+import { retainArtifacts, unretainedStreams, storeBytes, looksSecret } from '../core/artifacts.mjs';
 import { readReport, readUsage } from '../hosts/sbx.mjs';
 import { readFile } from 'node:fs/promises';
 import { backup, backupPlan, verifyBackup } from './backup.mjs';
@@ -756,7 +756,10 @@ async function supportThreadTick() {
       if (snap.hash === w.supportThread?.hash) continue;
       const path = join(THREADS, `${w.id}.md`);
       writeFileSync(path, snap.text);
-      apply([{ kind: 'event', target: w.id, payload: { type: 'support_thread', path, commentIds: snap.commentIds, total: snap.total, hash: snap.hash } }], 'teamwork');
+      // Kept as the record's artifact too, so a worker reads it through the factory, never through a credential (W-686).
+      const bytes = Buffer.from(snap.text), art = looksSecret(bytes) ? null : { sha256: storeBytes(ARTIFACTS, bytes), bytes: bytes.length };
+      apply([{ kind: 'event', target: w.id, payload: { type: 'support_thread', path, commentIds: snap.commentIds, total: snap.total, hash: snap.hash } },
+        ...(art ? [{ kind: 'artifact', payload: { key: `${w.id}@thread:${snap.hash}`, work: w.id, head: null, link: path, from: 'host', status: 'retained', found: path, ...art } }] : [])], 'teamwork');
     } catch (e) { once(`support thread ${w.id}: ${e.message}`); }
   }
 }
