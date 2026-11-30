@@ -18,7 +18,7 @@ import { sourceCommands, sourceIndex } from '../core/correlate.mjs';
 import { parseAcs } from '../core/derive.mjs';
 import { inboxCommands, expiredMessages, restartCommands } from '../core/inbox.mjs';
 import { wakePlan } from '../core/wake.mjs';
-import { autoDispatchPlan, busyStreams } from '../core/dispatch.mjs';
+import { autoDispatchPlan, busyStreams, workersDown } from '../core/dispatch.mjs';
 import { scoutPlan } from '../core/scout.mjs';
 import { mergeCloses, holdReleases, closedPrWithdrawals, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
 import { TERMINAL, trackOf, stranded, observeHealth, skipNotes, REVIEW_CAP_FROM } from '../core/work.mjs';
@@ -147,7 +147,9 @@ function autoDispatchTick() {
   const views = Object.values(s.work).map(w => ({ ...prGateView(s, w), ...derivedCtx(s, w.id, prs), ...(gates.has(w.id) ? { projectGate: gates.get(w.id) } : {}), hotfix: openPrs.get(w.links?.pr)?.base === 'production' }));
   const terminals = [...(fleet?.others || []), ...(fleet?.units || []).flatMap(u => [u.supervisor, u.worker].filter(Boolean))].filter(a => a.workspace === 'Terminals').map(a => a.label);
   const toldRequests = new Set(Object.values(s.messages).flatMap(m => [m.about?.requests].flat().filter(Boolean)));
-  const plan = autoDispatchPlan(views, { supervisors: config.routing.supervisors, ...skipped(), drain, prApproval: config.prApproval, running: tuned, toldRequests, now: now(), agentFallbackMs: config.autoDispatch?.agentFallbackMs }, { terminals });
+  // A stream whose worker isn't running takes no new work either (W-698); only a fresh fleet read says so.
+  const held = new Map([...(fleet ? workersDown(fleet.units, config.routing.supervisors) : []), ...drain]);
+  const plan = autoDispatchPlan(views, { supervisors: config.routing.supervisors, ...skipped(), drain: held, prApproval: config.prApproval, running: tuned, toldRequests, now: now(), agentFallbackMs: config.autoDispatch?.agentFallbackMs }, { terminals });
   heldRequests = new Set(plan.filter(p => !p.action && p.request).map(p => p.request));
   // One factory queue (W-505): a waiting round moves to the free stream; its owner follows when it was the old stream's.
   for (const p of plan.filter(p => p.action === 'route')) {
@@ -157,7 +159,7 @@ function autoDispatchTick() {
     catch (e) { log(`route ${p.request} refused: ${e.message}`); }
   }
   lastPlan = plan;
-  lastBusy = [...busyStreams(views, { supervisors: config.routing.supervisors, drain, toldRequests })];
+  lastBusy = [...busyStreams(views, { supervisors: config.routing.supervisors, drain: held, toldRequests })];
   for (const p of plan.filter(p => p.action === 'retune')) if (!retune.has(p.to)) { retune.set(p.to, p); log(`retune ${p.to} for ${p.id}: ${p.reason}`); }
   for (const p of plan.filter(p => p.action === 'resume')) {
     const key = `${p.id}/${p.assignmentId}/v${p.version}`;

@@ -61,6 +61,18 @@ export function busyStreams(works, cfg) {
   return busy;
 }
 
+/** Streams whose sbx worker can't start a job (W-698): no pane, or a pane with no `sbx exec` in it (fleet/herdr.mjs sandboxOf). */
+export function workersDown(units, supervisors) {
+  const down = new Map();
+  for (const [to, s] of Object.entries(supervisors || {})) {
+    if (!s?.worker) continue;
+    const w = units.find(u => u.worker?.label === s.worker)?.worker;
+    if (!w) down.set(to, `${s.worker} has no pane`);
+    else if (!w.sandbox) down.set(to, `${s.worker} isn't running (its pane is up, its sandbox process is not)`);
+  }
+  return down;
+}
+
 const worked = w => (w.assignments || []).some(a => a.kind !== 'review' && ['started', 'blocked', 'done'].includes(a.status));
 const STREAM_LOAD = ['queued', ...BUILDING, ...REVIEWING];
 

@@ -439,3 +439,19 @@ test('one PR gets one internal review at a time, after any job running on that P
   assert.equal(q['W-46'].action, null);
   assert.ok(q['W-46'].reason.includes("W-45's review covers this PR"), q['W-46'].reason);
 });
+
+test('a stream whose sbx worker is not running is not offered work, priority work included (W-698)', async () => {
+  const { workersDown } = await import('../core/dispatch.mjs');
+  const sups = { 'sup: a': { worker: 'sbx: a' }, 'sup: b': { worker: 'sbx: b' }, 'sup: host': { repos: { x: '~/x' } } };
+  const units = [{ supervisor: { label: 'sup: a' }, worker: { label: 'sbx: a', sandbox: null } }, { supervisor: { label: 'sup: b' }, worker: { label: 'sbx: b', sandbox: 'box-b' } }];
+  const down = workersDown(units, sups);
+  assert.deepEqual([...down.keys()], ['sup: a'], 'a pane with no sandbox process is down; a host stream has no sbx worker to check');
+  assert.match(workersDown([], sups).get('sup: b'), /no pane/);
+  // sup: b carries more load, so without the down check the priority record goes to sup: a.
+  const busyOnB = { id: 'W-2', phase: 'queued', stream: 'sup: b', kind: 'task', requests: [], assignments: [], links: {}, openDeps: [], externalDeps: [] };
+  const urgent = { id: 'W-1', title: 'Out ASAP', phase: 'ready', priority: 1, openQuestions: 0, openDeps: [], externalDeps: [], requests: [], assignments: [], links: {} };
+  const cfgOf = drain => ({ supervisors: sups, drain });
+  assert.equal(autoDispatchPlan([urgent, busyOnB], cfgOf(new Map())).find(p => p.id === 'W-1').to, 'sup: a');
+  const p = autoDispatchPlan([urgent, busyOnB], cfgOf(down)).find(p => p.id === 'W-1');
+  assert.equal(p.to, 'sup: b');
+});
