@@ -215,6 +215,7 @@ test("a Codex seat is told its own pane: the shared Codex daemon's environment n
     const args = calls.find(c => c[1] === 'start').slice(calls.find(c => c[1] === 'start').indexOf('--') + 1);
     assert.ok(args.includes('shell_environment_policy.set.HERDR_PANE_ID="w9:p7"'), `${seat.label}: its commands see its pane`);
     assert.ok(args.includes('mcp_servers.software-factory.env.HERDR_PANE_ID="w9:p7"'), `${seat.label}: the factory server sees its pane`);
+    assert.ok(args.includes('check_for_update_on_startup=false'), `${seat.label}: no "Update available" dialog parks it at start (W-669)`);
   }
   assert.equal(calls.find(c => c[1] === 'start').at(-1), 'abc', 'resume keeps its session id last');
 });
