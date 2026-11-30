@@ -702,6 +702,8 @@ export function applyEvent(work, e, ctx) {
       const a = currentAssignment(w, e.assignmentId, e.expectedVersion);
       if (!['started', 'working', 'blocked'].includes(e.stage)) fail('A progress stage is started, working or blocked.');
       if (e.waitingOn !== undefined && (e.stage !== 'blocked' || typeof e.waitingOn !== 'string')) fail('waitingOn names what a blocked assignment waits on: TB-n, W-n or a short text.');
+      // W-679: a job resumed or handed on to a fresh worker names that worker's pane, so its reports and stop notices find it.
+      if (e.owner && e.owner !== a.owner) { if (e.stage === 'blocked') fail('A new owner takes the job: give it with stage started or working.'); a.owner = e.owner; if (takesOwner(a)) w.owner = e.owner; }
       if (e.stage === 'started') { if (a.status !== 'queued' && a.status !== 'blocked') fail(`${a.id} is already ${a.status}.`); startAssignment(w, a, ctx); if (a.waitingOn) { a.waitingOn = null; a.waitingActor = null; } }
       else {
         if (e.stage === 'working' && a.status !== 'started') fail(`${a.id} is ${a.status}; report --stage started before working.`);
