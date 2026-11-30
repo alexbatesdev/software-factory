@@ -220,7 +220,7 @@ test('the server serves each seat its current tool table', async () => {
   const f = await serveWith({});
   try {
     const tools = await (await fetch(`${f.base}/api/tools`, { headers: { 'x-seat': 'questions router' } })).json();
-    assert.deepEqual(tools.map(t => t.name).sort(), ['ack', 'create', 'deliverables', 'inbox', 'questions', 'read', 'route', 'set_owner']);
+    assert.deepEqual(tools.map(t => t.name).sort(), ['ack', 'checkpoints', 'create', 'deliverables', 'inbox', 'questions', 'read', 'route', 'set_owner']);
     assert.ok(tools.every(t => t.inputSchema?.type === 'object'));
   } finally { f.close(); }
 });
@@ -454,7 +454,7 @@ test("local-head's tools offer every board action, each with a field for Alex's 
   const { toolsFor } = await import('../mcp/server.mjs');
   const tools = toolsFor('local-head');
   assert.ok(tools.some(t => t.name === 'cancel') && tools.some(t => t.name === 'resolve_thread'));
-  assert.ok(tools.filter(t => !['inbox', 'read', 'questions', 'deliverables'].includes(t.name)).every(t => t.inputSchema.properties.alexAsked), 'every action tool takes alexAsked');
+  assert.ok(tools.filter(t => !['inbox', 'read', 'questions', 'checkpoints', 'deliverables'].includes(t.name)).every(t => t.inputSchema.properties.alexAsked), 'every action tool takes alexAsked');
   assert.ok(!toolsFor('factory-lead').some(t => t.inputSchema.properties.alexAsked), 'only local-head speaks for Alex');
 });
 

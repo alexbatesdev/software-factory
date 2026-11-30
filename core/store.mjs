@@ -6,7 +6,7 @@ import * as W from './work.mjs';
 import { parseAcs } from './derive.mjs';
 import { inferStream } from './notifier.mjs';
 import { sourceIndex, ownerOf, claimPr, refresh } from './correlate.mjs';
-import { foldQuestion } from './questions.mjs';
+import { foldQuestion , QUESTION_ID } from './questions.mjs';
 import { PR_REF, prRefUrl, prKey } from './units.mjs';
 import { foldThread, THREAD_KINDS } from './threads.mjs';
 import { foldTaskRequest, TASK_KINDS } from './task-requests.mjs';
@@ -62,7 +62,7 @@ export function derivedCtx(state, id, { prState = () => null, owner } = {}) {
       const parkedAt = (a.history || []).at(-1)?.at || '';
       const recycle = /recycle/i.test(a.waitingOn) && Object.values(state.messages || {}).some(m => m.to === w.stream && m.about?.recycled && m.at > parkedAt);
       return { assignmentId: a.id, version: a.version, waitingOn: a.waitingOn, ...(merged && { why: `${a.waitingOn} merged on GitHub` }), ...(recycle && { recycle: true, why: 'its stream was recycled' }),
-        cleared: /^TB-\d+$/.test(a.waitingOn) ? state.questions[a.waitingOn]?.status !== 'open' : /^W-\d+$/.test(a.waitingOn) ? W.SATISFIES_DEPS.includes(rec(a.waitingOn)?.phase) : merged || recycle };
+        cleared: QUESTION_ID.test(a.waitingOn) ? state.questions[a.waitingOn]?.status !== 'open' : /^W-\d+$/.test(a.waitingOn) ? W.SATISFIES_DEPS.includes(rec(a.waitingOn)?.phase) : merged || recycle };
     }),
   };
 }

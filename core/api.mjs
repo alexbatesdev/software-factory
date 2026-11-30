@@ -19,7 +19,7 @@ import { decideTaskRequests, STUCK_MS } from './task-requests.mjs';
 import { decideAwsRequests } from './aws-access.mjs';
 import { sameClassMissing, escapes, needsPrApproval, awaitsPrApproval, wouldAwaitPrApproval, DEFAULT_REPO, TERMINAL } from './work.mjs';
 import { resolveThreads } from '../effects/threads.mjs';
-import { toolsFor, readTool, READ_TOOLS } from '../mcp/server.mjs';
+import { toolsFor, readTool, READ_TOOLS, CHECKPOINTS_NAME } from '../mcp/server.mjs';
 
 const PAGE = new URL('../views/index.html', import.meta.url), PROJECTS_PAGE = new URL('../views/projects.html', import.meta.url), QUEUE_PAGE = new URL('../views/queue.html', import.meta.url);
 const VENDOR = ['marked-12.0.2.min.js', 'purify-3.1.6.min.js'];
@@ -224,9 +224,9 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
       if (req.method === 'GET' && url.pathname === '/api/board') {
         const s = store.state, inbox = {};
         for (const m of Object.values(s.messages)) if (!m.ackedAt) inbox[m.to] = (inbox[m.to] || 0) + 1;
-        const questions = Object.entries(s.questions).map(([id, q]) => ({ id, ...q })).filter(reachesAlex).map(({ id, title, work, recommend, amendments }) => ({ id, title, work, recommend, amendments: amendments || [], support: supportOf(s, work) }));
+        const questions = Object.entries(s.questions).map(([id, q]) => ({ id, ...q })).filter(q => reachesAlex(q) && !q.checkpoint).map(({ id, title, work, recommend, amendments }) => ({ id, title, work, recommend, amendments: amendments || [], support: supportOf(s, work) }));
         const o = observed(), disk = Object.fromEntries((o.units || []).filter(u => o.health?.[u.id]).map(u => [u.supervisor?.label, o.health[u.id].diskPct]));
-        return send(res, 200, { mode: readOnly ? 'shadow (read-only)' : 'live', seq: s.seq, buckets: config.buckets, questions, inbox,
+        return send(res, 200, { mode: readOnly ? 'shadow (read-only)' : 'live', seq: s.seq, buckets: config.buckets, questions, checkpoints: readTool(s, 'checkpoints'), checkpointsName: config.checkpoints?.name || CHECKPOINTS_NAME, inbox,
           newPrs: Object.values(s.work).filter(w => awaitsPrApproval(prGateView(s, w), config.prApproval)).map(w => ({ id: w.id, title: w.title, objective: w.objective || null, from: w.proposedFrom || w.source?.by || w.source?.type || null, repo: w.repo || null, support: supportOf(s, w.id), proposal: w.proposal || null, duplicateHits: w.duplicateHits || null })),
           awsRequests: Object.values(s.awsRequests || {}).filter(r => ['requested', 'approved', 'failed'].includes(r.status)).map(r => ({ ...r, title: s.work[r.work]?.title || null, support: supportOf(s, r.work) })),
           taskRequests: Object.values(s.taskRequests || {}).filter(t => ['requested', 'approved', 'failed'].includes(t.status)).map(t => ({ ...t, stuck: t.status === 'approved' && Date.parse(now()) - Date.parse(t.approvedAt) > STUCK_MS, title: s.work[t.work]?.title || null, support: supportOf(s, t.work) })),

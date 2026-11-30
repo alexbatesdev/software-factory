@@ -1,3 +1,4 @@
+import { QUESTION_ID } from './questions.mjs';
 import { compareText } from './ci-compare.mjs';
 import { prKey } from './units.mjs';
 import { isTrustedReviewSeat } from './capabilities.mjs';
@@ -899,7 +900,7 @@ export function applyEvent(work, e, ctx) {
       break;
     }
     case 'carries_out':
-      if (!/^TB-\d+$/.test(e.question || '')) fail('carries_out names a question, TB-n.');
+      if (!QUESTION_ID.test(e.question || '')) fail('carries_out names a question, TB-n.');
       w.carriesOut = [...new Set([...(w.carriesOut || []), e.question])];
       note(w, ctx, `Carries out Alex's answer to ${e.question}.`);
       break;

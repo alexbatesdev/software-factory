@@ -3,6 +3,7 @@
 import { ACTIONS, ROLES } from '../core/capabilities.mjs';
 import { roleOf } from '../core/api.mjs';
 import { reachesAlex } from '../core/derive.mjs';
+import { QUESTION_ID } from '../core/questions.mjs';
 
 const obj = (props, required = []) => ({ type: 'object', properties: props, required, additionalProperties: true });
 const str = description => ({ type: 'string', description });
@@ -10,6 +11,7 @@ const str = description => ({ type: 'string', description });
 const TOOLS = {
   inbox: ['Your unread factory messages. Ack each once handled.', obj({}), 'read'],
   read: ['A work record (work: W-n), a question in full (question: TB-n), or the whole factory when neither is given.', obj({ work: str('W-n'), question: str('TB-n') }), 'read'],
+  checkpoints: ["Alex's open sign-offs, the support checkpoints (W-677, W-682), each with its details as readable text and its record: a separate channel from his decision questions. Answered with answer: a signs off, b sends it back.", obj({}), 'read'],
   questions: ["Alex's open questions in full (options, recommendation, why, what prompted it), each with its record and project; all: true adds unverified ones.", obj({ all: { type: 'boolean' } }), 'read'],
   merge_hold: ['Hold a record\'s PR from auto-merge (e.g. waiting on product\'s answer) without holding its work; release: true with the answer clears it.', obj({ work: str('W-n'), why: str('what it waits on, or the answer that releases it'), release: { type: 'boolean' }, draft: { type: 'boolean', description: 'also keep the PR draft: the factory never marks it ready until the hold is released (W-641)' } }, ['work', 'why']), 'merge_hold'],
   deliverables: ['The deliverable inbox: active items with their record and author (all: true adds archived ones), or one in full with its text (id: D-n).', obj({ id: str('D-n'), all: { type: 'boolean' }, work: str('W-n: only this record\'s') }), 'read'],
@@ -53,11 +55,13 @@ export function readRecord(s, id) {
 }
 
 // A session started before a read tool existed posts it as an action, so the server answers these too (W-585).
-export const READ_TOOLS = ['read', 'deliverables', 'questions'];
+export const READ_TOOLS = ['read', 'deliverables', 'questions', 'checkpoints'];
+/** The support checkpoints' channel name until Alex names it; config.checkpoints.name renames it (W-682). */
+export const CHECKPOINTS_NAME = 'Sign-offs';
 /** A read tool's answer from the factory state (as /api/state serves it). */
 export function readTool(s, name, args = {}) {
   if (name === 'read') {
-    const q = args.question || (/^TB-\d+$/.test(args.work || '') ? args.work : null);
+    const q = args.question || (QUESTION_ID.test(args.work || '') ? args.work : null);
     if (q) return s.questions[q] ? { id: q, ...s.questions[q] } : `There is no ${q}.`;
     return args.work ? readRecord(s, args.work) || `There is no ${args.work}.` : { work: Object.values(s.work).map(w => ({ id: w.id, title: w.title, phase: w.phase, stream: w.stream })) };
   }
@@ -66,7 +70,8 @@ export function readTool(s, name, args = {}) {
     if (args.id) return all.find(x => x.id === args.id) || `There is no ${args.id}.`;
     return all.filter(d => (args.all || !d.archived) && (!args.work || d.work === args.work)).map(({ text: body, ...d }) => ({ ...d, chars: body.length }));
   }
-  const open = Object.entries(s.questions).map(([id, q]) => ({ id, ...q })).filter(q => q.status === 'open' && (args.all || reachesAlex(q)));
+  // Support checkpoints are their own channel (W-682): never mixed into Alex's decision questions.
+  const open = Object.entries(s.questions).map(([id, q]) => ({ id, ...q })).filter(q => q.status === 'open' && (args.all || reachesAlex(q)) && !q.checkpoint === (name === 'questions'));
   return open.map(q => { const w = s.work[q.work]; return { ...q, record: w ? { id: w.id, title: w.title, phase: w.phase, stream: w.stream || null, project: w.project?.name || null, pr: w.links?.pr || null } : null }; });
 }
 

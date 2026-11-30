@@ -1,8 +1,9 @@
+import { QUESTION_ID } from './questions.mjs';
 // The factory actions (capabilities.mjs) as log commands. Each action yields only its own command kinds and event types,
 // so a role granted `progress` can't send an `await_approval` by naming it.
 import { DEFAULT_REPO } from './work.mjs';
 const fail = msg => { throw new Error(msg); };
-const TYPED_WAIT = /^(TB-\d+|W-\d+|#\d+|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+)$/, ACTORS = ['alex', 'other'];
+const TYPED_WAIT = /^((?:TB|SO)-\d+|W-\d+|#\d+|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+)$/, ACTORS = ['alex', 'other'];
 export const PROPOSAL_FIELDS = ['prompted', 'addresses', 'whyThisFix', 'since', 'customerImpact', 'duplicateSearch'];
 const ev = (target, payload) => ({ kind: 'event', target, payload });
 const need = (args, ...keys) => { for (const k of keys) if (args[k] === undefined || args[k] === '') fail(`Missing "${k}".`); };
@@ -10,7 +11,7 @@ const need = (args, ...keys) => { for (const k of keys) if (args[k] === undefine
 const BUILD = {
   ack: a => {
     need(a, 'ref');
-    if (/^TB-\d+$/.test(a.ref)) return [{ kind: 'question_ack', target: a.ref, payload: { outcome: a.outcome, note: a.note } }];
+    if (QUESTION_ID.test(a.ref)) return [{ kind: 'question_ack', target: a.ref, payload: { outcome: a.outcome, note: a.note } }];
     if (/^M-\d+$/.test(a.ref)) return [{ kind: 'ack_message', target: a.ref, payload: { outcome: a.outcome } }];
     const [w, r] = a.ref.split('/');
     return [ev(w, { type: 'ack', requestId: r, outcome: a.outcome || 'received', note: a.note, by: a.by })];
@@ -78,7 +79,7 @@ const BUILD = {
     const proposal = a.proposal ? [ev(a.work, { type: 'proposal', ...Object.fromEntries(PROPOSAL_FIELDS.map(k => [k, String(a.proposal[k]).trim()])) })] : [];
     // A hold on a question (Alex, 11-09) shows on his list and releases when he answers.
     const questions = a.untilAnswered ? String(a.untilAnswered).split(/[\s,]+/).filter(Boolean) : [];
-    if (questions.some(q => !/^TB-\d+$/.test(q))) fail('untilAnswered takes questions as TB-n.');
+    if (questions.some(q => !QUESTION_ID.test(q))) fail('untilAnswered takes questions as TB-n or SO-n.');
     // A hold with no release condition has a review date and a reviewer, or names who it is deferred to (W-317).
     if (a.reviewBy && !/^\d{4}-\d{2}-\d{2}$/.test(a.reviewBy)) fail('reviewBy takes a date, YYYY-MM-DD.');
     if (a.reviewBy && !a.reviewer) fail('reviewBy needs a reviewer: the seat that reviews the hold on that date.');

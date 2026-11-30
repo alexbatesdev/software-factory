@@ -31,6 +31,9 @@ dl.bd { display: grid; grid-template-columns: 150px 1fr; gap: 4px 10px; margin: 
 .ttag { display: inline-block; font-size: 11px; font-weight: 600; color: var(--factory); border: 1px solid var(--factory); border-radius: 4px; padding: 0 4px; margin-left: 4px; }
 .stag { display: inline-block; font-size: 11px; font-weight: 700; color: var(--gold); border: 1px solid var(--gold); border-radius: 4px; padding: 0 4px; margin-right: 4px; }
 .group { background: var(--card); border: 1px solid var(--you); border-radius: 8px; padding: 6px 10px; }
+/* Support checkpoints (W-682): their own channel, each with the evidence Alex signs off. */
+.cps .cp { background: var(--card); border-radius: 8px; padding: 8px 12px; margin-top: 10px; }
+.cps .cp dd { white-space: pre-wrap; }
 .group b { color: var(--you); margin-right: 6px; } .group .ids { font-size: 12px; color: var(--mute); }
 
 /* Each tier is a band; cards wrap across it. Loud for you, quiet for the factory. */
@@ -107,6 +110,10 @@ button:disabled { opacity: .5; cursor: default; }
 <section class="you" id="you" hidden>
   <div class="head"><span class="big" id="youCount"></span><h2>waiting on you</h2><span class="mute" style="margin-left:10px">Ask local-head "what's waiting on me" to answer them.</span></div>
   <div class="groups" id="youGroups"></div>
+</section>
+<section class="you cps" id="cps" hidden>
+  <div class="head"><span class="big" id="cpCount"></span><h2 id="cpName"></h2><span class="mute" style="margin-left:10px">Answer through local-head: a signs off, b sends it back.</span></div>
+  <div id="cpList"></div>
 </section>
 <aside id="dside" hidden>
   <div class="sh"><h2>Deliverables</h2><label class="mute"><input type="checkbox" id="dArch"> show archived</label><button id="dClose">Close</button></div>
@@ -201,6 +208,19 @@ async function render() {
     g.append(box);
   }
   document.getElementById('you').hidden = !total;
+
+  const cps = b.checkpoints || [], cl = document.getElementById('cpList'); cl.replaceChildren();
+  document.getElementById('cpCount').textContent = cps.length;
+  document.getElementById('cpName').textContent = b.checkpointsName || 'Sign-offs';
+  for (const q of cps) {
+    const box = el('div', 'cp support'), dl = el('dl', 'bd');
+    box.append(el('b', null, `${q.id} · ${q.checkpoint} · ${q.work || ''} `), el('span', null, q.title), el('div', 'mute', q.record?.title || ''));
+    for (const [k, v] of Object.entries(q.details || {})) dl.append(el('dt', null, k), el('dd', null, v));
+    for (const a of q.amendments || []) dl.append(el('dt', null, `added ${a.at.slice(11, 16)}Z`), el('dd', null, a.note));
+    if (dl.childElementCount) box.append(dl);
+    cl.append(box);
+  }
+  document.getElementById('cps').hidden = !cps.length;
 
   threadsPanel(b.threads || []); newPrsPanel(b.newPrs || []); tasksPanel(b.taskRequests || []); awsPanel(b.awsRequests || []);
   document.getElementById('awsN').textContent = (b.awsRequests || []).length;

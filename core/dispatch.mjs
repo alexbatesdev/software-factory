@@ -1,3 +1,4 @@
+import { QUESTION_ID } from './questions.mjs';
 // Auto-dispatch (Alex, 2026-10-28): which ready or queued records start themselves this tick, and why the rest wait.
 // Pure: the server applies the plan through ordinary events and logs each one on its record.
 import { routeOf, currentRequest } from './notifier.mjs';
@@ -116,7 +117,7 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
     // GitHub's fixes round (CI red, changes requested) reaches its supervisor anyway; it parks on a question if it needs one (W-544, W-566).
     const githubRound = job?.type === 'fixes' && job.by === 'github';
     // A waiting round's derived wait names its stream picking it up, which is this queue, not a blocker; a question doesn't hold GitHub's round.
-    if (w.waitingOn && !(job && (labels.includes(w.waitingOn.who) || workers.has(w.waitingOn.who))) && !(githubRound && /^TB-\d+$/.test(w.waitingOn.who))) { wait(`waiting on ${w.waitingOn.who}: ${w.waitingOn.what}`); return; }
+    if (w.waitingOn && !(job && (labels.includes(w.waitingOn.who) || workers.has(w.waitingOn.who))) && !(githubRound && QUESTION_ID.test(w.waitingOn.who))) { wait(`waiting on ${w.waitingOn.who}: ${w.waitingOn.what}`); return; }
     // A host worker has a per-job label, so it counts as a worker when its stream's supervisor recorded it (W-602).
     const briefedBy = l => (w.assignments || []).some(a => a.owner === w.owner && a.by === l);
     if (w.owner && !labels.includes(w.owner) && !workers.has(w.owner) && !(labels.includes(w.stream) && briefedBy(w.stream))) { wait(`owned by ${w.owner}, not a stream`); return; }

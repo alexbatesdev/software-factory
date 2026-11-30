@@ -1,5 +1,8 @@
 // Questions for Alex: asked by a seat, answered by Alex through local-head, routed by the questions router, acked by whoever acts.
 const fail = msg => { throw new Error(msg); };
+/** Every id a question to Alex can carry: TB-n decisions, and SO-n sign-offs (support checkpoints) from SO_FROM (W-682). */
+export const QUESTION_ID = /^(TB|SO)-\d+$/;
+const SO_FROM = '2026-11-30T19:20:00.000Z';
 
 /** Apply an ask / answer / route / question_ack / question_amend row to state.questions in place; returns the question id. */
 export function foldQuestion(state, { kind, target, payload: p, ctx }) {
@@ -14,7 +17,8 @@ export function foldQuestion(state, { kind, target, payload: p, ctx }) {
       if (!(w.findings || []).some(f => f.source?.type === 'threads' && f.source.ids?.includes(p.threadId))) fail(`GitHub never reported thread ${p.threadId} on ${p.work}'s PR.`);
       thread = { id: p.threadId, pr: w.links.pr, url: null, postedAt: null };
     }
-    const id = `TB-${state.nextQuestion++}`;
+    // Sign-offs (support checkpoints) reach Alex in their own channel with their own ids (W-682); earlier ones keep their TB ids on replay.
+    const id = p.checkpoint && ctx.now >= SO_FROM ? `SO-${(state.nextCheckpoint = (state.nextCheckpoint || 1) + 1) - 1}` : `TB-${state.nextQuestion++}`;
     // Origin fields carry where the question came from (Alex, 10-22: every decision names what prompted it).
     const origin = Object.fromEntries(['promptedBy', 'why', 'ac', 'recommendWhy', 'item', 'wwbd'].map(k => [k, p[k] ?? null]));
     state.questions[id] = { title: p.title, options: p.options || [], recommend: p.recommend || null, work: p.work || null, ...origin, from: ctx.by, source: 'inbox', verification: 'verified', status: 'open', at: ctx.now, ...(thread && { thread }), ...(p.audience && { audience: p.audience }), ...(p.checkpoint && { checkpoint: p.checkpoint, details: p.details || {}, ...(p.head && { head: p.head }) }) };

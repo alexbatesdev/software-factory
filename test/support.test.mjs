@@ -48,12 +48,12 @@ test('a checkpoint is asked only on a support record, with every detail Alex sig
     assert.match(body.error, /facts.*hypothesis/);
     assert.match((await f.act(S1, 'ask', ask('intake', { audience: 'product' })))[1].error, /nothing is posted outside/);
     assert.equal((await f.act(S1, 'ask', ask('intake', { options: [{ key: 'z', text: 'ship it' }], recommend: 'z' })))[0], 200);
-    const q = f.store.state.questions['TB-1'];
+    const q = f.store.state.questions['SO-1'];
     assert.equal(q.checkpoint, 'intake');
     assert.deepEqual(q.details, INTAKE);
     assert.deepEqual(q.options.map(o => o.key), ['a', 'b'], 'the factory sets the options, so "a" always means signed off');
     assert.equal(q.recommend, null, 'the factory never recommends signing its own checkpoint');
-    assert.match((await f.act('local-head', 'answer', { id: 'TB-1', choice: 'rec' }))[1].error, /only Alex's own choice/);
+    assert.match((await f.act('local-head', 'answer', { id: 'SO-1', choice: 'rec' }))[1].error, /only Alex's own choice/);
   } finally { f.close(); }
 });
 
@@ -75,7 +75,7 @@ test('a checkpoint counts only once Alex signs it off: sent back, withdrawn or a
     await f.sign('intake', 'b');
     assert.equal(signedOff(f.store.state, 'W-1', 'intake'), false, 'sent back');
     await f.act(S1, 'ask', ask('intake'));
-    await f.act(S1, 'ask', { withdraw: 'TB-2', note: 'new evidence' });
+    await f.act(S1, 'ask', { withdraw: 'SO-2', note: 'new evidence' });
     assert.equal(signedOff(f.store.state, 'W-1', 'intake'), false, 'withdrawn');
     await f.sign('intake');
     assert.equal(signedOff(f.store.state, 'W-1', 'intake'), true);
@@ -157,10 +157,27 @@ test('checkpoint details sent as lists or objects are kept readable, and an empt
   try {
     const details = { threadRead: { comments: 6, attachments: ['grades.csv'] }, facts: ['One position each.', 'Validation tables are correct.'], hypothesis: "Casey: the ADP job title's level." };
     assert.equal((await f.act(S1, 'ask', ask('intake', { details })))[0], 200);
-    const q = f.store.state.questions['TB-1'];
+    const q = f.store.state.questions['SO-1'];
     assert.match(q.details.facts, /One position each\.[\s\S]*Validation tables are correct\./);
     assert.match(q.details.threadRead, /"attachments"[\s\S]*grades\.csv/);
     assert.doesNotMatch(JSON.stringify(q.details), /object Object/);
     assert.match((await f.act(S1, 'ask', ask('intake', { details: { ...details, facts: [] } })))[1].error, /facts/);
+  } finally { f.close(); }
+});
+
+test("support checkpoints reach Alex in their own channel with SO ids, never in his decision questions (W-682)", async () => {
+  const { readTool } = await import('../mcp/server.mjs');
+  const f = await serve();
+  try {
+    await f.act(S1, 'ask', { title: 'Which grade wins?', options: [{ key: 'a', text: 'ADP' }], work: 'W-1', wwbd: 'no passage applies' });
+    assert.equal((await f.act(S1, 'ask', ask('intake', { details: { ...INTAKE, facts: ['One position each.'] } })))[0], 200);
+    const s = f.store.state;
+    assert.deepEqual(readTool(s, 'questions').map(q => q.id), ['TB-1']);
+    const [cp] = readTool(s, 'checkpoints');
+    assert.equal(cp.id, 'SO-1');
+    assert.equal(cp.record.id, 'W-1');
+    assert.match(cp.details.facts, /One position each\./);
+    await f.act(S1, 'progress', { work: 'W-1', waitingOn: 'SO-1' });
+    assert.equal(f.store.state.work['W-1'].waitingOn?.who, 'SO-1', 'a record can wait on a checkpoint by its SO id');
   } finally { f.close(); }
 });
