@@ -11,7 +11,7 @@ import { boardView } from '../views/board.mjs';
 const S1 = 'sup: stream-1', NOW = '2026-11-30T20:00:00.000Z', PR = 'https://github.com/builtforteams/built-rails/pull/1';
 const config = { roles: { 'local-head': 'local-head', 'board lead': 'factory-lead', 'triage board worker': 'factory-developer' }, routing: { supervisors: { [S1]: {} } } };
 const INTAKE = { threadRead: 'Description and comment 6394739 read.', facts: 'One position each.', hypothesis: "Casey: the ADP job title's level." };
-const ROOT = { cause: 'The ADP job title row carries the level.', evidence: 'app/x.rb:12; the customer screenshot shows the title row.', unverified: "Kyverna's staged rows.", alternatives: 'Historical assignment: the task says one position.' };
+const ROOT = { cause: 'The ADP job title row carries the level.', evidence: 'app/x.rb:12; the customer screenshot shows the title row.', unverified: "Kyverna's staged rows.", alternatives: 'Historical assignment: the task says one position.', prodValues: 'none' };
 const DETAILS = { intake: INTAKE, 'root-cause': ROOT, ready: {}, confirmed: { evidence: 'Casey on the task after the deploy (link).' } };
 const ask = (checkpoint, extra = {}) => ({ title: `${checkpoint} for W-1`, work: 'W-1', wwbd: 'no passage applies', checkpoint, details: DETAILS[checkpoint], distinct: true, ...extra });
 
@@ -248,5 +248,15 @@ test("a support record carries its Teamwork thread as an artifact a worker reads
     const arts = readRecord(f.store.state, 'W-1').artifacts;
     assert.equal(arts.find(a => a.key === 'W-1@thread:abc123').url, `/api/artifacts/${'f'.repeat(64)}`);
     assert.deepEqual(pendingArtifacts(f.store.state), [], 'not a review report waiting to be copied');
+  } finally { f.close(); }
+});
+
+test('a root-cause sign-off says which prod-only values the fix takes as arguments, or "none" (W-689)', async () => {
+  const f = await serve();
+  try {
+    await f.sign('intake');
+    const { prodValues, ...without } = ROOT;
+    assert.match((await f.act(S1, 'ask', ask('root-cause', { details: without })))[1].error, /prodValues \(values only production knows/);
+    assert.equal((await f.act(S1, 'ask', ask('root-cause', { details: { ...ROOT, prodValues: 'share_link_id: the link Trillium names, found in Link Sharing settings; rake support:fix_share_link[share_link_id] (dry run unless CONFIRM=1)' } })))[0], 200);
   } finally { f.close(); }
 });
