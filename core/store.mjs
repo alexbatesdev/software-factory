@@ -1,3 +1,4 @@
+import { taskOf } from './projects.mjs';
 // The factory's decision log: every command is one append-only row, and state is the fold of the rows.
 // Observations a reducer reads (now, GitHub reads) are stored on the row, so a replay never consults live data.
 import { signedOff } from './support.mjs';
@@ -22,12 +23,16 @@ export const emptyState = () => ({ work: {}, questions: {}, threads: {}, taskReq
 
 // What the reducer needs to know about other records, computed from the fold so far.
 /** Support work (Alex's support week, 11-09): a support task's record, or one filed from, under or as the same work as one. */
-export function supportOf(state, id, seen = new Set()) {
+export const supportOf = (state, id) => supportChain(state, id).some(w => w.support);
+/** The record and those it was filed from, under or as the same work as, nearest first: the one chain support follows. */
+export function supportChain(state, id, seen = new Set()) {
   const w = state.work[id];
-  if (!w || seen.has(id)) return false;
+  if (!w || seen.has(id)) return [];
   seen.add(id);
-  return !!w.support || [w.proposedFrom, w.parent, ...(w.related || []).filter(r => r.kind === 'same-work').map(r => r.to)].some(r => r && supportOf(state, r, seen));
+  return [w, ...[w.proposedFrom, w.parent, ...(w.related || []).filter(r => r.kind === 'same-work').map(r => r.to)].flatMap(r => r ? supportChain(state, r, seen) : [])];
 }
+/** W-685: the Teamwork thread a support record's intake covers (its own, or the nearest along its chain), and whether any task exists to read. */
+export const supportThreadOf = (state, id) => { const c = supportChain(state, id); return { thread: c.find(w => w.supportThread)?.supportThread || null, hasTask: c.some(w => taskOf(w)) }; };
 
 /** Records the factory leaves alone: the config's exclude list, plus every support record while Alex has support paused. */
 export function skippedIds(state, config) {
@@ -81,11 +86,11 @@ function samePrHolds(state, w) {
 // A record opened for a Teamwork task an earlier support record carried (a reopened investigation) is support too (W-405).
 const DUP_PR_FROM = '2026-11-11T21:20:00.000Z';
 const SUPPORT_REOPEN_FROM = '2026-11-11T16:30:00.000Z';
-const taskOf = w => w.source?.key?.startsWith('tw-') ? w.source.key : `tw-${String(w.links?.source || '').match(/teamwork\.com\/app\/tasks\/(\d+)/)?.[1]}`;
+const taskKey = w => w.source?.key?.startsWith('tw-') ? w.source.key : `tw-${String(w.links?.source || '').match(/teamwork\.com\/app\/tasks\/(\d+)/)?.[1]}`;
 function create(state, fields, ctx) {
   const id = `W-${state.nextWork++}`;
-  const task = ctx.now >= SUPPORT_REOPEN_FROM && fields.links?.source && taskOf(fields);
-  const support = task && Object.values(state.work).some(w => w.support && taskOf(w) === task);
+  const task = ctx.now >= SUPPORT_REOPEN_FROM && fields.links?.source && taskKey(fields);
+  const support = task && Object.values(state.work).some(w => w.support && taskKey(w) === task);
   state.work[id] = W.createWork({ ...fields, id }, ctx);
   if (support) state.work[id].support = true;
   const claim = fields.links?.pr && claimPr(state, id, fields.links.pr);

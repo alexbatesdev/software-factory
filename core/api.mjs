@@ -12,7 +12,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { boardView } from '../views/board.mjs';
 import { reachesAlex } from './derive.mjs';
-import { supportOf, prGateView } from './store.mjs';
+import { supportOf, prGateView, supportThreadOf } from './store.mjs';
 import { checkpointAsk, checkpointOptions, signedOff, BEFORE, unreadComments } from './support.mjs';
 import { priorDecisions } from './decisions.mjs';
 import { decideTaskRequests, STUCK_MS } from './task-requests.mjs';
@@ -154,8 +154,9 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     if (action === 'ask' && args.checkpoint) {
       if (!supportOf(s, args.work)) return [409, { error: `${args.work || 'A record'} is not a support record; checkpoints are for support work (W-677).` }];
       try { args = { ...args, ...checkpointAsk(args, s.work[args.work]), options: checkpointOptions(args.checkpoint), recommend: null }; } catch (e) { return [400, { error: e.message }]; }
-      const th = s.work[args.work]?.supportThread;
-      if (args.checkpoint === 'intake' && !th) return [409, { error: `${args.work} has no Teamwork thread snapshot yet: the factory reads the whole thread for every support record (W-685). Wait for it, or check its Teamwork task link.` }];
+      const { thread: th, hasTask } = supportThreadOf(s, args.work);
+      // A support record with no Teamwork task anywhere on its chain has no thread to read; one with a task waits for the snapshot.
+      if (args.checkpoint === 'intake' && !th && hasTask) return [409, { error: `${args.work}'s Teamwork thread snapshot isn't fetched yet: the factory reads the whole thread for every support record within 10 minutes (W-685). File the intake after it appears.` }];
       const unread = args.checkpoint === 'intake' ? unreadComments(th, args.details?.threadRead) : [];
       if (unread.length) return [409, { error: `${args.work}'s intake must cover the whole thread (${th.path}): threadRead names none of comment(s) ${unread.join(', ')}. Read them and list every comment id in threadRead.` }];
       const first = (BEFORE[args.checkpoint] || []).filter(cp => !signedOff(s, args.work, cp));

@@ -230,6 +230,12 @@ test("a support intake is refused until it names every comment in the factory's 
   const none = await serve();
   try {
     delete none.store.state.work['W-1'].supportThread;
-    assert.match((await none.act(S1, 'ask', ask('intake')))[1].error, /no Teamwork thread snapshot yet/);
+    assert.equal((await none.act(S1, 'ask', ask('intake')))[0], 200, 'no Teamwork task anywhere on its chain: nothing to read');
+    none.store.append({ kind: 'update', target: 'W-1', payload: { links: { source: 'https://builtforteams.teamwork.com/app/tasks/41625126' } } }, { now: NOW, by: 'test' });
+    await none.act('local-head', 'create', { title: 'Spun off' });
+    none.store.append({ kind: 'update', target: 'W-2', payload: { parent: 'W-1' } }, { now: NOW, by: 'test' });
+    assert.match((await none.act(S1, 'ask', { ...ask('intake'), work: 'W-2' }))[1].error, /snapshot isn't fetched yet/, 'its parent has a task, not yet read');
+    none.store.append({ kind: 'event', target: 'W-1', payload: { type: 'support_thread', path: 'data/support-threads/W-1.md', commentIds: ['6394739'], total: 1, hash: 'abc123' } }, { now: NOW, by: 'teamwork' });
+    assert.equal((await none.act(S1, 'ask', { ...ask('intake'), work: 'W-2' }))[0], 200, "a spun-off record's intake covers its parent's thread");
   } finally { none.close(); }
 });
