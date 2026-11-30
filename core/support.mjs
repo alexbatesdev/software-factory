@@ -1,0 +1,34 @@
+// Alex's support checkpoints (W-677): a support record moves past intake, root cause, ready and deploy only on his sign-off.
+// Each checkpoint is an ask on the record; prod data is an exception he sends on himself (a prod-read ask), never routine.
+const fail = msg => { throw new Error(msg); };
+
+/** What each checkpoint ask must carry, as plain sentences the asker writes. */
+export const CHECKPOINTS = {
+  intake: { threadRead: 'the whole Teamwork thread read: description, every comment, the attachments named', facts: "the customer's stated facts, each a constraint the diagnosis must fit", hypothesis: "support's hunch, the first hypothesis to rule in or out (or \"none given\")" },
+  'root-cause': { cause: 'the suspected cause, one sentence', evidence: "the evidence: code path with file:line, and what the customer's own reports and screenshots show. A fixture or spec we wrote is never proof of the customer's cause", unverified: 'what could not be verified without production data', alternatives: 'the other causes ruled out, and how' },
+  ready: {},
+  confirmed: { evidence: "who confirmed the customer's case is fixed after deploy (support or the customer on the task, or a prod-access dev), with the link" },
+  'prod-read': { snippet: 'the exact read-only console snippet or SQL', meanings: 'what each possible result would mean for the diagnosis', for: 'who runs it: the prod-access developer on support this week' },
+};
+
+/** The answer keys every checkpoint ask has; only "a" passes it. */
+export const checkpointOptions = cp => cp === 'prod-read'
+  ? [{ key: 'a', text: "Sent to the prod-access developer; the result is in Alex's note" }, { key: 'b', text: "Don't send it" }]
+  : [{ key: 'a', text: 'Signed off' }, { key: 'b', text: 'Send it back' }];
+
+/** The checkpoint part of an ask's payload, validated; null for an ordinary question. */
+export function checkpointAsk(a, w) {
+  if (!a.checkpoint) return null;
+  const need = CHECKPOINTS[a.checkpoint] || fail(`checkpoint is one of ${Object.keys(CHECKPOINTS).join(', ')}.`);
+  if (!w) fail('A checkpoint is asked on a support record: give work.');
+  if (a.audience || a.threadId) fail('A checkpoint goes to Alex only: no audience or threadId, nothing is posted outside the factory.');
+  const details = a.details || {};
+  const missing = Object.keys(need).filter(k => !String(details[k] ?? '').trim());
+  if (missing.length) fail(`A ${a.checkpoint} checkpoint needs details: ${missing.map(k => `${k} (${need[k]})`).join('; ')}.`);
+  if (a.checkpoint === 'ready' && !w.head) fail('A ready checkpoint is asked on a PR head; this record has none yet.');
+  return { checkpoint: a.checkpoint, details: Object.fromEntries(Object.keys(need).map(k => [k, String(details[k]).slice(0, 4000)])), ...(a.checkpoint === 'ready' && { head: w.head }) };
+}
+
+/** True once Alex signed off this checkpoint on the record (a ready one at that head); a withdrawn, superseded or sent-back one never counts. */
+export const signedOff = (state, id, cp, { head } = {}) => Object.values(state.questions || {}).some(q =>
+  q.work === id && q.checkpoint === cp && q.status === 'answered' && q.answer?.choice === 'a' && (!head || q.head === head));
