@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { seatsOf, planFactory, planStop, slotFor, planSeatRestarts } from '../fleet/factory.mjs';
+import { seatsOf, planFactory, planStop, slotFor, planSeatRestarts, resumedSession, agentSettingIn } from '../fleet/factory.mjs';
 
 const config = {
   routing: { supervisors: { 'sup: s1': { workspace: 'Stream 1', worker: 'sbx: s1' } } },
@@ -237,4 +237,15 @@ test("a seat's agent comes from its seat: a Codex supervisor or router is woken 
   const cfg = { routing: { supervisors: { 'sup: s1': { workspace: 'S1', worker: 'sbx: s1' }, 'sup: s2': { workspace: 'S2', worker: 'sbx: s2', agent: 'codex', supervisorKind: 'codex' } } },
     factory: { seats: [{ label: 'router', kind: 'codex', role: 'questions-router', workspace: 'M', tab: 'A' }, { label: 'lead', kind: 'claude', role: 'factory-lead', workspace: 'M', tab: 'A' }] } };
   assert.deepEqual(['sup: s1', 'sup: s2', 'sbx: s1', 'sbx: s2', 'router', 'lead', 'nobody'].map(l => seatAgent(cfg, l)), ['claude', 'codex', 'claude', 'codex', 'codex', 'claude', 'claude']);
+});
+
+test('a resumed Claude seat whose session recorded its role is running in role; one that recorded another role is not (W-672)', () => {
+  const id = 'bf4f7134-e093-4b28-a3e0-215051502771', argv = `claude --resume ${id}`;
+  assert.equal(resumedSession(argv), id);
+  assert.equal(resumedSession('claude --agent local-head'), null);
+  assert.equal(agentSettingIn('{"type":"agent-setting","agentSetting":"stream-supervisor"}\n{"type":"agent-setting","agentSetting":"local-head"}'), 'local-head', 'the last one recorded wins');
+  const head = setting => actionsOf(planFactory(seatsOf(config), [pane('local-head', 'Main', 'Local head', argv, { agentSetting: setting })]))['local-head'];
+  assert.equal(head('local-head'), 'none');
+  assert.equal(head('stream-supervisor'), 'report-role');
+  assert.equal(head(null), 'report-role');
 });

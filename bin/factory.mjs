@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { herdrRaw as herdr } from '../fleet/herdr.mjs';
-import { seatsOf, planFactory, planStop, slotFor, startSeat, stopSeat, argvOf as argvIn } from '../fleet/factory.mjs';
+import { seatsOf, planFactory, planStop, slotFor, startSeat, stopSeat, argvOf as argvIn, resumedSession, agentSettingIn } from '../fleet/factory.mjs';
 import { bridgeLine, adoptSandbox, sandboxOf, restoreBaseline } from '../hosts/sbx.mjs';
 import { openStore } from '../core/store.mjs';
 import { syncStandards } from '../hosts/standards.mjs';
@@ -26,6 +26,13 @@ const seats = seatsOf(config).map(s => s.kind === 'sbx' && known[s.label] ? { ..
 const serverLabel = seats.find(s => s.expect === 'live.mjs')?.label;
 
 const argvOf = pane => argvIn(herdr, pane);
+const PROJECTS = path.join(os.homedir(), '.claude/projects');
+const agentSettingOf = argv => {
+  const id = resumedSession(argv);
+  if (!id) return null;
+  const dir = (() => { try { return fs.readdirSync(PROJECTS); } catch { return []; } })().find(d => fs.existsSync(path.join(PROJECTS, d, `${id}.jsonl`)));
+  return dir ? agentSettingIn(fs.readFileSync(path.join(PROJECTS, dir, `${id}.jsonl`), 'utf8')) : null;
+};
 
 async function observe() {
   const [{ panes }, { agents }, { tabs }, { workspaces }] = await Promise.all(['pane', 'agent', 'tab', 'workspace'].map(k => herdr(k, 'list')));
@@ -35,6 +42,7 @@ async function observe() {
       workspaceId: p.workspace_id, tabId: p.tab_id, workspace: ws.get(p.workspace_id)?.label || '', tab: tb.get(p.tab_id)?.label || '',
       argv: await argvOf(p.pane_id) };
   }));
+  for (const p of out) p.agentSetting = agentSettingOf(p.argv);
   return { panes: out, tabs, workspaces };
 }
 

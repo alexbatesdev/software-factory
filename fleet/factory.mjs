@@ -42,6 +42,11 @@ const isAgent = seat => ['claude', 'codex'].includes(seat.kind);
  * @param panes [{pane, label, agentName, workspace, tab, argv}] argv: the pane's foreground command lines, joined
  * @returns [{seat, pane, action, rename, why}] action: none | run | start | reconnect | adopt | create | report-*
  */
+/** The session a `claude --resume <id>` pane runs, or null. */
+export const resumedSession = argv => String(argv || '').match(/(?:--resume|-r)[ =]([0-9a-f]{8}-[0-9a-f-]{27})/)?.[1] || null;
+/** The role a Claude session transcript last recorded: a resumed session keeps it with no --agent on its argv (W-672). */
+export const agentSettingIn = transcript => [...String(transcript).matchAll(/"agentSetting":"([^"]+)"/g)].at(-1)?.[1] || null;
+
 export function planFactory(seats, panes) {
   return seats.map(seat => {
     const p = paneOf(seat, panes) || panes.find(x => !x.label && x.agentName === seat.label);
@@ -60,7 +65,7 @@ export function planFactory(seats, panes) {
     // Switched agents with the old one still up: starting would type into it. Stop it first (down), or let the seat restart do it.
     if (isAgent(seat) && !running(seat, p.argv) && agentIn(p.argv)) return { ...base, action: 'report-kind', why: `running ${agentIn(p.argv)}, the config says ${seat.kind}; it switches at the seat restart's next gap, or stop it (factory.mjs down) and run up` };
     if (!running(seat, p.argv)) return { ...base, action: { shell: 'run', sbx: 'reconnect' }[seat.kind] || 'start', why: 'pane is up, its process is not' };
-    if (seat.kind === 'claude' && seat.role && !p.argv.includes(`--agent ${seat.role}`)) return { ...base, action: 'report-role', why: `running without --agent ${seat.role}; restart it fresh to load the role` };
+    if (seat.kind === 'claude' && seat.role && !p.argv.includes(`--agent ${seat.role}`) && p.agentSetting !== seat.role) return { ...base, action: 'report-role', why: `running without --agent ${seat.role}; restart it fresh to load the role` };
     return { ...base, action: 'none', why: 'running' };
   });
 }
