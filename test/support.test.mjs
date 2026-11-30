@@ -80,3 +80,20 @@ test('a support PR is marked ready only after Alex signs off the ready checkpoin
     assert.equal(gated(f), true, 'a fixes push after the sign-off needs a new one');
   } finally { f.close(); }
 });
+
+test('an implementation round on support work is refused until Alex signs off intake and root cause, however it is assigned (W-677)', async () => {
+  const f = await serve();
+  const impl = n => f.act('board lead', 'assign', { work: 'W-1', assignmentId: `R${n}`, kind: 'implementation', status: 'queued', owner: S1, evidence: 'brief' });
+  try {
+    assert.equal((await f.act(S1, 'assign', { work: 'W-1', assignmentId: 'R1', kind: 'discovery', status: 'started', owner: S1, evidence: 'brief' }))[0], 200, 'diagnosis may start at once');
+    const [code, body] = await impl(2);
+    assert.equal(code, 409);
+    assert.match(body.error, /intake and root-cause/);
+    await f.act(S1, 'ask', ask('intake', { threadRead: 'All 6 comments.', facts: 'One position each.', hypothesis: "Casey: the ADP job title's level." }));
+    await f.act('local-head', 'answer', { id: 'TB-1', choice: 'a' });
+    assert.match((await impl(2))[1].error, /root-cause checkpoint/);
+    await f.act(S1, 'ask', ask('root-cause', ROOT));
+    await f.act('local-head', 'answer', { id: 'TB-2', choice: 'a' });
+    assert.equal((await f.act(S1, 'assign', { work: 'W-1', assignmentId: 'R2', kind: 'implementation', status: 'queued', owner: S1, evidence: 'brief', supersedes: 'R1', expectedVersion: 1 }))[0], 200);
+  } finally { f.close(); }
+});
