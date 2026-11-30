@@ -14,6 +14,7 @@ import { boardView } from '../views/board.mjs';
 import { reachesAlex } from './derive.mjs';
 import { supportOf, prGateView } from './store.mjs';
 import { checkpointAsk, checkpointOptions, signedOff, BEFORE } from './support.mjs';
+import { priorDecisions } from './decisions.mjs';
 import { decideTaskRequests, STUCK_MS } from './task-requests.mjs';
 import { decideAwsRequests } from './aws-access.mjs';
 import { sameClassMissing, escapes, needsPrApproval, awaitsPrApproval, wouldAwaitPrApproval, DEFAULT_REPO, TERMINAL } from './work.mjs';
@@ -105,6 +106,7 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     // W-596: each reviewer finding a fixes round was handed gets its same-class line before done.
     const missingClass = action === 'done' && !args.noChange && s.work[args.work] ? sameClassMissing(s.work[args.work], args.assignmentId, args.report) : [];
     if (missingClass.length) return [400, { error: `A fixes round fixes the whole class of each finding (W-596). Pass report.sameClass with one line per finding: "<F-n> same class: <pattern>; N instances (found with <grep or query>), fixed X, left Y (why)". Missing: ${missingClass.join(', ')}. If the worker's report lacks them, brief it to search for the other instances first.` }];
+    if (action === 'triage' && args.carriesOut && s.questions[args.carriesOut]?.answer?.supersededBy) return [409, { error: `${args.carriesOut}'s answer is superseded by ${s.questions[args.carriesOut].answer.supersededBy}: carry out that one.` }];
     if (action === 'triage' && args.carriesOut && !['answered', 'settled'].includes(s.questions[args.carriesOut]?.status)) return [409, { error: `carriesOut names a question Alex has answered; ${args.carriesOut} is ${s.questions[args.carriesOut]?.status || 'not a question'}.` }];
     // Alex's decision already has a question: a second, prose wait on him never clears when he answers (W-365: W-271).
     const asked = action === 'progress' && !args.assignmentId && args.actor === 'alex' && args.waitingOn && args.waitingOn !== 'clear'
@@ -126,6 +128,23 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     if (tw && !tw.proposal && !args.proposal && args.support !== true && !String(args.alexAsked || '').trim() && wouldAwaitPrApproval(prGateView(s, { ...tw, ...(args.repo ? { repo: args.repo } : {}), carriesOut: [...(tw.carriesOut || []), ...(args.carriesOut ? [args.carriesOut] : [])] }), config.prApproval)) return [409, { error: `${args.work} will wait in Alex's New PRs list, so triage it ready with a proposal: {prompted (what made the agent file it), addresses (what the PR fixes), whyThisFix (why this is the right fix), since (how long the issue has existed, with evidence), customerImpact (what changes for existing customers, or "none")}.` }];
     // A new PR nobody asked for starts only after Alex's dashboard click (Alex, 11-09), whoever assigns it.
     if (action === 'assign' && args.kind !== 'review' && s.work[args.work] && needsPrApproval(prGateView(s, s.work[args.work]), config.prApproval)) return [409, { error: `${args.work} would open a new PR that no Teamwork task asked for: it waits for Alex's go on the dashboard (New PRs). Don't ask it as a question.` }];
+    // W-678: before an answer is recorded, the earlier decisions it may contradict are put to whoever records it.
+    const answering = action === 'answer' && s.questions[args.id]?.status === 'open' && !s.questions[args.id].checkpoint && s.questions[args.id];
+    if (answering) {
+      const pl = observed().planning?.(), prior = priorDecisions(s, args.id, !pl ? undefined : pl.readAt ? pl.planning : null);
+      const listed = [...prior.tbs.map(t => `${t.id} (${t.work}, answered ${t.choice || 'with a note'}): ${t.title}`), ...prior.decisions.map(d => `${d.id} (${d.project}, product decision): ${d.title}`)];
+      if (args.contradicts === undefined && (listed.length || prior.unchecked))
+        return [409, { error: `Before recording ${args.id}, check Alex's answer against the earlier decisions on the same behaviour (W-678).${listed.length ? ` Earlier decisions:\n- ${listed.join('\n- ')}` : ''}${prior.unchecked ? `\nNot checked: ${prior.unchecked}; look at the project's decisions.md yourself.` : ''}\nA product decision (D-n) wins over a TB answer: follow it and note the conflict. A newer TB answer overrides an older one it contradicts. If his answer contradicts one, first ask him: "This decision contradicts <TB-n / D-n: one-line summary>, are you sure?" Then re-send answer with contradicts: [the ids] and quote: his confirming words, verbatim. If it contradicts none, re-send with contradicts: [].`, prior }];
+      if (args.contradicts !== undefined) {
+        if (!Array.isArray(args.contradicts) || args.contradicts.some(r => !/^(TB|D)-\d+$/.test(r))) return [400, { error: 'contradicts is a list of TB-n and D-n ids, [] for none.' }];
+        const bad = args.contradicts.filter(r => /^TB-/.test(r) && (s.questions[r]?.status !== 'answered' || s.questions[r].checkpoint));
+        if (bad.length) return [409, { error: `${bad.join(', ')}: only an answered question that isn't a checkpoint can be superseded.` }];
+        if (args.contradicts.length && !String(args.quote || '').trim()) return [400, { error: `Contradicting ${args.contradicts.join(', ')} needs quote: Alex's own words confirming it, after "This decision contradicts ..., are you sure?".` }];
+        args = { ...args, priorShown: { tbs: prior.tbs.map(t => t.id), decisions: prior.decisions.map(d => d.id), unchecked: prior.unchecked } };
+        const ds = args.contradicts.filter(r => /^D-/.test(r));
+        if (ds.length) args = { ...args, note: `${args.note ? `${args.note} ` : ''}[Contradicts product decision ${ds.join(', ')}: the product decision governs until decisions.md changes.]` };
+      }
+    }
     // W-677: support work is diagnosed and signed off before anyone builds a fix, however the round is assigned.
     const unsigned = action === 'assign' && ['implementation', 'fixes'].includes(args.kind) && supportOf(s, args.work) ? ['intake', 'root-cause'].filter(cp => !signedOff(s, args.work, cp)) : [];
     if (unsigned.length) return [409, { error: `${args.work} is support work: a fix round starts only after Alex signs off its ${unsigned.join(' and ')} checkpoint${unsigned.length > 1 ? 's' : ''} (W-677). Assign a discovery round to diagnose it, then ask checkpoint ${unsigned[0]} with its details and park the round on that TB-n.` }];
@@ -140,6 +159,11 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     // An ack or a create names the calling seat, never a claimed name.
     if (['ack', 'create'].includes(action)) args = { ...args, by: seat };
     let cmds = commandsFor(action, args);
+    // W-678: whoever was acting on a superseded answer hears once, on that question's own record, to follow the newer one.
+    if (answering) for (const r of (args.contradicts || []).filter(x => /^TB-/.test(x))) {
+      const old = s.questions[r], to = old.answer?.routeTo || s.work[old.work]?.stream || s.work[old.work]?.owner;
+      if (to && ROLES[roleOf(config, to)]?.includes('ack')) cmds.push({ kind: 'message', payload: { to, work: old.work, about: { superseded: r }, text: `[software factory, automated, not Alex] Alex's answer to ${r} ("${old.title}") is superseded by his answer to ${args.id}: follow ${args.id}, not ${r}.` } });
+    }
     // A duplicate close points at a record that stays open: two seats closing a pair into each other cancelled both (W-576).
     for (const c of cmds) {
       const into = c.payload?.type === 'absorb' ? c.payload.into : c.payload?.type === 'withdraw' ? c.payload.duplicateOf : null;

@@ -13,7 +13,8 @@ export function projectOf(w, planning = []) {
 
 /**
  * Earlier decisions an answer to question `id` might contradict.
- * @param planning [{slug, readme, settled?: [{id, title, text}]}] or null when the planning repo hasn't been read
+ * @param planning [{slug, readme, settled?: [{id, title, text}]}]; null when the planning repo hasn't been read yet;
+ *   undefined when this factory reads no planning repo
  * @returns {tbs: [{id, title, choice, work}], decisions: [{id, title, project}], unchecked: string|null}
  */
 export function priorDecisions(state, id, planning) {
@@ -30,8 +31,9 @@ export function priorDecisions(state, id, planning) {
   // One hop: a decision that names it may rest on another (D-044 carries D-043, which names neither).
   const refs = new Set(named.flatMap(d => (d.text.match(/^- refs:(.*)$/m)?.[1] || '').split(',').map(r => r.trim().replace(/^supersedes /, '')).filter(r => /^D-\d+$/.test(r))));
   const decisions = settled.filter(d => named.includes(d) || refs.has(d.id)).map(d => ({ id: d.id, title: d.title, project: plan.slug }));
-  const unchecked = !planning ? "the planning repo hasn't been read yet, so the product decisions were not checked"
-    : !plan ? `${q?.work || 'this question'} maps to no planning project, so the product decisions were not checked`
+  // A record outside every planning project has no product decisions to check; an unread planning repo is unknown, not none.
+  const unchecked = planning === null ? "the planning repo hasn't been read yet, so the product decisions were not checked"
+    : !plan ? null
     : !plan.settled ? `the planning read predates settled decisions, so ${plan.slug}'s decisions were not checked` : null;
   return { tbs, decisions, unchecked };
 }

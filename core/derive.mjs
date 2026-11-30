@@ -70,7 +70,7 @@ export function waitingOn(w, { questions = [] } = {}) {
   if (lost) return { who: 'you', text: `Waiting on you: pick a stream for ${w.id} so your answer to ${lost.id} reaches someone, or say it isn't stream work`, question: lost };
   // A permission prompt in the stream's pane: only a person can answer it (server baseView sets paneBlocked).
   if (w.paneBlocked) return { who: 'you', text: `Waiting on you: ${w.paneBlocked} is waiting at a prompt; answer it in that pane` };
-  const unackedAnswer = questions.find(q => q.status === 'answered' && q.answer?.ackAsked && !q.answer.ack);
+  const unackedAnswer = questions.find(q => q.status === 'answered' && q.answer?.ackAsked && !q.answer.ack && !q.answer.supersededBy);
   if (unackedAnswer) return { who: unackedAnswer.answer.sentTo, text: `Waiting on ${unackedAnswer.answer.sentTo}: your answer to ${unackedAnswer.id} was delivered but not acknowledged` };
   if (w.intakeHold) return { who: w.intakeHold.by, text: `Held out of triage by ${w.intakeHold.by}: ${w.intakeHold.reason}` };
   if (w.waitingOn) return { who: w.waitingOn.who, text: `Waiting on ${w.waitingOn.who}: ${w.waitingOn.what}` };

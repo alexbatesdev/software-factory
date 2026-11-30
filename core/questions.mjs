@@ -28,10 +28,15 @@ export function foldQuestion(state, { kind, target, payload: p, ctx }) {
     const choice = p.choice === 'rec' ? q.recommend : p.choice;
     const key = choice ? (q.options || []).find(o => o.key.toLowerCase() === String(choice).toLowerCase())?.key || fail(`${target} has no option (${choice}).`) : null;
     next.status = 'answered';
-    next.answer = { choice: key, note: String(p.note || '').slice(0, 2000), at: ctx.now, by: ctx.by };
+    next.answer = { choice: key, note: String(p.note || '').slice(0, 2000), at: ctx.now, by: ctx.by, ...(p.contradicts && { contradicts: p.contradicts, quote: p.quote, priorShown: p.priorShown }) };
   } else if (kind === 'route') {
     if (q.status !== 'answered' || !p.to) fail(`${target} needs an answer and a "to" before it can be routed.`);
+    if (q.answer.supersededBy) fail(`${target}'s answer is superseded by ${q.answer.supersededBy}; route that one.`);
     next.answer = { ...q.answer, routeTo: p.to, routedBy: ctx.by, routedAt: ctx.now, routes: [...(q.answer.routes || []), { to: p.to, by: ctx.by, note: String(p.note || '').slice(0, 500), at: ctx.now }] };
+  } else if (kind === 'question_supersede') {
+    // W-678: Alex's newer answer overrides this one; it stays on record, linked, so nobody acts on it.
+    if (q.status !== 'answered') fail(`${target} has no answer to supersede.`);
+    next.answer = { ...q.answer, supersededBy: p.by, supersededAt: ctx.now };
   } else if (kind === 'question_ack') {
     if (q.status !== 'answered') fail(`${target} has no answer to acknowledge.`);
     if (q.answer.routeTo && q.answer.routeTo !== ctx.by) fail(`${target} was routed to ${q.answer.routeTo}; only that seat acknowledges it.`);
