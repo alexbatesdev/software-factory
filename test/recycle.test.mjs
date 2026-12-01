@@ -131,6 +131,15 @@ test("a recreated sandbox gets back Alex's comment hook without losing its other
   assert.deepEqual(withBaseline(once), once, 'applying it twice changes nothing');
 });
 
+test("a sandbox's baseline turns off Alex's claude.ai connectors and denies Teamwork, keeping its own denies (W-722: a worker commented on a customer task as Alex)", async () => {
+  const { withBaseline } = await import('../hosts/sbx.mjs');
+  const s = withBaseline({ env: { FOO: '1' }, permissions: { defaultMode: 'bypassPermissions', deny: ['Bash(rm -rf:*)'] } });
+  assert.deepEqual(s.env, { FOO: '1', ENABLE_CLAUDEAI_MCP_SERVERS: 'false' });
+  assert.equal(s.permissions.defaultMode, 'bypassPermissions');
+  assert.deepEqual(s.permissions.deny, ['Bash(rm -rf:*)', 'mcp__claude_ai_Teamwork']);
+  assert.deepEqual(withBaseline(s), s);
+});
+
 test('a worker pane whose agent has gone (no claude in the sandbox) is relaunched, mid-job once a second reading agrees (W-240, W-718)', () => {
   const base = { units: [unit(undefined)], works: busy, supervisors: [S], restartStale: true };
   // W-718: one reading that missed the agent restarted sbx: stream-1 mid-review; a real exit stays gone at the next reading.

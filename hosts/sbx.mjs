@@ -154,11 +154,16 @@ export const ROBOT_HOOK = { matcher: 'Bash|mcp__.*(add_issue_comment|update_issu
 // Alex's own switches for things that clutter or park an unattended pane (his ~/.claude/settings.json, 11-05).
 export const QUIET = { promptSuggestionEnabled: false, feedbackDrafts: 'off', awaySummaryEnabled: false };
 
-/** The sandbox's settings with the comment hook present once and the quiet switches set; everything else kept. Pure. */
+// W-722: the sandbox's Claude signs in as Alex, so his claude.ai connectors (Teamwork, Gmail, Google, GitHub...) would post as him. None load there;
+// Teamwork, which a worker used to comment on a customer task, is denied by name too.
+export const NO_CONNECTORS = { env: { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' }, deny: ['mcp__claude_ai_Teamwork'] };
+
+/** The sandbox's settings with the comment hook present once, the quiet switches set and Alex's claude.ai connectors off; everything else kept. Pure. */
 export function withBaseline(settings = {}) {
   const pre = settings.hooks?.PreToolUse || [];
   const hooked = pre.some(h => (h.hooks || []).some(x => x.command === ROBOT_HOOK.hooks[0].command));
-  return { ...settings, ...QUIET, hooks: { ...settings.hooks, PreToolUse: hooked ? pre : [...pre, ROBOT_HOOK] } };
+  const deny = [...new Set([...(settings.permissions?.deny || []), ...NO_CONNECTORS.deny])];
+  return { ...settings, ...QUIET, env: { ...settings.env, ...NO_CONNECTORS.env }, permissions: { ...settings.permissions, deny }, hooks: { ...settings.hooks, PreToolUse: hooked ? pre : [...pre, ROBOT_HOOK] } };
 }
 
 // "Make auto mode your default permission mode?" shows at agent start until this is set in ~/.claude.json (W-198).
