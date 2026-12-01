@@ -193,3 +193,15 @@ test("local-head approves a New PR only on Alex's quoted word, and the record sa
     assert.match(f.store.state.work['W-2'].completion.withdrawn, /Alex declined \(via local-head\): "no, skip that one"/);
   } finally { f.close(); }
 });
+
+test('a record whose source is not a Teamwork task never inherits support from another such record (W-715: W-708 from W-398)', async () => {
+  const store = openStore(':memory:', { supervisors: [S1] }), ctx = { now: '2026-12-01T17:34:00.000Z', by: 'test' };
+  const { id: hotfix } = store.append({ kind: 'create', payload: { title: 'Hotfix #8724', kind: 'build', links: { source: 'https://github.com/acme/app/pull/8724' } } }, ctx);
+  store.append({ kind: 'update', target: hotfix, payload: { support: true } }, ctx);
+  const { id } = store.append({ kind: 'create', payload: { title: 'Build the #8245 restructure per D-14', kind: 'build', links: { source: 'W-697' } } }, ctx);
+  assert.ok(!store.state.work[id].support);
+  const { commandsFor } = await import('../core/actions.mjs');
+  assert.throws(() => commandsFor('triage', { work: hotfix, bucket: 'ready', note: 'n', support: false }), /quote/);
+  store.appendAll(commandsFor('triage', { work: hotfix, bucket: 'ready', note: 'not support', support: false, quote: 'Alex 12-01 18:16Z: "708 should not be considered a support task"' }), ctx);
+  assert.equal(store.state.work[hotfix].support, false);
+});

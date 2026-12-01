@@ -86,7 +86,8 @@ function samePrHolds(state, w) {
 // A record opened for a Teamwork task an earlier support record carried (a reopened investigation) is support too (W-405).
 const DUP_PR_FROM = '2026-11-11T21:20:00.000Z';
 const SUPPORT_REOPEN_FROM = '2026-11-11T16:30:00.000Z';
-const taskKey = w => w.source?.key?.startsWith('tw-') ? w.source.key : `tw-${String(w.links?.source || '').match(/teamwork\.com\/app\/tasks\/(\d+)/)?.[1]}`;
+// One reading of a record's Teamwork task (projects.mjs); a record with none matches no other (W-715: two "tw-undefined" keys did).
+const taskKey = w => { const t = taskOf(w); return t ? `tw-${t}` : null; };
 function create(state, fields, ctx) {
   const id = `W-${state.nextWork++}`;
   const task = ctx.now >= SUPPORT_REOPEN_FROM && fields.links?.source && taskKey(fields);
