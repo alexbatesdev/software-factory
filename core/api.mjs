@@ -12,7 +12,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { boardView } from '../views/board.mjs';
 import { reachesAlex } from './derive.mjs';
-import { supportOf, prGateView, supportThreadOf } from './store.mjs';
+import { supportOf, prGateView, supportThreadOf, derivedCtx } from './store.mjs';
 import { checkpointAsk, checkpointOptions, signedOff, BEFORE, unreadComments } from './support.mjs';
 import { priorDecisions } from './decisions.mjs';
 import { decideTaskRequests, STUCK_MS } from './task-requests.mjs';
@@ -129,6 +129,8 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     // A new PR nobody asked for starts only after Alex's dashboard click (Alex, 11-09), whoever assigns it.
     if (action === 'assign' && args.kind !== 'review' && s.work[args.work] && needsPrApproval(prGateView(s, s.work[args.work]), config.prApproval)) return [409, { error: `${args.work} would open a new PR that no Teamwork task asked for: it waits for Alex's go on the dashboard (New PRs). Don't ask it as a question.` }];
     if (action === 'done' && args.noChange && supportOf(s, args.work)) args = { ...args, support: true };
+    // A plan brought to Alex before any code (W-709): with his answer still open, the discovery round ends, not the record.
+    if (action === 'done') args = { ...args, awaitsGo: !!(args.noChange && !args.support && s.work[args.work] && derivedCtx(s, args.work).openQuestions > 0) };
     if (action === 'reopen' && !supportOf(s, args.work)) return [409, { error: `${args.work} is not support work; reopen is only for a support record a diagnosis round closed (W-684).` }];
     // W-678: before an answer is recorded, the earlier decisions it may contradict are put to whoever records it.
     const answering = action === 'answer' && s.questions[args.id]?.status === 'open' && !s.questions[args.id].checkpoint && s.questions[args.id];

@@ -751,6 +751,7 @@ export function applyEvent(work, e, ctx) {
         if (prLinked(w) && !merged) finishNoChangeProbe(w, a, ctx);
         // W-684: a support record's diagnosis ends its round, not the record: it waits on Alex's sign-offs, then a fix round.
         else if (e.support && a.kind === 'discovery') { w.phase = 'ready'; note(w, ctx, `${a.id}'s diagnosis is done; ${w.id} stays open for its sign-offs (W-677), then its fix round.`); }
+        else if (e.awaitsGo && a.kind === 'discovery') { w.phase = 'ready'; note(w, ctx, `${a.id}'s discovery is done; ${w.id} stays open for Alex's answer to its open question, then its build round (W-709).`); }
         else closeNoChange(w, a, ctx, e.noChange.evidence, merged);
         break;
       }

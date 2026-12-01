@@ -260,3 +260,20 @@ test('a root-cause sign-off says which prod-only values the fix takes as argumen
     assert.equal((await f.act(S1, 'ask', ask('root-cause', { details: { ...ROOT, prodValues: 'share_link_id: the link Trillium names, found in Link Sharing settings; rake support:fix_share_link[share_link_id] (dry run unless CONFIRM=1)' } })))[0], 200);
   } finally { f.close(); }
 });
+
+test("a discovery round that brings a plan to Alex ends the round, not the record, while his answer is open (W-709: W-697)", async () => {
+  const f = await serve({ support: false });
+  try {
+    f.store.append({ kind: 'update', target: 'W-1', payload: { links: { pr: null } } }, { now: NOW, by: 'test' });
+    await f.act('local-head', 'approve_pr', { work: 'W-1', decision: 'approve', quote: 'design review and plan first' });
+    await f.act(S1, 'ask', { title: 'Restructure as D-14 describes?', options: [{ key: 'a', text: 'yes' }, { key: 'b', text: 'no' }], work: 'W-1', wwbd: 'no passage applies' });
+    { const r = await f.act(S1, 'assign', { work: 'W-1', assignmentId: 'R1', kind: 'discovery', status: 'started', owner: S1, evidence: 'design review, plan before code' }); assert.equal(r[0], 200, JSON.stringify(r[1])); }
+    const [code, body] = await f.act(S1, 'done', { work: 'W-1', assignmentId: 'R1', expectedVersion: 1, awaitsGo: false, noChange: { verifiedOn: '915f5e4', evidence: 'Plan delivered as D-14; go asked as TB-1' } });
+    assert.equal(code, 200, JSON.stringify(body));
+    assert.equal(f.store.state.work['W-1'].phase, 'ready');
+    assert.equal(f.store.state.work['W-1'].completion, null);
+    await f.act('local-head', 'answer', { id: 'TB-1', choice: 'a', contradicts: [] });
+    const [built] = await f.act(S1, 'assign', { work: 'W-1', assignmentId: 'R2', kind: 'implementation', status: 'started', owner: S1, evidence: 'Alex approved D-14' });
+    assert.equal(built, 200, 'the approved build round is accepted');
+  } finally { f.close(); }
+});

@@ -35,7 +35,7 @@ const BUILD = {
     const swap = a.pr && a.replacesPr ? [{ kind: 'update', target: a.work, payload: { links: { pr: null } } }] : [];
     const link = a.pr ? [...swap, { kind: 'update', target: a.work, payload: { links: { pr: a.pr } } }] : [];
     return [...link, ev(a.work, a.assignmentId
-      ? { type: 'assignment_done', assignmentId: a.assignmentId, expectedVersion: a.expectedVersion, head: a.head, ...(a.noChange ? { noChange: a.noChange } : {}), ...(a.support && { support: true }) }
+      ? { type: 'assignment_done', assignmentId: a.assignmentId, expectedVersion: a.expectedVersion, head: a.head, ...(a.noChange ? { noChange: a.noChange } : {}), ...(a.support && { support: true }), ...(a.awaitsGo && { awaitsGo: true }) }
       : { type: 'implementation_done', head: a.head })];
   },
   review: a => { need(a, 'work', 'head', 'result'); return [ev(a.work, { type: 'review', head: a.head, from: a.from, result: a.result, by: a.by, link: a.link, findings: a.findings })]; },
