@@ -343,6 +343,9 @@ export async function restart(worker, want = null) {
   return { ok: false, detail: `no agent running in ${worker.sandbox} a minute after the restart` };
 }
 
+/** Start a stopped sandbox ahead of the bridge, whose own `sbx exec` gives up at 120 s; a cold start took 82 s on 12-01 (W-707). */
+export const warm = sandbox => run('sbx', ['exec', sandbox, 'true'], { timeout: 600000 });
+
 // Creating from the template and running its setup takes minutes: one 10 s look at whether the sandbox runs its agent.
 const agentUp = async worker => {
   await pause(10000);
@@ -353,7 +356,11 @@ const agentUp = async worker => {
 /** After `factory.mjs up` reconnects a worker (its sandbox reused or created fresh): restore the baseline, then restart the agent so it loads it (W-706). */
 export async function settleReconnected(worker) {
   for (let i = 0; i < 120; i++) {
-    if (!(await agentUp(worker))) continue;
+    if (!(await agentUp(worker))) {
+      // The bridge gave up and left the pane at its shell (W-707: its 120 s `sbx exec` limit on a cold start): don't wait 20 min.
+      if (await atShell(worker).catch(() => false)) return { ok: false, detail: `the bridge exited without starting the agent: ${stuckScreen((await herdr('pane', 'read', worker.ref, '--source', 'recent-unwrapped', '--lines', '6').catch(() => ({ stdout: '' }))).stdout) || 'nothing shown'}` };
+      continue;
+    }
     const hook = await restoreBaseline(worker.sandbox, worker.agent).then(() => 'baseline restored', e => `baseline NOT restored: ${e.message}`);
     const fresh = await restart(worker).catch(e => ({ ok: false, detail: e.message }));
     return { ok: fresh.ok, detail: `${hook}; ${fresh.ok ? 'agent restarted to load its board tools' : `agent NOT restarted: ${fresh.detail}`}` };

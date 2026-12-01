@@ -11,7 +11,7 @@ import readline from 'node:readline/promises';
 import { herdrRaw as herdr } from '../fleet/herdr.mjs';
 import { toolsDrift } from '../fleet/stream-tools.mjs';
 import { seatsOf, planFactory, planStop, slotFor, startSeat, stopSeat, argvOf as argvIn, resumedSession, agentSettingIn } from '../fleet/factory.mjs';
-import { bridgeLine, adoptSandbox, sandboxOf, restoreBaseline, settleReconnected } from '../hosts/sbx.mjs';
+import { bridgeLine, adoptSandbox, sandboxOf, restoreBaseline, settleReconnected, warm } from '../hosts/sbx.mjs';
 import { openStore } from '../core/store.mjs';
 import { syncStandards } from '../hosts/standards.mjs';
 import { execFileSync } from 'node:child_process';
@@ -87,10 +87,13 @@ async function up(apply) {
         await adoptSandbox(s.seat.sandbox, pane, panes.find(p => p.pane_id === pane).workspace_id, { livePanes: panes.map(p => p.pane_id) });
         await restoreBaseline(s.seat.sandbox, s.seat.agent);
       }
+      // Started first, so the bridge finds it running; attached at once, before its 30 s idle auto-stop (W-707).
+      const known = s.action === 'reconnect' && s.seat.kind === 'sbx' ? await sandboxOf(pane) : null;
+      if (known) await warm(known).catch(e => console.log(`  WARN starting ${known}: ${e.message.split('\n').at(-1)}`));
       if (['reconnect', 'adopt'].includes(s.action)) await attach(pane); else await startSeat(s.seat, pane, herdr);
       // A reconnect may have created the sandbox afresh, with none of the factory's baseline (W-706).
       if (s.action === 'reconnect') {
-        const sandbox = await sandboxOf(pane);
+        const sandbox = known || await sandboxOf(pane);
         if (sandbox) console.log(`  ${(await settleReconnected({ ref: pane, sandbox, agent: s.seat.agent, label: s.seat.label })).detail}`);
         else console.log(`  WARN no sandbox mapped to ${pane}; restore its baseline by hand`);
       }
