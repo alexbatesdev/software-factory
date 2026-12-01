@@ -108,7 +108,7 @@ const RC = { enabled: false, threshold: 0.75, hardStop: 0.9, host: 'sbx', health
 const diskLogged = {};
 let hardStops = new Map();
 const host = RC.enabled ? await import(`../hosts/${RC.host}.mjs`) : null;
-let health = {}, recycling = {}, drain = new Map(), drainRead = false, restartFailedAt = {}, failing = {};
+let health = {}, recycling = {}, drain = new Map(), drainRead = false, restartFailedAt = {}, failing = {}, goneTwice = new Set();
 // Each sbx worker's model and effort (deep-model, Alex 11-11): what it was last started with, and restarts a record asked for.
 const TUNED = join(dirname(DB), 'worker-tuning.json');
 const tuned = (() => { try { return JSON.parse(readFileSync(TUNED, 'utf8')); } catch { return {}; } })();
@@ -659,7 +659,7 @@ async function backupTick() {
 async function recycleTick() {
   if (!host || !fleet) return;
   for (const u of fleet.units.filter(u => supervisors.includes(u.supervisor?.label) && (u.worker?.sandbox || RC.host !== 'sbx'))) {
-    try { health[u.id] = await host.health(u.worker); delete failing[u.id]; } catch (e) { once(`health ${u.worker?.label}: ${e.message}`); failing[u.id] ??= { since: Date.now(), detail: execDetail(e.message) }; }
+    try { const was = health[u.id]; health[u.id] = await host.health(u.worker); delete failing[u.id]; if (health[u.id].agentSince === null && was?.agentSince === null) goneTwice.add(u.id); else goneTwice.delete(u.id); } catch (e) { once(`health ${u.worker?.label}: ${e.message}`); failing[u.id] ??= { since: Date.now(), detail: execDetail(e.message) }; }
     const note = diskNote(u.worker.label, diskLogged[u.id], health[u.id]?.diskPct, [RC.threshold, RC.hardStop]);
     if (note) { log(note); diskLogged[u.id] = health[u.id].diskPct; }
   }
@@ -673,7 +673,7 @@ async function recycleTick() {
   }
   // When each worker's agent session started, read inside its sandbox with the disk check.
   const sessions = Object.fromEntries(Object.entries(health).filter(([, h]) => h?.agentSince).map(([k, h]) => [k, h.agentSince]));
-  const plan = planRecycles({ units: fleet.units, health, works: store.state.work, threshold: RC.threshold, hardStop: RC.hardStop, recycling, supervisors, sessions, restartStale: !!RC.restartStale, hold: RC.hold || {} });
+  const plan = planRecycles({ units: fleet.units, health, works: store.state.work, threshold: RC.threshold, hardStop: RC.hardStop, recycling, supervisors, sessions, restartStale: !!RC.restartStale, hold: RC.hold || {}, goneTwice });
   drain = plan.drain; hardStops = plan.stop; drainRead = true;
   // A record's model or effort: restart its stream's free worker with them, then the next dispatch tick sends it.
   for (const [to, p] of retune) {

@@ -7,6 +7,7 @@ import { parked, TERMINAL, workIdOf } from './work.mjs';
  * @param health {unitId: {diskPct}} from the host adapter; a unit with no reading is left alone
  * @param recycling {unitId: {step, failed?}} cycles under way or failed; their streams stay drained
  * @param supervisors configured stream labels: nothing else is touched (Mutation is Alex's own)
+ * @param goneTwice unit ids whose last two health readings found no agent in the sandbox
  * @param hold {stream label: reason} streams whose sandbox is never replaced; a same-sandbox restart still runs
  * @param hardStop past this a running job is named for parking, so a long job can't fill the disk (W-550)
  * @returns {{drain: Map(stream label → reason), due: [{unit, to, worker, diskPct}], stop: Map(stream label → {work, assignment, diskPct})}}
@@ -15,14 +16,15 @@ import { parked, TERMINAL, workIdOf } from './work.mjs';
 const QUIET_MS = 180000;
 /** A job is started or blocked on the stream and not parked (a parked job's handoff is written; the stream is free). */
 export const streamBusy = (works, stream) => Object.values(works).some(r => r.stream === stream && (r.assignments || []).some(a => ['started', 'blocked'].includes(a.status) && !parked(a)));
-export function planRecycles({ units, health = {}, works, threshold = 0.75, hardStop = 0.9, recycling = {}, supervisors = [], sessions = {}, now = Date.now(), restartStale = false, hold = {} }) {
+export function planRecycles({ units, health = {}, works, threshold = 0.75, hardStop = 0.9, recycling = {}, supervisors = [], sessions = {}, now = Date.now(), restartStale = false, hold = {}, goneTwice = new Set() }) {
   const drain = new Map(), due = [], stop = new Map();
   for (const u of units) {
     const to = u.supervisor?.label, h = health[u.id];
     if (!u.worker || !supervisors.includes(to)) continue;
     if (recycling[u.id]) { drain.set(to, recycling[u.id].failed ? `${u.worker.label} recycle failed: ${recycling[u.id].failed}` : `recycling ${u.worker.label} (${recycling[u.id].step})`); continue; }
     // No agent in the sandbox (an exit that finished after a restart gave up, W-240): start one, job or not.
-    if (restartStale && h && h.agentSince === null) { due.push({ unit: u.id, to, worker: u.worker, restart: true }); continue; }
+    // Mid-job only when two readings in a row found no agent and herdr doesn't show it working: one missed reading isn't an exit (W-718: W-674 R3).
+    if (restartStale && h && h.agentSince === null && u.worker.status !== 'working' && (!streamBusy(works, to) || goneTwice.has(u.id))) { due.push({ unit: u.id, to, worker: u.worker, restart: true }); continue; }
     if (!h || h.diskPct < threshold) {
       // Stale session: it finished a job (or someone wrote on its stream) after it started, and the stream is quiet now.
       const mine = Object.values(works).filter(r => r.stream === to);

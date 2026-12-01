@@ -131,9 +131,13 @@ test("a recreated sandbox gets back Alex's comment hook without losing its other
   assert.deepEqual(withBaseline(once), once, 'applying it twice changes nothing');
 });
 
-test('a worker pane whose agent has gone (no claude in the sandbox) is relaunched, even mid-job (W-240)', () => {
+test('a worker pane whose agent has gone (no claude in the sandbox) is relaunched, mid-job once a second reading agrees (W-240, W-718)', () => {
   const base = { units: [unit(undefined)], works: busy, supervisors: [S], restartStale: true };
-  assert.deepEqual(planRecycles({ ...base, health: { u: { diskPct: 0.4, agentSince: null } } }).due.map(d => [d.unit, d.restart]), [['u', true]]);
+  // W-718: one reading that missed the agent restarted sbx: stream-1 mid-review; a real exit stays gone at the next reading.
+  assert.deepEqual(planRecycles({ ...base, health: { u: { diskPct: 0.4, agentSince: null } } }).due, [], 'mid-job, one reading is not enough');
+  assert.deepEqual(planRecycles({ ...base, goneTwice: new Set(['u']), health: { u: { diskPct: 0.4, agentSince: null } } }).due.map(d => [d.unit, d.restart]), [['u', true]]);
+  assert.deepEqual(planRecycles({ ...base, units: [unit('working')], goneTwice: new Set(['u']), health: { u: { diskPct: 0.4, agentSince: null } } }).due, [], 'herdr shows it working');
+  assert.deepEqual(planRecycles({ ...base, works: free, health: { u: { diskPct: 0.4, agentSince: null } } }).due.map(d => d.unit), ['u'], 'between jobs, one reading restarts it');
   assert.deepEqual(planRecycles({ ...base, health: {} }).due, [], 'no reading, no action');
   assert.deepEqual(planRecycles({ ...base, restartStale: false, health: { u: { diskPct: 0.4, agentSince: null } } }).due, [], 'off with restarts');
 });
