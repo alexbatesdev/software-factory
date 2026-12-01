@@ -32,3 +32,23 @@ test('a supervisor names the fresh worker through the factory API when it resume
     assert.equal(store.state.work['W-1'].assignments[0].owner, 'w599-r8b-merge');
   } finally { server.close(); }
 });
+
+test("a supervisor can't start or report a live round another stream holds unless the factory routed the record to it (W-721: W-675 R6 queued on stream-2, started by stream-1)", async () => {
+  const http = await import('node:http'), { createApi } = await import('../core/api.mjs');
+  const S1 = 'sup: stream-1', S2 = 'sup: stream-2', NOW = '2026-12-01T21:30:00.000Z', store = openStore(':memory:', { supervisors: [S1, S2] });
+  const server = http.createServer(createApi({ store, config: { routing: { supervisors: { [S1]: { worker: 'sbx: stream-1' }, [S2]: { worker: 'sbx: stream-2' } } } }, now: () => NOW }));
+  await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+  const act = async (seat, action, args) => { const r = await fetch(`http://127.0.0.1:${server.address().port}/api/actions`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-seat': seat, 'x-factory': '1' }, body: JSON.stringify({ action, args }) }); return [r.status, (await r.json()).error]; };
+  try {
+    for (const c of commandsFor('create', { title: 'Trillium share link', by: S2 })) store.append(c, { now: NOW, by: S2 });
+    store.append({ kind: 'update', target: 'W-1', payload: { links: { pr: 'https://github.com/builtforteams/built-rails/pull/9176' } } }, { now: NOW, by: 'test' });
+    assert.deepEqual(await act(S2, "assign", { work: "W-1", assignmentId: "R6", kind: "fixes", status: "queued", owner: "sbx: stream-2", evidence: "brief" }), [200, undefined]);
+    const [code, error] = await act(S1, 'progress', { work: 'W-1', assignmentId: 'R6', stage: 'started', expectedVersion: 1, owner: 'sbx: stream-1' });
+    assert.equal(code, 409);
+    assert.match(error, /sup: stream-2's round/);
+    assert.equal((await act(S2, 'progress', { work: 'W-1', assignmentId: 'R6', stage: 'started', expectedVersion: 1 }))[0], 200);
+    assert.equal(store.state.work['W-1'].assignments.find(a => a.id === 'R6').owner, 'sbx: stream-2');
+    store.append({ kind: 'update', target: 'W-1', payload: { stream: S1 } }, { now: NOW, by: 'factory (auto-dispatch)' });
+    assert.deepEqual(await act(S1, 'progress', { work: 'W-1', assignmentId: 'R6', stage: 'working', expectedVersion: 2, owner: 'sbx: stream-1' }), [200, undefined], 'a round the factory routed to this stream');
+  } finally { server.close(); }
+});

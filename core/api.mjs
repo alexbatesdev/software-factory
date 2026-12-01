@@ -17,7 +17,7 @@ import { checkpointAsk, checkpointOptions, signedOff, BEFORE, unreadComments } f
 import { priorDecisions } from './decisions.mjs';
 import { decideTaskRequests, STUCK_MS } from './task-requests.mjs';
 import { decideAwsRequests } from './aws-access.mjs';
-import { sameClassMissing, escapes, needsPrApproval, awaitsPrApproval, wouldAwaitPrApproval, DEFAULT_REPO, TERMINAL } from './work.mjs';
+import { sameClassMissing, escapes, needsPrApproval, awaitsPrApproval, wouldAwaitPrApproval, DEFAULT_REPO, TERMINAL, LIVE_ASSIGNMENT } from './work.mjs';
 import { resolveThreads } from '../effects/threads.mjs';
 import { toolsFor, readTool, READ_TOOLS, CHECKPOINTS_NAME } from '../mcp/server.mjs';
 
@@ -56,6 +56,13 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     const reviewAck = ackReq && args.outcome !== 'declined' && s.work[ackWork]?.requests?.find(r => r.id === ackReq)?.type === 'review';
     if ((reviewAck && codexSeat(seat)) || (action === 'assign' && args.kind === 'review' && (codexSeat(args.owner) || codexSeat(seat))))
       return [409, { error: `An internal review runs on a Claude stream (W-556), never on a Codex one. Leave the review request unacked: the factory queue routes it to the next free Claude stream.` }];
+    // W-721: one round runs on one stream. A live round another stream holds isn't this supervisor's to start or report.
+    if (role === 'stream-supervisor' && action === 'progress' && args.assignmentId) {
+      const a = s.work[args.work]?.assignments?.find(x => x.id === args.assignmentId);
+      const holder = a && LIVE_ASSIGNMENT.includes(a.status) && Object.keys(sups).find(k => k === a.owner || sups[k].worker === a.owner);
+      // The record's own stream may take it: a resume goes there (dispatch.mjs routeOf).
+      if (holder && holder !== seat && s.work[args.work].stream !== seat) return [409, { error: `${args.work}/${args.assignmentId} is ${holder}'s round (${a.owner}): one round runs on one stream. Leave it to ${holder}; if it should move, message the factory lead.` }];
+    }
     // A deliverable is work delivered to Alex, never his own answer handed back (Alex 11-20, W-614).
     if (action === 'deliver') {
       const flat = t => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
