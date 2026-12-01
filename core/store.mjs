@@ -292,6 +292,12 @@ function observeSource(state, item, ctx) {
   // Joining a record (e.g. a task's own PR, by branch): the key becomes an alias; the record keeps its title and an existing PR link.
   state.work[o.id] = W.updateWork(w, { aliases: [...(w.aliases || []), item.id], ...(item.kind === 'pr' && !w.links?.pr ? { links: { pr: item.url, branch: item.branch } } : {}), ...(linked && item.support ? { support: true } : {}) }, ctx);
   state.work[o.id].updates.at(-1).text += ` ${item.ref} joined: ${o.why}.`;
+  // A coordinated job's other records carry the same PR, related to the one that holds its key (W-712).
+  for (const x of o.also || []) {
+    state.work[x] = W.updateWork(state.work[x], { links: { ...state.work[x].links, pr: item.url, branch: item.branch } }, ctx);
+    state.work[x].updates.at(-1).text += ` ${item.ref} linked: same branch as ${o.id}, which holds its key (W-712).`;
+    for (const [a, b] of [[x, o.id], [o.id, x]]) if (!(state.work[a].related || []).some(r => r.to === b)) state.work[a].related = [...(state.work[a].related || []), { to: b, kind: 'same-work', evidence: `${item.ref} on shared branch ${item.branch}`, at: ctx.now, by: ctx.by }];
+  }
   return o.id;
 }
 

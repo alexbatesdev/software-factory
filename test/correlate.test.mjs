@@ -193,3 +193,23 @@ test("a PR whose key a record already holds, on a record with no PR link, is lin
   assert.equal(sourceCommands(s.state, items, 'pr', () => [], { now: c.now }).length, 0, 'and then rests');
   assert.equal(Object.keys(s.state.work).length, 1);
 });
+
+test('a PR on a branch two live records share joins both, keyed to the task the branch names (W-712: #9176 for W-674 and W-675)', async () => {
+  const { commandsFor } = await import('../core/actions.mjs');
+  const branch = 'alex/trillium-share-link-fields-41640231';
+  const run = now => {
+    const s = open(), at = { now, by: 'sup: stream-2' };
+    poll(s, [task(41588541, 'Trillium share link fields'), task(41640231, 'Trillium palettes')], 'teamwork');
+    const [w674, w675] = Object.keys(s.state.work);
+    for (const id of [w674, w675]) s.appendAll(commandsFor('assign', { work: id, assignmentId: 'R1', kind: 'implementation', status: 'started', owner: 'sbx: stream-2', evidence: 'one coordinated job', branch }), at);
+    for (const c of sourceCommands(s.state, new Map([['app-9176', pr(9176, branch)]]), 'pr', parseAcs)) s.append(c, { ...at, by: 'poller' });
+    return { s, w674, w675 };
+  };
+  const { s, w674, w675 } = run('2026-12-01T19:30:00.000Z');
+  assert.deepEqual(Object.keys(s.state.work), [w674, w675], 'no pr-feedback record');
+  assert.equal(s.state.work[w674].links.pr, PR(9176));
+  assert.equal(s.state.work[w675].links.pr, PR(9176));
+  assert.equal(sourceIndex(s.state).get('app-9176'), w675, 'the key sits with the task the branch names');
+  assert.deepEqual(s.state.work[w674].related.map(r => [r.to, r.kind]), [[w675, 'same-work']]);
+  assert.equal(Object.keys(run('2026-12-01T18:20:45.000Z').s.state.work).length, 3, 'rows from before the rule replay as they were decided');
+});

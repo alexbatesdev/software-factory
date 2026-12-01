@@ -23,13 +23,19 @@ const taskOfBranch = branch => { const m = String(branch || '').match(/\/(\d{6,}
 export const BRANCH_IN_NOTES_FROM = '2026-11-05T20:00:00.000Z';
 const LIVE = ['queued', 'started', 'blocked'];
 
-/** The one live, PR-less record with a live assignment whose branch link, notes or assignment text name this exact branch. */
-function namedBranchOwner(state, branch) {
-  if (!branch || branch.length < 8) return null;
-  const hits = Object.values(state.work).filter(w => !TERMINAL.includes(w.phase) && !w.links?.pr && (w.assignments || []).some(a => LIVE.includes(a.status))
-    && (w.links?.branch === branch || JSON.stringify([w.updates.map(u => u.text), w.assignments.map(a => [a.brief, a.evidence])]).includes(branch)));
-  return hits.length === 1 ? hits[0].id : null;
+// W-712: from this moment a PR on a branch several live records carry (one coordinated job) joins all of them.
+export const SHARED_BRANCH_FROM = '2026-12-01T19:00:00.000Z';
+/** The live, PR-less records with a live assignment whose branch link, notes or assignment text name this exact branch. */
+function namedBranchOwners(state, branch) {
+  if (!branch || branch.length < 8) return [];
+  return Object.values(state.work).filter(w => !TERMINAL.includes(w.phase) && !w.links?.pr && (w.assignments || []).some(a => LIVE.includes(a.status))
+    && (w.links?.branch === branch || JSON.stringify([w.updates.map(u => u.text), w.assignments.map(a => [a.brief, a.evidence])]).includes(branch))).map(w => w.id);
 }
+// The record a shared branch's PR is keyed to: the one whose task the branch names last (alex/<slug>-<tw-id>), else the oldest.
+const primaryOf = (state, ids, branch) => {
+  const tw = String(branch).match(/[-/](\d{6,})$/)?.[1];
+  return ids.find(id => tw && state.work[id].source?.key === `tw-${tw}`) || [...ids].sort((a, b) => Number(a.slice(2)) - Number(b.slice(2)))[0];
+};
 
 /**
  * The live record a newly seen source item should join instead of getting its own, if any.
@@ -44,8 +50,12 @@ export function ownerOf(state, item, idx = sourceIndex(state), now = null) {
     if (other && other !== item.id) return null;
     return { id: task, why: `branch names ${taskOfBranch(item.branch)}` };
   }
-  const named = item.kind === 'pr' && now && now >= BRANCH_IN_NOTES_FROM && namedBranchOwner(state, item.branch);
-  if (named) return { id: named, why: `its notes name branch ${item.branch}` };
+  const named = item.kind === 'pr' && now && now >= BRANCH_IN_NOTES_FROM ? namedBranchOwners(state, item.branch) : [];
+  if (named.length === 1) return { id: named[0], why: `its notes name branch ${item.branch}` };
+  if (named.length > 1 && now >= SHARED_BRANCH_FROM) {
+    const id = primaryOf(state, named, item.branch);
+    return { id, also: named.filter(x => x !== id), why: `its notes name branch ${item.branch}, shared with ${named.filter(x => x !== id).join(', ')}` };
+  }
   return null;
 }
 
