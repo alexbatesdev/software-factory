@@ -205,3 +205,17 @@ test('a record whose source is not a Teamwork task never inherits support from a
   store.appendAll(commandsFor('triage', { work: hotfix, bucket: 'ready', note: 'not support', support: false, quote: 'Alex 12-01 18:16Z: "708 should not be considered a support task"' }), ctx);
   assert.equal(store.state.work[hotfix].support, false);
 });
+
+test('a record Alex says is not support stops inheriting it from the support record it was filed from, and so do records filed from it (W-719: W-693 from W-675)', async () => {
+  const { supportOf } = await import('../core/store.mjs');
+  const { commandsFor } = await import('../core/actions.mjs');
+  const store = openStore(':memory:', { supervisors: [S1] }), c = { now: T, by: 'test' };
+  store.append({ kind: 'observe_source', payload: { id: 'tw-5', kind: 'task', ref: '5', title: 'Trillium | TASK', url: 'u', description: 'd', support: true } }, c);
+  store.append({ kind: 'event', target: 'W-1', payload: { type: 'discovery', text: 'Sandbox kit fails on sbx 0.51', objective: 'x' } }, c);
+  const kit = Object.values(store.state.work).find(w => w.proposedFrom === 'W-1').id;
+  store.append({ kind: 'event', target: kit, payload: { type: 'discovery', text: 'Rebuild the kit as v3', objective: 'x' } }, c);
+  const rebuild = Object.values(store.state.work).find(w => w.proposedFrom === kit).id;
+  assert.equal(supportOf(store.state, rebuild), true);
+  store.appendAll(commandsFor('triage', { work: kit, bucket: 'ready', note: 'tooling', support: false, quote: 'the kit rebuild is not support' }), c);
+  assert.deepEqual([supportOf(store.state, 'W-1'), supportOf(store.state, kit), supportOf(store.state, rebuild)], [true, false, false]);
+});

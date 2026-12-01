@@ -24,11 +24,13 @@ export const emptyState = () => ({ work: {}, questions: {}, threads: {}, taskReq
 // What the reducer needs to know about other records, computed from the fold so far.
 /** Support work (Alex's support week, 11-09): a support task's record, or one filed from, under or as the same work as one. */
 export const supportOf = (state, id) => supportChain(state, id).some(w => w.support);
-/** The record and those it was filed from, under or as the same work as, nearest first: the one chain support follows. */
+/** The record and those it was filed from, under or as the same work as, nearest first, stopping at a record marked not support: the one chain support follows. */
 export function supportChain(state, id, seen = new Set()) {
   const w = state.work[id];
   if (!w || seen.has(id)) return [];
   seen.add(id);
+  // W-719: a support mark Alex cleared (triage support: false) also stops what the record would inherit.
+  if (w.support === false) return [w];
   return [w, ...[w.proposedFrom, w.parent, ...(w.related || []).filter(r => r.kind === 'same-work').map(r => r.to)].flatMap(r => r ? supportChain(state, r, seen) : [])];
 }
 /** W-685: the Teamwork thread a support record's intake covers (its own, or the nearest along its chain), and whether any task exists to read. */
