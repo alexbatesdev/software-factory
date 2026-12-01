@@ -349,9 +349,11 @@ export const warm = sandbox => run('sbx', ['exec', sandbox, 'true'], { timeout: 
 // Creating from the template and running its setup takes minutes: one 10 s look at whether the sandbox runs its agent.
 const agentUp = async worker => {
   await pause(10000);
-  const { stdout } = await run('sbx', ['ls'], { timeout: 20000 }).catch(() => ({ stdout: '' }));
-  return new RegExp(`^${worker.sandbox}\\s+\\S+\\s+running`, 'm').test(stdout) && !(await atShell(worker));
+  const { stdout } = await run('sbx', ['ls', '--json'], { timeout: 20000 }).catch(() => ({ stdout: '' }));
+  return listsRunning(stdout, worker.sandbox) && !(await atShell(worker));
 };
+/** Whether `sbx ls --json` shows the sandbox running; the table's status column changes form across sbx versions (W-720: "● running"). */
+export const listsRunning = (json, sandbox) => { try { return JSON.parse(json).some(b => b.name === sandbox && b.status === 'running'); } catch { return false; } };
 
 /** After `factory.mjs up` reconnects a worker (its sandbox reused or created fresh): restore the baseline, then restart the agent so it loads it (W-706). */
 export async function settleReconnected(worker) {

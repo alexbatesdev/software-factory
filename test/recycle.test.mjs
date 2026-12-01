@@ -328,3 +328,9 @@ test('a sandbox that fails its health checks for 10 min is hung; a single failed
   assert.deepEqual(hungWorkers(failing, t0 + 5 * 60000), [], 'one check later is still a blip');
   assert.deepEqual(hungWorkers(failing, t0 + 35 * 60000), [{ unit: 'stream-1', since: t0, mins: 35, detail }]);
 });
+
+test('a sandbox counts as running from sbx ls --json, whatever the table shows (W-720: sbx 0.50.1 prints "● running")', async () => {
+  const { listsRunning } = await import('../hosts/sbx.mjs');
+  const ls = JSON.stringify([{ name: 'herdr-a', agent: 'claude', status: 'running' }, { name: 'sbx-b', agent: 'claude', status: 'stopped' }]);
+  assert.deepEqual([listsRunning(ls, 'herdr-a'), listsRunning(ls, 'sbx-b'), listsRunning(ls, 'gone'), listsRunning('', 'herdr-a')], [true, false, false, false]);
+});
