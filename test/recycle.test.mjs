@@ -315,3 +315,12 @@ test('a held stream is never drained or recycled for disk, but its same-sandbox 
   const restart = planRecycles({ units: [u], health: { u: { diskPct: 0.5, agentSince: null } }, works: {}, supervisors: [S], restartStale: true, hold: { [S]: 'W-690' } });
   assert.deepEqual(restart.due.map(d => !!d.restart), [true]);
 });
+
+test('a sandbox that fails its health checks for 10 min is hung; a single failed check is not (W-703)', async () => {
+  const { hungWorkers, execDetail } = await import('../core/recycle.mjs');
+  const detail = execDetail('Command failed: sbx exec herdr-claude-code-ad7960e5d7f2 sh -c df -P /\nERROR: guest is not running anything; stop and start the sandbox\n');
+  assert.equal(detail, 'ERROR: guest is not running anything; stop and start the sandbox');
+  const t0 = Date.parse('2026-12-01T02:55:56Z'), failing = { 'stream-1': { since: t0, detail } };
+  assert.deepEqual(hungWorkers(failing, t0 + 5 * 60000), [], 'one check later is still a blip');
+  assert.deepEqual(hungWorkers(failing, t0 + 35 * 60000), [{ unit: 'stream-1', since: t0, mins: 35, detail }]);
+});

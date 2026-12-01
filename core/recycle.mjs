@@ -61,3 +61,13 @@ export function diskNote(label, logged, pct, thresholds) {
   if (!crossed.length && Math.abs(pct - logged) < 0.05) return null;
   return `disk ${label}: ${P(pct)} (was ${P(logged)})${crossed.length ? `, crossed ${crossed.map(P).join(' and ')}` : ''}`;
 }
+
+/** The last line of an `sbx exec` failure, the guest's own words ("guest is not running anything; ..."). */
+export const execDetail = msg => String(msg || '').split('\n').map(l => l.trim()).filter(Boolean).at(-1) || 'no output';
+/**
+ * Workers whose sandbox hasn't answered a health check for `afterMs` (W-703: a hung guest at load 43 looked running).
+ * @param failing {unitId: {since (ms), detail}} the first failure of each unbroken run of failed checks
+ * @returns [{unit, since, mins, detail}]
+ */
+export const hungWorkers = (failing, now, afterMs = 600000) => Object.entries(failing)
+  .filter(([, f]) => now - f.since >= afterMs).map(([unit, f]) => ({ unit, since: f.since, mins: Math.round((now - f.since) / 60000), detail: f.detail }));

@@ -42,7 +42,7 @@ import { createLogWake } from '../wake/log.mjs';
 import { syncResolvedThreads } from '../effects/threads.mjs';
 import { syncQuestionThreads, syncQuestionRoutes } from '../effects/question-threads.mjs';
 import { autoReadyTick } from '../effects/pr-ready.mjs';
-import { planRecycles, releaseFinished, blockKey, diskNote } from '../core/recycle.mjs';
+import { planRecycles, releaseFinished, blockKey, diskNote, hungWorkers, execDetail } from '../core/recycle.mjs';
 import { retainArtifacts, unretainedStreams, storeBytes, looksSecret } from '../core/artifacts.mjs';
 import { readReport, readUsage } from '../hosts/sbx.mjs';
 import { readFile } from 'node:fs/promises';
@@ -108,7 +108,7 @@ const RC = { enabled: false, threshold: 0.75, hardStop: 0.9, host: 'sbx', health
 const diskLogged = {};
 let hardStops = new Map();
 const host = RC.enabled ? await import(`../hosts/${RC.host}.mjs`) : null;
-let health = {}, recycling = {}, drain = new Map(), drainRead = false, restartFailedAt = {};
+let health = {}, recycling = {}, drain = new Map(), drainRead = false, restartFailedAt = {}, failing = {};
 // Each sbx worker's model and effort (deep-model, Alex 11-11): what it was last started with, and restarts a record asked for.
 const TUNED = join(dirname(DB), 'worker-tuning.json');
 const tuned = (() => { try { return JSON.parse(readFileSync(TUNED, 'utf8')); } catch { return {}; } })();
@@ -148,7 +148,8 @@ function autoDispatchTick() {
   const terminals = [...(fleet?.others || []), ...(fleet?.units || []).flatMap(u => [u.supervisor, u.worker].filter(Boolean))].filter(a => a.workspace === 'Terminals').map(a => a.label);
   const toldRequests = new Set(Object.values(s.messages).flatMap(m => [m.about?.requests].flat().filter(Boolean)));
   // A stream whose worker isn't running takes no new work either (W-698); only a fresh fleet read says so.
-  const held = new Map([...(fleet ? workersDown(fleet.units, config.routing.supervisors) : []), ...drain]);
+  const hung = hungWorkers(failing, Date.now()).map(h => fleet?.units.find(u => u.id === h.unit)).filter(u => u?.supervisor).map(u => [u.supervisor.label, `${u.worker.label}'s sandbox isn't answering`]);
+  const held = new Map([...(fleet ? workersDown(fleet.units, config.routing.supervisors) : []), ...hung, ...drain]);
   const plan = autoDispatchPlan(views, { supervisors: config.routing.supervisors, ...skipped(), drain: held, prApproval: config.prApproval, running: tuned, toldRequests, now: now(), agentFallbackMs: config.autoDispatch?.agentFallbackMs }, { terminals });
   heldRequests = new Set(plan.filter(p => !p.action && p.request).map(p => p.request));
   // One factory queue (W-505): a waiting round moves to the free stream; its owner follows when it was the old stream's.
@@ -658,9 +659,17 @@ async function backupTick() {
 async function recycleTick() {
   if (!host || !fleet) return;
   for (const u of fleet.units.filter(u => supervisors.includes(u.supervisor?.label) && (u.worker?.sandbox || RC.host !== 'sbx'))) {
-    try { health[u.id] = await host.health(u.worker); } catch (e) { once(`health ${u.worker?.label}: ${e.message}`); }
+    try { health[u.id] = await host.health(u.worker); delete failing[u.id]; } catch (e) { once(`health ${u.worker?.label}: ${e.message}`); failing[u.id] ??= { since: Date.now(), detail: execDetail(e.message) }; }
     const note = diskNote(u.worker.label, diskLogged[u.id], health[u.id]?.diskPct, [RC.threshold, RC.hardStop]);
     if (note) { log(note); diskLogged[u.id] = health[u.id].diskPct; }
+  }
+  // A guest that stops answering is reported once per episode, and its stream takes no new work (W-703).
+  for (const h of hungWorkers(failing, Date.now())) {
+    const u = fleet.units.find(x => x.id === h.unit), key = `${u?.worker?.label}/${h.since}`;
+    if (!u?.worker || Object.values(store.state.messages).some(m => m.about?.guestHung === key)) continue;
+    const text = `[software factory] ${u.worker.label}'s sandbox ${u.worker.sandbox} hasn't answered a health check for ${h.mins} min (sbx exec: "${h.detail}"): its guest is hung, whatever its pane shows. The factory sends ${u.supervisor.label} no new work until it answers.`;
+    apply([{ kind: 'message', payload: { to: LEAD, about: { guestHung: key }, text: `${text} Fix: \`sbx stop ${u.worker.sandbox}\`, then \`node ~/Code/repos/software-factory/bin/factory.mjs up\` (reuses the sandbox; its work is kept).` } },
+      { kind: 'message', payload: { to: u.supervisor.label, about: { guestHung: key, fyi: true }, text: `${text} The factory lead restarts it. Park a running job on it (progress --stage blocked --waitingOn "hung sandbox" --actor other) and resume after the restart.` } }], 'factory');
   }
   // When each worker's agent session started, read inside its sandbox with the disk check.
   const sessions = Object.fromEntries(Object.entries(health).filter(([, h]) => h?.agentSince).map(([k, h]) => [k, h.agentSince]));
