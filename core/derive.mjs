@@ -1,4 +1,4 @@
-import { TERMINAL, LIVE_ASSIGNMENT } from './work.mjs';
+import { TERMINAL, LIVE_ASSIGNMENT, isFactoryWork } from './work.mjs';
 // What a card shows that the board works out for Alex: verbatim ACs, derived dependencies, and the one-line
 // "waiting on" summary. Pure; display only. None of it feeds the gate (criteria, deps) or auto-dispatch.
 
@@ -54,7 +54,7 @@ const live = (w, kind) => (w.assignments || []).find(a => LIVE_ASSIGNMENT.includ
  */
 export function waitingOn(w, { questions = [] } = {}) {
   // Factory records are the factory developer's queue, never a stream's.
-  if (w.kind === 'factory' && !TERMINAL.includes(w.phase)) return { who: 'factory-developer', text: 'Waiting on the factory developer to fix it' };
+  if (isFactoryWork(w) && !TERMINAL.includes(w.phase)) return { who: 'factory-developer', text: 'Waiting on the factory developer to fix it' };
   if (w.phase === 'intake' && w.triage?.bucket === 'intake') {
     if (w.waitingOn) return { who: w.waitingOn.who, text: `Waiting on ${w.waitingOn.who}: ${w.waitingOn.what}` };
     const merges = (w.externalDeps || []).filter(d => d.pr).map(d => d.pr);

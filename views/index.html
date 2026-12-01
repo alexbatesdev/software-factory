@@ -174,14 +174,14 @@ function factoryLanes(cards, labels, b) {
   };
   const streams = [...new Set(cards.map(c => c.stream).filter(s => /^sup: /.test(s || '')))].sort();
   for (const s of streams) {
-    const mine = cards.filter(c => c.stream === s && c.kind !== 'factory' && !c.queue?.position);
+    const mine = cards.filter(c => c.stream === s && !c.factory && !c.queue?.position);
     const now = mine.filter(c => c.running), next = mine.filter(c => !c.running && !c.queue);
     const disk = b.disk?.[s] != null ? ` · disk ${Math.round(b.disk[s] * 100)}%` : '';
     lane(s.replace(/^sup: /, ''), (b.drain?.[s] ? `⚠ ${b.drain[s]} · ` : '') + (now.length ? `working on ${now.map(c => c.id).join(', ')}` : 'nothing running') + disk, [['Now', now], ['Next here', next]]);
   }
   const queue = cards.filter(c => c.queue?.position).sort((a, b) => a.queue.position - b.queue.position);
   lane('Queue', 'the next free stream takes #1', [['Waiting', queue]]);
-  lane('Factory developer', 'fixes to the factory itself', [['Fixes', cards.filter(c => c.kind === 'factory')]]);
+  lane('Factory developer', 'fixes to the factory itself', [['Fixes', cards.filter(c => c.factory)]]);
   lane('Not in the queue', 'held for a reason on the card', [['Held', [...left]]]);
   return box;
 }

@@ -1,6 +1,6 @@
 // PR work units: once tasks are implemented in a PR, the PR's record is the unit that groups them, and follow-up
 // work hangs off it as children. Membership is derived from links, coverage and relations; nothing else stores it. Pure.
-import { TERMINAL, DEFAULT_REPO, LIVE_ASSIGNMENT } from './work.mjs';
+import { TERMINAL, DEFAULT_REPO, LIVE_ASSIGNMENT, isFactoryWork } from './work.mjs';
 
 /** `repo-n` for a GitHub PR URL, the key the board files PRs under. */
 export const prKey = url => { const m = String(url || '').match(/github\.com\/[\w.-]+\/([\w.-]+)\/pull\/(\d+)/); return m ? `${m[1]}-${m[2]}` : null; };
@@ -111,7 +111,7 @@ export function contradictions(state, { prState = () => null, now }) {
       if (a.status === 'started' && ago(now, last) > 6 * HOUR)
         add(w.id, 'started-silent', `${a.id} started with no note since ${last}`, 'check the worker pane; record progress, block it, or cancel it');
     }
-    const fix = w.kind === 'factory' && !(w.externalDeps || []).length && !w.waitingOn && (w.updates || []).find(u => /\b[0-9a-f]{7,40}\b/.test(u.text || ''));
+    const fix = isFactoryWork(w) && !(w.externalDeps || []).length && !w.waitingOn && (w.updates || []).find(u => /\b[0-9a-f]{7,40}\b/.test(u.text || ''));
     if (fix && ago(now, w.updatedAt) > 24 * HOUR)
       add(w.id, 'factory-fix-open', `a note names a commit ("${fix.text.slice(0, 80)}") and nothing has moved since ${w.updatedAt}`, 'resolve it with that commit, or say what is left');
   }

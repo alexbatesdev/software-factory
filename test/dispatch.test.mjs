@@ -455,3 +455,12 @@ test('a stream whose sbx worker is not running is not offered work, priority wor
   const p = autoDispatchPlan([urgent, busyOnB], cfgOf(down)).find(p => p.id === 'W-1');
   assert.equal(p.to, 'sup: b');
 });
+
+test('a record on the factory\'s own repo never dispatches to a stream, whatever its kind or owner (W-717: W-714 went to sup: stream-2)', async () => {
+  const { isFactoryWork } = await import('../core/work.mjs');
+  const rec = loose('W-714', { kind: 'build', repo: 'software-factory', owner: null });
+  assert.ok(isFactoryWork(rec));
+  const p = plan([rec])['W-714'];
+  assert.equal(p.action, null);
+  assert.match(p.reason, /factory developer/);
+});

@@ -1,7 +1,7 @@
 // What each seat should find in its inbox: board requests, worker stops, idle queues and answers, as message commands.
 // Pure. A message is created once per subject; waking the seat is the Wake port's job, not this one's.
 import { isTrustedReviewSeat } from './capabilities.mjs';
-import { BUILDING, LIVE_ASSIGNMENT, TERMINAL } from './work.mjs';
+import { BUILDING, LIVE_ASSIGNMENT, TERMINAL, isFactoryWork } from './work.mjs';
 import { supportOf } from './store.mjs';
 import { eligibleRequests, planWorkerStops, planBlockedWorkers, planIdleQueues, planIdleOwners, routeOf, workerJob, PREFIX } from './notifier.mjs';
 const LOCAL_HEAD_NOTES_FROM = '2026-11-11T19:00:00.000Z';
@@ -41,9 +41,9 @@ const refs = w => [...`${w.title} ${w.objective || ''}`.matchAll(/([\w.-]+\.[a-z
 /** Open records citing the same file within 15 lines (W-269): a discovery the board likely already holds. */
 function dupeNote(w, works) {
   const mine = refs(w), hits = [];
-  if (!mine.length || w.kind === 'factory') return '';
+  if (!mine.length || isFactoryWork(w)) return '';
   for (const o of Object.values(works)) {
-    if (o.id === w.id || o.kind === 'factory' || ['done', 'cancelled'].includes(o.phase)) continue;
+    if (o.id === w.id || isFactoryWork(o) || ['done', 'cancelled'].includes(o.phase)) continue;
     const hit = refs(o).find(([f, n]) => mine.some(([g, m]) => f === g && Math.abs(n - m) <= 15));
     if (hit) hits.push(`${o.id} (${hit[0]}:${hit[1]})`);
   }

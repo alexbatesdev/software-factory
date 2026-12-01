@@ -75,6 +75,9 @@ export const BLOCKER_FROM = '2026-11-20T00:00:00.000Z';
 // W-624: from here, a park the job's worker or supervisor set during the job ends with it.
 export const PARK_ENDS_WITH_JOB_FROM = '2026-11-20T20:30:00.000Z';
 export const isBlocker = f => f.status === 'open' && f.source?.at >= BLOCKER_FROM && (f.source.type === 'changes_requested' || (f.source.type === 'threads' && !!f.source.human));
+/** The factory's own source is the factory developer's (Alex 10-28, 10-30): its records never go to a stream, whatever their kind (W-717). */
+export const FACTORY_REPO = 'software-factory';
+export const isFactoryWork = w => w.kind === 'factory' || w.repo === FACTORY_REPO;
 export const isHotfix = w => !!w.hotfix || /^hotfix\//.test(w.links?.branch || '');
 // Support goes ahead of every non-support job, Alex-prioritised ones included (Alex, 11-30, W-680); within a rank, priority then oldest.
 const rank = w => isHotfix(w) ? 0 : w.support ? 1 : (w.findings || []).some(isBlocker) ? 2 : 2 + (w.priority ?? 3);

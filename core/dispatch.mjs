@@ -3,7 +3,7 @@ import { QUESTION_ID } from './questions.mjs';
 // Pure: the server applies the plan through ordinary events and logs each one on its record.
 import { routeOf, currentRequest } from './notifier.mjs';
 import { prKey } from './units.mjs';
-import { BUILDING, REVIEWING, TERMINAL, LIVE_ASSIGNMENT, parked, trackOf, queueOrder, isHotfix, needsPrApproval, DEFAULT_REPO } from './work.mjs';
+import { BUILDING, REVIEWING, TERMINAL, LIVE_ASSIGNMENT, isFactoryWork, parked, trackOf, queueOrder, isHotfix, needsPrApproval, DEFAULT_REPO } from './work.mjs';
 
 const live = w => (w.assignments || []).some(a => a.kind !== 'review' && LIVE_ASSIGNMENT.includes(a.status));
 const pendingDispatch = w => (w.requests || []).some(r => r.type === 'dispatch' && !r.ack);
@@ -121,7 +121,7 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
     const track = trackOf(w, cfg);
     if (track === 'excluded') { wait('Excluded in config.autoDispatch.exclude'); return; }
     if (track === 'trusted-review') { wait('a trusted review, not stream work'); return; }
-    if (w.kind === 'factory') { wait('a factory record: the factory developer builds it'); return; }
+    if (isFactoryWork(w)) { wait('a factory record: the factory developer builds it'); return; }
     if (w.intakeHold) { wait(`intake hold by ${w.intakeHold.by}`); return; }
     // A project's task starts only once the project is ready for it (projects phase B, Alex 11-16).
     if (!job && w.projectGate && !w.projectGate.ready) { wait(`project ${w.projectGate.slug} isn't ready for it: ${w.projectGate.reasons.join('; ')}`); return; }
