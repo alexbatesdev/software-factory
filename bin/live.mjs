@@ -664,7 +664,7 @@ async function recycleTick() {
   }
   // When each worker's agent session started, read inside its sandbox with the disk check.
   const sessions = Object.fromEntries(Object.entries(health).filter(([, h]) => h?.agentSince).map(([k, h]) => [k, h.agentSince]));
-  const plan = planRecycles({ units: fleet.units, health, works: store.state.work, threshold: RC.threshold, hardStop: RC.hardStop, recycling, supervisors, sessions, restartStale: !!RC.restartStale });
+  const plan = planRecycles({ units: fleet.units, health, works: store.state.work, threshold: RC.threshold, hardStop: RC.hardStop, recycling, supervisors, sessions, restartStale: !!RC.restartStale, hold: RC.hold || {} });
   drain = plan.drain; hardStops = plan.stop; drainRead = true;
   // A record's model or effort: restart its stream's free worker with them, then the next dispatch tick sends it.
   for (const [to, p] of retune) {

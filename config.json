@@ -268,6 +268,7 @@
     "host": "sbx",
     "healthMs": 300000,
     "restartStale": true,
+    "hold": { "sup: stream-1": "W-690: sbx 0.55 can't create a sandbox from the v2 kit; hold until Alex downgrades to 0.50.1 (factory lead, 12-01)" },
     "_restartStale": "Restart a worker fresh between jobs (same sandbox). W-198: the sandbox marks the auto-mode offer seen, and the unblocker declines it if it still shows (Alex, 11-06)."
   },
   "backup": {

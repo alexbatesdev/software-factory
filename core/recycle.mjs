@@ -7,6 +7,7 @@ import { parked, TERMINAL, workIdOf } from './work.mjs';
  * @param health {unitId: {diskPct}} from the host adapter; a unit with no reading is left alone
  * @param recycling {unitId: {step, failed?}} cycles under way or failed; their streams stay drained
  * @param supervisors configured stream labels: nothing else is touched (Mutation is Alex's own)
+ * @param hold {stream label: reason} streams whose sandbox is never replaced; a same-sandbox restart still runs
  * @param hardStop past this a running job is named for parking, so a long job can't fill the disk (W-550)
  * @returns {{drain: Map(stream label → reason), due: [{unit, to, worker, diskPct}], stop: Map(stream label → {work, assignment, diskPct})}}
  */
@@ -14,7 +15,7 @@ import { parked, TERMINAL, workIdOf } from './work.mjs';
 const QUIET_MS = 180000;
 /** A job is started or blocked on the stream and not parked (a parked job's handoff is written; the stream is free). */
 export const streamBusy = (works, stream) => Object.values(works).some(r => r.stream === stream && (r.assignments || []).some(a => ['started', 'blocked'].includes(a.status) && !parked(a)));
-export function planRecycles({ units, health = {}, works, threshold = 0.75, hardStop = 0.9, recycling = {}, supervisors = [], sessions = {}, now = Date.now(), restartStale = false }) {
+export function planRecycles({ units, health = {}, works, threshold = 0.75, hardStop = 0.9, recycling = {}, supervisors = [], sessions = {}, now = Date.now(), restartStale = false, hold = {} }) {
   const drain = new Map(), due = [], stop = new Map();
   for (const u of units) {
     const to = u.supervisor?.label, h = health[u.id];
@@ -31,6 +32,8 @@ export function planRecycles({ units, health = {}, works, threshold = 0.75, hard
         due.push({ unit: u.id, to, worker: u.worker, restart: true });
       continue;
     }
+    // A held stream's sandbox isn't replaced (config recycle.hold, W-690: a fresh sbx create fails until the downgrade).
+    if (hold[to]) continue;
     drain.set(to, `${u.worker.label} disk at ${Math.round(h.diskPct * 100)}%: recycled after its running job`);
     if (h.diskPct >= hardStop) for (const r of Object.values(works).filter(r => r.stream === to))
       for (const a of (r.assignments || []).filter(a => ['started', 'blocked'].includes(a.status) && !parked(a))) stop.set(to, { work: r.id, assignment: a.id, diskPct: h.diskPct });

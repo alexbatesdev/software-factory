@@ -306,3 +306,12 @@ test('generated annotate_models schema comments in a checkout are reported but n
   sh(`cd repo && printf 'class Person\\n  def x; end\\nend\\n' > person.rb`);
   assert.deepEqual(rows().filter(r => r.blocking).map(r => r.problem), ['1 uncommitted change(s)'], 'real work still blocks');
 });
+
+test('a held stream is never drained or recycled for disk, but its same-sandbox restart still runs (W-690)', () => {
+  const S = 'sup: s', u = { id: 'u', supervisor: { label: S }, worker: { label: 'sbx: s', status: 'idle' } };
+  const held = planRecycles({ units: [u], health: { u: { diskPct: 0.95 } }, works: {}, supervisors: [S], hold: { [S]: 'W-690' } });
+  assert.equal(held.drain.size, 0); assert.deepEqual(held.due, []); assert.equal(held.stop.size, 0);
+  assert.deepEqual(planRecycles({ units: [u], health: { u: { diskPct: 0.95 } }, works: {}, supervisors: [S] }).due.map(d => d.unit), ['u'], 'unheld, the same disk recycles');
+  const restart = planRecycles({ units: [u], health: { u: { diskPct: 0.5, agentSince: null } }, works: {}, supervisors: [S], restartStale: true, hold: { [S]: 'W-690' } });
+  assert.deepEqual(restart.due.map(d => !!d.restart), [true]);
+});
