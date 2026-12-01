@@ -102,7 +102,10 @@ const declined = (w, now) => w.phase === 'cancelled' && !!w.completion?.withdraw
  */
 /** The Teamwork tasks a PR completes (W-519): every record on it or covering it, plus the subtasks under those tasks. */
 function prTasks(state, url, subtasks) {
-  const own = Object.values(state.work).filter(o => o.links?.pr === url || (o.coverage?.prs || []).some(p => p.url === url)).flatMap(o => [...W.ownTasks(o)]);
+  const carriers = Object.values(state.work).filter(o => o.links?.pr === url || (o.coverage?.prs || []).some(p => p.url === url)), ids = new Set(carriers.map(o => o.id));
+  // A same-work partner (either side of the relation) completes its task in this PR too, linked yet or not (W-714: W-674 beside W-675).
+  const partners = Object.values(state.work).filter(o => !ids.has(o.id) && ((o.related || []).some(r => r.kind === 'same-work' && ids.has(r.to)) || carriers.some(c => (c.related || []).some(r => r.kind === 'same-work' && r.to === o.id))));
+  const own = [...carriers, ...partners].flatMap(o => [...W.ownTasks(o)]);
   return [...new Set([...own, ...own.flatMap(t => subtasks.get(t) || [])])];
 }
 

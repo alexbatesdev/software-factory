@@ -392,6 +392,18 @@ test("a PR may link a subtask of a task its records own, and a record that cover
   assert.deepEqual(f.source.ids, ['290'], 'the subtask is fine; the project parent is not');
 });
 
+test("a same-work partner's task counts as the PR's own before the partner carries the PR link, from either side of the relation (W-714: #9176, W-674 beside W-675)", async () => {
+  const { healthCommands } = await import('../core/observe.mjs');
+  const w675 = { ...createWork({ id: 'W-675', title: 'Palettes', kind: 'build', source: { type: 'teamwork', key: 'tw-41640231' }, links: { pr: PR(9176) } }, ctx), phase: 'awaiting_human_approval', head: 'aaaaaaa1' };
+  const w674 = { ...createWork({ id: 'W-674', title: 'Share link fields', kind: 'build', source: { type: 'teamwork', key: 'tw-41588541' } }, ctx), phase: 'implementation' };
+  const h = { head: 'aaaaaaa1', base: 'main', conflict: false, failing: [], changesRequested: [], threads: [], comments: [], bodyTasks: ['41640231', '41588541'] };
+  const flagged = work => healthCommands({ work }, new Map([['app:9176', h]]), { owner: OWNER, now: '2026-12-01T19:30:00.000Z' }).flatMap(c => c.payload.prBodyTasks.filter(t => !c.payload.prOwnTasks.includes(t)));
+  const rel = to => [{ to, kind: 'same-work' }];
+  assert.deepEqual(flagged({ 'W-675': w675, 'W-674': { ...w674, related: rel('W-675') } }), [], 'the partner names the carrier: nothing to flag');
+  assert.deepEqual(flagged({ 'W-675': { ...w675, related: rel('W-674') }, 'W-674': w674 }), [], 'the carrier names the partner: nothing to flag');
+  assert.deepEqual(flagged({ 'W-675': w675, 'W-674': w674 }), ['41588541'], 'an unrelated record\'s task is still flagged');
+});
+
 test("a check whose comparison is still running opens nothing yet: neither the PR's nor main's (W-520: findings opened before Brakeman finished)", async () => {
   const { healthCommands } = await import('../core/observe.mjs');
   const pr = { ...createWork({ id: 'W-264', title: 'x', kind: 'build', links: { pr: PR(1), branch: 'a/1' } }, ctx), phase: 'awaiting_human_approval', head: 'aaaaaaa1' };
