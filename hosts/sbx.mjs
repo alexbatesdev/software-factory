@@ -343,6 +343,24 @@ export async function restart(worker, want = null) {
   return { ok: false, detail: `no agent running in ${worker.sandbox} a minute after the restart` };
 }
 
+// Creating from the template and running its setup takes minutes: one 10 s look at whether the sandbox runs its agent.
+const agentUp = async worker => {
+  await pause(10000);
+  const { stdout } = await run('sbx', ['ls'], { timeout: 20000 }).catch(() => ({ stdout: '' }));
+  return new RegExp(`^${worker.sandbox}\\s+\\S+\\s+running`, 'm').test(stdout) && !(await atShell(worker));
+};
+
+/** After `factory.mjs up` reconnects a worker (its sandbox reused or created fresh): restore the baseline, then restart the agent so it loads it (W-706). */
+export async function settleReconnected(worker) {
+  for (let i = 0; i < 120; i++) {
+    if (!(await agentUp(worker))) continue;
+    const hook = await restoreBaseline(worker.sandbox, worker.agent).then(() => 'baseline restored', e => `baseline NOT restored: ${e.message}`);
+    const fresh = await restart(worker).catch(e => ({ ok: false, detail: e.message }));
+    return { ok: fresh.ok, detail: `${hook}; ${fresh.ok ? 'agent restarted to load its board tools' : `agent NOT restarted: ${fresh.detail}`}` };
+  }
+  return { ok: false, detail: `${worker.sandbox} not running with an agent after 20 minutes` };
+}
+
 /** Exit the agent, remove the sandbox, then the plugin's bridge recreates it (same name, template and kit) in the same pane. */
 export async function recycle(worker, log = () => {}) {
   const line = await bridgeLine(worker);
@@ -353,11 +371,8 @@ export async function recycle(worker, log = () => {}) {
   await run('sbx', ['rm', '--force', worker.sandbox], { timeout: 300000 });
   await herdr('pane', 'run', worker.ref, line);
   log(`recycle ${worker.label}: recreating ${worker.sandbox}`);
-  // Creating from the template and running its setup takes minutes.
   for (let i = 0; i < 120; i++) {
-    await pause(10000);
-    const { stdout } = await run('sbx', ['ls'], { timeout: 20000 }).catch(() => ({ stdout: '' }));
-    if (new RegExp(`^${worker.sandbox}\\s+\\S+\\s+running`, 'm').test(stdout) && !(await atShell(worker))) {
+    if (await agentUp(worker)) {
       // The fresh VM has no ~/.claude of Alex's; the running session picks the hook up from its settings file.
       const hook = await restoreBaseline(worker.sandbox, worker.agent).then(() => 'baseline restored', e => `baseline NOT restored: ${e.message}`);
       // A fresh VM has no Codex login: the old sandbox's carries over; without one, Alex signs it in (the login check raises it).
