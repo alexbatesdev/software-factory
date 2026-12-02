@@ -343,3 +343,16 @@ test('a sandbox counts as running from sbx ls --json, whatever the table shows (
   const ls = JSON.stringify([{ name: 'herdr-a', agent: 'claude', status: 'running' }, { name: 'sbx-b', agent: 'claude', status: 'stopped' }]);
   assert.deepEqual([listsRunning(ls, 'herdr-a'), listsRunning(ls, 'sbx-b'), listsRunning(ls, 'gone'), listsRunning('', 'herdr-a')], [true, false, false, false]);
 });
+
+test("a recycled Codex sandbox keeps the old one's model and answered model prompts, so it starts without the \"Meet GPT-6 Sol\" picker (W-739)", async () => {
+  const { withModelChoice } = await import('../hosts/sbx.mjs');
+  const fresh = 'check_for_update_on_startup = false\napproval_policy = "never"\nmodel = "gpt-5.6-sol"\nmodel_reasoning_effort = "medium"\n\n[tui]\nscreen_reader_detection_done = true\n';
+  const old = 'model = "gpt-6.2-sol"\n\n[mcp_servers.x]\nurl = "u"\n\n[notice.model_migrations]\n"gpt-5.6-sol" = "gpt-6.2-sol"\n';
+  const out = withModelChoice(fresh, old);
+  assert.match(out, /^model = "gpt-6\.2-sol"$/m);
+  assert.doesNotMatch(out, /gpt-5\.6-sol" *$|^model = "gpt-5\.6-sol"/m);
+  assert.match(out, /\[notice\.model_migrations\]\n"gpt-5\.6-sol" = "gpt-6\.2-sol"/);
+  assert.match(out, /model_reasoning_effort = "medium"[\s\S]*\[tui\]/, 'the rest of the fresh config stays');
+  assert.doesNotMatch(out, /mcp_servers\.x/, 'only the model and its notices carry over');
+  assert.equal(withModelChoice(fresh, ''), fresh, 'no old config: unchanged');
+});

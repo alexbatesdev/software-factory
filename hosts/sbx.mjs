@@ -259,6 +259,26 @@ const CODEX_CONFIG = '/home/agent/.codex/config.toml';
 const BOARD_TABLE = /^\[mcp_servers\.(software-factory|"software-factory")(\.[^\]]*)?\]\s*$/;
 // The version is pinned; Codex's "Update available" dialog would park the worker at every start.
 const noUpdateCheck = (toml = '') => `check_for_update_on_startup = false\n${String(toml).split('\n').filter(l => !/^check_for_update_on_startup\s*=/.test(l)).join('\n')}`;
+const NOTICE_TABLE = /^\[notice(\.[^\]]*)?\]\s*$/;
+/** A TOML text's lines split into its [notice] tables and everything else. */
+const splitNotices = toml => {
+  const notices = [], rest = []; let mine = false;
+  for (const l of String(toml).split('\n')) { if (/^\s*\[/.test(l)) mine = NOTICE_TABLE.test(l.trim()); (mine ? notices : rest).push(l); }
+  return { notices, rest };
+};
+const firstTable = lines => { const i = lines.findIndex(l => /^\s*\[/.test(l)); return i < 0 ? lines.length : i; };
+/**
+ * W-739: a recycled Codex sandbox keeps the old one's model and its answered model prompts ([notice] tables), so the fresh
+ * kit's older default model doesn't park the worker at "Meet <model>: Try new model / Use existing model". Pure.
+ */
+export function withModelChoice(toml = '', old = '') {
+  const was = splitNotices(old), oldTop = was.rest.slice(0, firstTable(was.rest)), model = oldTop.find(l => /^model\s*=/.test(l));
+  if (!model && !was.notices.length) return toml;
+  const lines = splitNotices(toml).rest.join('\n').trimEnd().split('\n'), top = firstTable(lines), at = lines.slice(0, top).findIndex(l => /^model\s*=/.test(l));
+  if (model) at >= 0 ? (lines[at] = model) : lines.splice(top, 0, model);
+  return `${lines.join('\n')}${was.notices.length ? `\n\n${was.notices.join('\n').trimEnd()}` : ''}\n`;
+}
+
 /** Codex's config.toml with the software-factory server (and its subtables) replaced by one block; the rest kept. Pure. */
 export function withBoardMcpToml(toml = '', { url, headers }) {
   let mine = false;
@@ -381,6 +401,7 @@ export async function recycle(worker, log = () => {}) {
   if (!(await exitAgent(worker))) return { ok: false, detail: `the agent did not exit; nothing removed; its pane shows: ${stuckScreen(lastScreen) || '(nothing read)'}` };
   // The old sandbox's own Codex sign-in, kept in memory across the rebuild (W-570).
   const codexAuth = worker.agent === 'codex' ? await sbxRead(worker.sandbox)(CODEX_AUTH) : '';
+  const codexConfig = worker.agent === 'codex' ? await sbxRead(worker.sandbox)(CODEX_CONFIG) : '';
   log(`recycle ${worker.label}: agent exited; removing ${worker.sandbox}`);
   await run('sbx', ['rm', '--force', worker.sandbox], { timeout: 300000 });
   await herdr('pane', 'run', worker.ref, line);
@@ -389,6 +410,7 @@ export async function recycle(worker, log = () => {}) {
     if (await agentUp(worker)) {
       // The fresh VM has no ~/.claude of Alex's; the running session picks the hook up from its settings file.
       const hook = await restoreBaseline(worker.sandbox, worker.agent).then(() => 'baseline restored', e => `baseline NOT restored: ${e.message}`);
+      if (codexConfig) await sbxPut(worker.sandbox)(CODEX_CONFIG, withModelChoice(await sbxRead(worker.sandbox)(CODEX_CONFIG), codexConfig)).catch(e => log(`recycle ${worker.label}: model choice not carried: ${e.message}`));
       // A fresh VM has no Codex login: the old sandbox's carries over; without one, Alex signs it in (the login check raises it).
       if (worker.agent === 'codex' && !(await carryCodexLogin(async () => codexAuth, auth => sbxPutSecret(worker.sandbox)(CODEX_AUTH, auth)).catch(() => false)))
         return { ok: true, detail: `${worker.sandbox} recreated; ${hook}. Codex needs Alex: bin/sbx-codex-login ${worker.sandbox} from built-rails-a, then a restart to load its board tools` };
