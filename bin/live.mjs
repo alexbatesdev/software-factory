@@ -13,7 +13,7 @@ import { createApi } from '../core/api.mjs';
 import { createMcp } from '../mcp/server.mjs';
 import { sandboxSeat } from '../core/sandbox-seat.mjs';
 import { randomBytes } from 'node:crypto';
-import { projectPrs, projectTasks, headCommands, ancestryWanted, healthCommands, recordPrKey, taskIdOf, projectCommands, auditMissed } from '../core/observe.mjs';
+import { projectPrs, projectTasks, headCommands, ancestryWanted, healthCommands, trackedRedOnMain, checksToCompare, recordPrKey, taskIdOf, projectCommands, auditMissed } from '../core/observe.mjs';
 import { sourceCommands, sourceIndex } from '../core/correlate.mjs';
 import { parseAcs } from '../core/derive.mjs';
 import { inboxCommands, expiredMessages, restartCommands } from '../core/inbox.mjs';
@@ -348,9 +348,10 @@ async function readCiTests(health, prs, owner) {
 async function compareCi(health, mainFailing, prs, owner) {
   const out = new Map();
   if (!circleReady()) return out;
+  const tracked = trackedRedOnMain(store.state);
   for (const [key, h] of health) {
     const [repo, n] = key.split(':'), slug = `gh/${owner}/${repo}`, branch = prs.get(`${repo}-${n}`)?.branch;
-    const checks = h.failing.filter(f => f.startsWith('ci/circleci: ') && (mainFailing.get(repo) || []).includes(f));
+    const checks = checksToCompare(h.failing, repo, mainFailing.get(repo) || [], tracked);
     if (h.base !== 'main' || !branch || !checks.length) continue;
     try {
       const pr = await ciRun(`${slug}@${h.head}`, () => readJobFailures(slug, branch, h.head));

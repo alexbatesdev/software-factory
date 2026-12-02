@@ -109,14 +109,20 @@ function prTasks(state, url, subtasks) {
   return [...new Set([...own, ...own.flatMap(t => subtasks.get(t) || [])])];
 }
 
+/** Each ci:<repo>:<check> key an open record holds (source key or alias), with that record: a check tracked as red on main. */
+export const ciKeys = ws => new Map(ws.flatMap(w => [w.source?.key, ...(w.aliases || [])].filter(k => k?.startsWith('ci:')).map(k => [k, w.id])));
+export const trackedRedOnMain = state => ciKeys(Object.values(state.work).filter(w => !W.TERMINAL.includes(w.phase)));
+
+/** The PR's failing CircleCI checks to compare test by test with main's last finished run: red on main now, or tracked as red there (W-738). */
+export const checksToCompare = (failing, repo, mainFailing, tracked) => failing.filter(f => f.startsWith('ci/circleci: ') && (mainFailing.includes(f) || tracked.has(`ci:${repo}:${f}`)));
+
 export function healthCommands(state, health, { owner, now, exclude, mainGreen = new Map(), mainFailing = new Map(), mainPassing = new Map(), branches = new Map(), ciCompare = new Map(), ciTests = new Map(), subtasks = new Map() }) {
   const cmds = [], idx = sourceIndex(state), acting = w => w && [...W.BUILDING, ...W.HEALTH_REOPENS].includes(w.phase);
   // One fixes round per PR: the PR's own record when it is in play, else the first record carrying the PR that is.
   const byPr = new Map(), fromMain = new Map();
   // The open record holding each main check's ci:<repo>:<check> key, as its source key or an alias (a duplicate's key moves there).
   const declinedHolds = w => declined(w, now);
-  const ciKeys = ws => new Map(ws.flatMap(w => [w.source?.key, ...(w.aliases || [])].filter(k => k?.startsWith('ci:')).map(k => [k, w.id])));
-  const tracked = ciKeys(Object.values(state.work).filter(w => !W.TERMINAL.includes(w.phase)));
+  const tracked = trackedRedOnMain(state);
   const held = new Map([...ciKeys(Object.values(state.work).filter(declinedHolds)), ...tracked]);
   for (const w of Object.values(state.work)) { const k = recordPrKey(w, owner); if (k && acting(w)) byPr.set(k, [...(byPr.get(k) || []), w]); }
   for (const [key, ws] of byPr) {

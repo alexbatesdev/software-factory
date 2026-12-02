@@ -345,6 +345,21 @@ test("a check an open record tracks as red on main stays main's when main's newe
   assert.deepEqual(c.payload.trackedOn, { 'Audit Ruby code and dependencies': 'W-463' });
 });
 
+test("a CircleCI check tracked as red on main by name is still compared test by test, and stays the PR's when main's last finished run passed it (W-738: #9168, #9006)", async () => {
+  const { healthCommands, checksToCompare, trackedRedOnMain } = await import('../core/observe.mjs');
+  const { compareCheck } = await import('../core/ci-compare.mjs');
+  const pr = { ...createWork({ id: 'W-666', title: 'x', kind: 'build', links: { pr: PR(1), branch: 'a/1' } }, ctx), phase: 'awaiting_human_approval', head: 'aaaaaaa1' };
+  const holder = { ...createWork({ id: 'W-623', title: '"ci/circleci: test" is red on main', kind: 'build', aliases: ['ci:app:ci/circleci: test'] }, ctx), phase: 'intake' };
+  const state = { work: { 'W-666': pr, 'W-623': holder } };
+  const failing = ['ci/circleci: test'];
+  assert.deepEqual(checksToCompare(failing, 'app', [], trackedRedOnMain(state)), failing, 'main\'s newest commit is still running it, but a record tracks it: compare it');
+  const cmp = compareCheck({ status: 'failed', tests: ['spec/javascripts/html_output_guardrail_spec.js::utils/csv.ts'] }, { status: 'success', tests: [] });
+  const health = new Map([['app:1', { head: 'aaaaaaa1', base: 'main', conflict: false, failing, changesRequested: [], threads: [], comments: [] }]]);
+  const [c] = healthCommands(state, health, { owner: OWNER, now: ctx.now, mainFailing: new Map([['app', []]]), ciCompare: new Map([['app:1', { 'ci/circleci: test': cmp }]]) });
+  assert.deepEqual(c.payload.failing, failing, 'the PR\'s to fix: a fixes round, not "tracked on W-623"');
+  assert.equal(c.payload.inherited, undefined);
+});
+
 test("a check compared red on main counts as main's even when main's head doesn't show it and no record tracks it (on-demand Brakeman)", async () => {
   const { healthCommands } = await import('../core/observe.mjs');
   const pr = { ...createWork({ id: 'W-80', title: 'x', kind: 'build', links: { pr: PR(1), branch: 'a/1' } }, ctx), phase: 'awaiting_human_approval', head: 'aaaaaaa1' };
