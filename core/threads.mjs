@@ -36,25 +36,19 @@ export function foldThread(state, { kind, target, payload: p, ctx }) {
 export const CODEX = 'chatgpt-codex-connector';
 
 /**
- * Whether the factory may resolve a thread itself (Alex, 11-20, option c). Codex doesn't re-review after a push, so its
- * threads need the fix commit only; a person's thread also needs the asker's acceptance. A reply with no fix commit
- * settles a person's thread only by their approval, and a codex thread never: that stays Alex's click.
- * @param facts {first, path, comments: [{by, at, thumbsBy}], fix: {onPr, files, index} | null, approvals: [{by, state, at, index}]}
- *   `index` is a commit's position in the PR's commit list, so "includes the fix" is index >= fix.index.
+ * Whether the factory may resolve a thread itself (Alex 12-02, W-747): from anyone, once we replied last and a fix commit
+ * on the PR changes the thread's file. No acceptance is needed; a reviewer who disagrees reopens it. A reply with no fix
+ * commit stays open for Alex's click, and so does a thread whose question is still open as a TB.
+ * @param facts {path, comments: [{by}], fix: {onPr, files} | null, openQuestion: TB-n | null}
  * @returns {ready, failed: [why]}
  */
-export function threadGate({ me, fixSha }, { first, path, comments = [], fix, approvals = [] }) {
-  const failed = [], codex = first === CODEX, mine = comments.filter(c => c.by === me).at(-1), last = comments.at(-1);
+export function threadGate({ me, fixSha }, { path, comments = [], fix, openQuestion = null }) {
+  const failed = [], mine = comments.some(c => c.by === me), last = comments.at(-1);
   if (!mine) failed.push("we haven't replied on the thread");
   else if (last.by !== me) failed.push(`${last.by} replied after us, so the thread is live again`);
-  if (fixSha) {
-    if (!fix?.onPr) failed.push(`fix commit ${fixSha.slice(0, 7)} isn't on the PR`);
-    else if (path && !fix.files.includes(path)) failed.push(`fix commit ${fixSha.slice(0, 7)} doesn't change ${path}`);
-  } else if (codex) failed.push("no fix commit: a reply alone on a codex thread is Alex's click");
-  if (!codex && mine) {
-    const latest = approvals.filter(a => a.by === first).sort((a, b) => a.at.localeCompare(b.at)).at(-1);
-    const approved = latest?.state === 'APPROVED' && (fixSha ? fix?.index != null && latest.index >= fix.index : latest.at > mine.at);
-    if (!(mine.thumbsBy || []).includes(first) && !approved) failed.push(`${first} hasn't accepted it (a 👍 on our reply, or an approval that includes the fix)`);
-  }
+  if (!fixSha) failed.push("no fix commit: a reply-only thread stays open for Alex's click");
+  else if (!fix?.onPr) failed.push(`fix commit ${fixSha.slice(0, 7)} isn't on the PR`);
+  else if (path && !fix.files.includes(path)) failed.push(`fix commit ${fixSha.slice(0, 7)} doesn't change ${path}`);
+  if (openQuestion) failed.push(`its question ${openQuestion} is still open`);
   return { ready: !failed.length, failed };
 }

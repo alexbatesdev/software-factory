@@ -161,31 +161,27 @@ test('a resolve request on a PR that has merged or closed is dismissed: nothing 
   } finally { f.close(); }
 });
 
-// Alex, 11-20 (c): the factory resolves a thread once the checks pass; Alex's click stays the override.
-test("a thread is ready only when its fix commit is on the PR and changes the thread's file, nobody spoke after us, and a person's thread has the asker's acceptance", async () => {
+// Alex 12-02 (W-747): a fix-backed thread resolves without the reviewer's acceptance; a reply-only thread stays open.
+test("a thread is ready when its fix commit is on the PR and changes the thread's file and nobody spoke after us, from anyone, with no acceptance", async () => {
   const { threadGate } = await import('../core/threads.mjs');
-  const me = 'alexbatesdev', jm = 'reviewer-jm', at = s => `2026-11-20T0${s}:00:00Z`;
-  const facts = (over = {}) => ({ first: jm, path: 'app/a.rb', comments: [{ by: jm, at: at(1), thumbsBy: [] }, { by: me, at: at(2), thumbsBy: [] }], fix: { onPr: true, files: ['app/a.rb'], index: 3 }, approvals: [], ...over });
+  const me = 'alexbatesdev', jm = 'reviewer-jm';
+  const facts = (over = {}) => ({ first: jm, path: 'app/a.rb', comments: [{ by: jm, thumbsBy: [] }, { by: me, thumbsBy: [] }], fix: { onPr: true, files: ['app/a.rb'] }, approvals: [], ...over });
   const gate = (f, fixSha = 'abc1234') => threadGate({ me, fixSha }, f);
-  assert.match(gate(facts()).failed.join(), /hasn't accepted/);
-  assert.deepEqual(gate(facts({ comments: [{ by: jm, at: at(1), thumbsBy: [] }, { by: me, at: at(2), thumbsBy: [jm] }] })), { ready: true, failed: [] }, 'a 👍 from the asker on our reply');
-  assert.equal(gate(facts({ approvals: [{ by: jm, state: 'APPROVED', at: at(3), index: 4 }] })).ready, true, 'an approval at a commit including the fix');
-  assert.match(gate(facts({ approvals: [{ by: jm, state: 'APPROVED', at: at(3), index: 2 }] })).failed.join(), /hasn't accepted/, 'an approval before the fix');
-  assert.match(gate(facts({ approvals: [{ by: jm, state: 'APPROVED', at: at(3), index: 4 }, { by: jm, state: 'CHANGES_REQUESTED', at: at(4), index: 4 }] })).failed.join(), /hasn't accepted/, 'only the latest review counts');
-  assert.match(gate(facts({ comments: [{ by: jm, at: at(1), thumbsBy: [] }, { by: me, at: at(2), thumbsBy: [jm] }, { by: jm, at: at(3), thumbsBy: [] }] })).failed.join(), /replied after us/);
+  assert.deepEqual(gate(facts()), { ready: true, failed: [] }, "a person's thread needs no 👍 or approval once the fix is on the PR");
+  assert.equal(gate(facts({ approvals: [{ by: jm, state: 'CHANGES_REQUESTED', at: '2026-12-02T00:00:00Z', index: 9 }] })).ready, true, 'a review state never holds a fix-backed thread');
+  assert.equal(gate(facts({ first: 'chatgpt-codex-connector', comments: [{ by: 'chatgpt-codex-connector' }, { by: me }] })).ready, true, 'codex the same');
+  assert.match(gate(facts({ comments: [{ by: jm }, { by: me }, { by: jm }] })).failed.join(), /replied after us/);
   assert.match(gate(facts({ fix: { onPr: false, files: [] } })).failed.join(), /isn't on the PR/);
-  assert.match(gate(facts({ fix: { onPr: true, files: ['app/b.rb'], index: 3 } })).failed.join(), /doesn't change app\/a\.rb/);
-  assert.match(gate(facts({ comments: [{ by: jm, at: at(1), thumbsBy: [] }] })).failed.join(), /haven't replied/);
-  const codex = c => facts({ first: 'chatgpt-codex-connector', comments: [{ by: 'chatgpt-codex-connector', at: at(1), thumbsBy: [] }, { by: me, at: at(2), thumbsBy: [] }], ...c });
-  assert.deepEqual(gate(codex()), { ready: true, failed: [] }, "a codex thread needs no acceptance: codex doesn't re-review after a push");
-  assert.match(gate(codex(), null).failed.join(), /no fix commit/, 'a reply alone on a codex thread is Alex\'s click');
-  assert.equal(gate(facts({ fix: null, approvals: [{ by: jm, state: 'APPROVED', at: at(3) }] }), null).ready, true, "a person's thread settled by explanation needs their approval after our reply");
+  assert.match(gate(facts({ fix: { onPr: true, files: ['app/b.rb'] } })).failed.join(), /doesn't change app\/a\.rb/);
+  assert.match(gate(facts({ comments: [{ by: jm }] })).failed.join(), /haven't replied/);
+  assert.match(gate(facts({ fix: null, approvals: [{ by: jm, state: 'APPROVED', at: '2026-12-02T00:00:00Z' }] }), null).failed.join(), /reply-only thread stays open/, 'an explanation stays open even with the reviewer\'s approval');
+  assert.match(gate(facts({ openQuestion: 'TB-9' })).failed.join(), /TB-9 is still open/);
 });
 
 test('the sync resolves a thread whose checks pass and shows the failed checks on one that waits (Alex, 11-20)', async () => {
-  let resolved = false, thumbs = [];
+  let resolved = false, last = 'reviewer-jm';
   const gh = { thread: async () => ({ pr: PR, isResolved: resolved }), resolveThread: async () => { resolved = true; },
-    threadFacts: async () => ({ isResolved: resolved, first: 'reviewer-jm', path: 'app/a.rb', comments: [{ by: 'reviewer-jm', at: T, thumbsBy: [] }, { by: 'alexbatesdev', at: T, thumbsBy: thumbs }] }),
+    threadFacts: async () => ({ isResolved: resolved, first: 'reviewer-jm', path: 'app/a.rb', comments: [{ by: 'reviewer-jm', at: T }, { by: 'alexbatesdev', at: T }, ...(last === 'alexbatesdev' ? [] : [{ by: last, at: T }])] }),
     fixFacts: async (pr, sha) => ({ onPr: sha === '6377559', files: ['app/a.rb'], index: 1, shas: ['x', '6377559aa'] }), reviews: async () => [] };
   const f = await serve(gh);
   try {
@@ -193,11 +189,27 @@ test('the sync resolves a thread whose checks pass and shows the failed checks o
     await f.act('resolve_thread', { ...request, fixSha: '6377559' });
     await syncResolvedThreads(f.store, gh, () => T, { me: 'alexbatesdev' });
     let t = f.store.state.threads['RT-1'];
-    assert.equal(t.status, 'requested'); assert.match(t.checks.failed.join(), /hasn't accepted/);
-    assert.match(JSON.stringify((await f.board()).threads[0].checks), /hasn't accepted/, 'the dashboard shows why it waits');
-    thumbs = ['reviewer-jm'];
+    assert.equal(t.status, 'requested'); assert.match(t.checks.failed.join(), /replied after us/);
+    assert.match(JSON.stringify((await f.board()).threads[0].checks), /replied after us/, 'the dashboard shows why it waits');
+    last = 'alexbatesdev';
     await syncResolvedThreads(f.store, gh, () => T, { me: 'alexbatesdev' });
     t = f.store.state.threads['RT-1'];
     assert.deepEqual([t.status, t.approvedBy, resolved], ['resolved', 'factory (auto: checks passed)', true]);
+    assert.match(f.store.state.work['W-1'].updates.at(-1).text, /resolved by the factory \(RT-1\): fix 6377559/, 'each auto-resolve leaves a note on the record');
+  } finally { f.close(); }
+});
+
+test('the sync never resolves a fix-backed thread while its question is open as a TB (W-747)', async () => {
+  let resolved = false;
+  const gh = { thread: async () => ({ pr: PR, isResolved: resolved }), resolveThread: async () => { resolved = true; },
+    threadFacts: async () => ({ isResolved: resolved, first: 'reviewer-jm', path: 'app/a.rb', comments: [{ by: 'reviewer-jm' }, { by: 'alexbatesdev' }] }),
+    fixFacts: async () => ({ onPr: true, files: ['app/a.rb'] }) };
+  const f = await serve(gh);
+  try {
+    f.store.append({ kind: 'ask', payload: { title: 'Keep the guard?', work: 'W-1', threadId: 'PRRT_abc' } }, { now: T, by: S1 });
+    await f.act('resolve_thread', { ...request, fixSha: '6377559' });
+    await syncResolvedThreads(f.store, gh, () => T, { me: 'alexbatesdev' });
+    assert.equal(resolved, false);
+    assert.match(f.store.state.threads['RT-1'].checks.failed.join(), /TB-\d+ is still open/);
   } finally { f.close(); }
 });

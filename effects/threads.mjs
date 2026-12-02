@@ -28,7 +28,7 @@ export async function resolveThreads(store, ids, gh, now, by = BY) {
 const AUTO = 'factory (auto: checks passed)';
 
 /**
- * Requests whose thread was resolved on GitHub close as resolved; the rest are checked (Alex, 11-20: the factory resolves
+ * Requests whose thread was resolved on GitHub close as resolved; the rest are checked (the factory resolves
  * a thread once threadGate passes, and Alex's click stays the override). At most `limit` threads per call.
  */
 export async function syncResolvedThreads(store, gh, now, { me, limit = 20, prState = () => null } = {}) {
@@ -38,18 +38,20 @@ export async function syncResolvedThreads(store, gh, now, { me, limit = 20, prSt
     if (['MERGED', 'CLOSED'].includes(st)) store.append({ kind: 'thread_op', target: t.id, payload: { status: 'dismissed', detail: `Dismissed: ${t.pr} was ${st.toLowerCase()} before it was resolved.` } }, { now: now(), by: 'factory (thread sync)' });
   }
   const open = Object.values(store.state.threads).filter(t => ['requested', 'failed'].includes(t.status)).slice(0, limit);
-  const prFacts = new Map(); // one PR read per sync, shared by its threads
+  const prFacts = new Map(); // one fix read per PR and commit, shared by its threads
   for (const t of open) {
     const th = await gh.threadFacts(t.threadId).catch(() => null);
     if (th?.isResolved) { store.append({ kind: 'thread_op', target: t.id, payload: { status: 'resolved', detail: 'Resolved on GitHub directly.' } }, { now: now(), by: 'factory (thread sync)' }); continue; }
     if (!th || t.status !== 'requested' || !me) continue;
     const key = `${t.pr} ${t.fixSha}`;
-    if (!prFacts.has(key)) prFacts.set(key, await Promise.all([t.fixSha ? gh.fixFacts(t.pr, t.fixSha) : null, gh.reviews(t.pr)]).catch(() => null));
-    const read = prFacts.get(key);
-    if (!read) continue;
-    const [fix, reviews] = read, at = sha => fix?.shas ? fix.shas.findIndex(x => x === sha) : -1;
-    const gate = threadGate({ me, fixSha: t.fixSha }, { ...th, fix, approvals: reviews.map(r => ({ by: r.login, state: r.state, at: r.at || '', index: at(r.commit) })) });
+    if (t.fixSha && !prFacts.has(key)) prFacts.set(key, await gh.fixFacts(t.pr, t.fixSha).catch(() => undefined));
+    const fix = t.fixSha ? prFacts.get(key) : null;
+    if (fix === undefined) continue;
+    const openQuestion = Object.entries(store.state.questions).find(([, q]) => q.status === 'open' && q.thread?.id === t.threadId)?.[0] || null;
+    const gate = threadGate({ me, fixSha: t.fixSha }, { ...th, fix, openQuestion });
     if (JSON.stringify(t.checks?.failed) !== JSON.stringify(gate.failed)) store.append({ kind: 'thread_check', target: t.id, payload: gate }, { now: now(), by: 'factory (thread sync)' });
-    if (gate.ready) await resolveThreads(store, [t.id], gh, now, AUTO);
+    if (!gate.ready) continue;
+    await resolveThreads(store, [t.id], gh, now, AUTO);
+    if (store.state.threads[t.id].status === 'resolved') store.append({ kind: 'event', target: t.work, payload: { type: 'note', text: `Review thread from ${t.reviewer} resolved by the factory (${t.id}): fix ${t.fixSha.slice(0, 7)} is on the PR and changes the thread's file, and nobody replied after us. A reviewer who disagrees reopens it. ${t.url}` } }, { now: now(), by: 'factory (thread sync)' });
   }
 }
