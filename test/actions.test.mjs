@@ -5,7 +5,7 @@ import { ACTIONS, refusal } from '../core/capabilities.mjs';
 
 // Events only the factory itself may produce (GitHub readers, Alex's own routes); no board action may mint one.
 const GATE_EVENTS = ['mark_ready', 'merged', 'authorize_pr_ready', 'pr_ready_op', 'waive_internal_review', 'retro_close', 'transition', 'alex_review_seen', 'hold_released'];
-const sample = { ref: 'W-1/R1', work: 'W-1', assignmentId: 'R1', kind: 'implementation', status: 'queued', head: 'abc1234', result: 'clean', id: 'TB-1', to: 'sup', owner: 'sup', title: 't', text: 't', type: 'mark_ready', pr: 'https://github.com/o/r/pull/1', bucket: 'ready', into: 'W-2', note: 'n', evidence: 'e', findingId: 'F1', id: 'TB-1', wwbd: 'w', decision: 'approve', quote: 'q', why: 'w' };
+const sample = { ref: 'W-1/R1', work: 'W-1', assignmentId: 'R1', kind: 'implementation', status: 'queued', head: 'abc1234', result: 'clean', id: 'TB-1', to: 'sup', owner: 'sup', title: 't', text: 't', type: 'mark_ready', pr: 'https://github.com/o/r/pull/1', bucket: 'ready', into: 'W-2', note: 'n', evidence: 'e', findingId: 'F1', id: 'TB-1', wwbd: 'w', decision: 'approve', quote: 'q', why: 'w', alexAsked: 'drop it' };
 
 test('no board action can mint a gate event, even when asked to by name', () => {
   for (const action of ACTIONS.filter(a => a !== 'read')) {
@@ -42,6 +42,19 @@ test('a record nobody started can be withdrawn with a reason; started work canno
   assert.deepEqual([w.phase, w.completion.withdrawn], ['cancelled', 'trusted reviews run off the board (CLAUDE.md:9)']);
   const started = { ...createWork({ id: 'W-2', title: 'x' }, ctx), assignments: [{ id: 'R1', status: 'started' }] };
   assert.throws(() => applyEvent(started, c.payload, ctx), /started/);
+});
+
+test("a started record Alex dropped closes on his words: live jobs cancelled, requests settled, nothing else touched (W-771: W-693)", async () => {
+  const { createWork, applyEvent } = await import('../core/work.mjs');
+  const ctx = { now: '2026-12-02T23:50:00Z', by: 'local-head' };
+  assert.throws(() => commandsFor('drop', { work: 'W-1' }), /alexAsked/);
+  const [c] = commandsFor('drop', { work: 'W-1', alexAsked: 'drop it', note: 'source kept at e8ead0c4' });
+  const started = { ...createWork({ id: 'W-1', title: 'sbx v3 kit' }, ctx), phase: 'implementation', links: { branch: 'alex/kit' },
+    assignments: [{ id: 'R1', status: 'superseded', version: 2, history: [] }, { id: 'R2', status: 'blocked', version: 5, history: [] }], requests: [{ id: 'Q1', type: 'dispatch' }] };
+  const w = applyEvent(started, c.payload, ctx).work;
+  assert.deepEqual([w.phase, w.assignments.map(a => a.status), w.requests[0].ack.outcome, w.links.branch], ['cancelled', ['superseded', 'cancelled'], 'done', 'alex/kit']);
+  assert.match(w.completion.withdrawn, /Dropped on Alex's word: "drop it"/);
+  assert.throws(() => applyEvent(w, c.payload, ctx), /is cancelled/);
 });
 
 test('triage can set the repo a record works in, so a host-repo record reaches its host stream (W-233)', () => {

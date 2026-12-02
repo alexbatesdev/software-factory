@@ -849,6 +849,18 @@ export function applyEvent(work, e, ctx) {
       note(w, ctx, `Withdrawn: ${e.note}`);
       break;
     }
+    case 'drop': {
+      // W-771: work Alex dropped after it started. Its jobs end and it closes; branches and PRs stay as they are.
+      const said = String(e.alexAsked || '').trim();
+      if (!said) fail("Dropping needs Alex's verbatim words (alexAsked).");
+      const live = (w.assignments || []).filter(x => LIVE_ASSIGNMENT.includes(x.status));
+      for (const x of live) { x.history.push({ status: x.status, at: ctx.now, by: ctx.by }); x.status = 'cancelled'; x.version++; }
+      for (const r of w.requests.filter(r => !r.ack)) r.ack = { by: ctx.by, outcome: 'done', note: 'Settled: Alex dropped the work.', at: ctx.now };
+      w.phase = 'cancelled'; w.waitingOn = null;
+      w.completion = { withdrawn: `Dropped on Alex's word: "${said}"${e.note ? `. ${e.note}` : ''}`, dropped: true, at: ctx.now, by: ctx.by };
+      note(w, ctx, `Dropped on Alex's word: "${said}".${live.length ? ` ${live.map(x => x.id).join(', ')} cancelled.` : ''}${e.note ? ` ${e.note}` : ''} Branches and PRs are left as they are.`);
+      break;
+    }
     case 'absorb': {
       // A poller's placeholder for work another record already carries (its PR or task). Only before anyone started it.
       if (!e.into || e.into === w.id) fail('absorb needs the record that carries the work.');

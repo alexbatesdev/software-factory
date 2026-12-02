@@ -122,6 +122,7 @@ const BUILD = {
   cancel: a => { need(a, 'work', 'assignmentId', 'evidence'); return [ev(a.work, { type: 'cancel_assignment', assignmentId: a.assignmentId, expectedVersion: a.expectedVersion, evidence: a.evidence })]; },
   settle_finding: a => { need(a, 'work', 'findingId', 'status', 'note'); if (!['resolved', 'accepted', 'held'].includes(a.status)) fail('A finding is settled as resolved or accepted, or held on an open question (waitingOn TB-n).'); return [ev(a.work, { type: 'finding', findingId: a.findingId, status: a.status, note: a.note, ...(a.status === 'held' ? { waitingOn: a.waitingOn } : {}) })]; },
   withdraw: a => { need(a, 'work', 'note'); return [ev(a.work, { type: 'withdraw', note: a.note })]; },
+  drop: a => { need(a, 'work', 'alexAsked'); return [ev(a.work, { type: 'drop', alexAsked: a.alexAsked, note: a.note })]; },
   resolve: a => { need(a, 'work', 'note'); return [ev(a.work, { type: 'resolve', note: a.note })]; },
   verify: a => { need(a, 'id', 'note'); return [{ kind: 'question_verify', target: a.id, payload: { keep: a.keep !== false, note: a.note } }]; },
   message: a => { need(a, 'to', 'text'); return [{ kind: 'message', payload: { to: a.to, work: a.work, about: a.about, text: a.text } }]; },
