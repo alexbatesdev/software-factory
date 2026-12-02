@@ -196,6 +196,14 @@ test("the open-PR search asks for every PR, not gh's default 30 (W-372: 46 open,
   assert.ok(i > 0 && Number(args[i + 1]) >= 1000, `gh search needs --limit; got ${args.join(' ')}`);
 });
 
+test("a PR the search index still lists as open after it merged is not one of ours to track (audit: #9225 merged 17:40Z, still listed 18:07Z)", async () => {
+  const { readPrLines } = await import('../sources/github.mjs');
+  const { execFileSync } = await import('node:child_process');
+  const found = [{ number: 9225, repository: { name: 'built-rails' }, state: 'merged' }, { number: 9228, repository: { name: 'built-rails' }, state: 'open' }];
+  const { own } = await readPrLines({ owner: 'o' }, async (cmd, a) => cmd === 'gh' ? { stdout: execFileSync('jq', ['-r', a[a.indexOf('--jq') + 1]], { input: JSON.stringify(found) }).toString() } : { stdout: '' });
+  assert.deepEqual([...own], ['built-rails:9228']);
+});
+
 test("a stacked PR's failing check is ours when its base PR doesn't fail it; unread base, or the same failure on the base, stays the base's (W-375: #8244, #8629)", async () => {
   const { healthCommands } = await import('../core/observe.mjs');
   const rec = { ...createWork({ id: 'W-85', title: 'x', kind: 'build', links: { pr: PR(8244), branch: 'alex/ped/3' } }, ctx), phase: 'awaiting_human_approval', head: 'aaaaaaa1' };
