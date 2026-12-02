@@ -46,7 +46,9 @@ const onAlex = w => w.openQuestions > 0 && !(w.assignments || []).some(a => ['st
 // Work parked on a named blocker holds no stream either; once the blocker clears it resumes ahead of new work.
 const parkedOnly = w => (w.assignments || []).some(parked) && !(w.assignments || []).some(a => ['queued', 'started'].includes(a.status));
 // A Sentry scout never holds a stream either: real work always wins (Alex, 11-09); the scout just finishes.
-const holdsNone = w => w.kind === 'scout' || onAlex(w) || parkedOnly(w);
+// A record whose every assignment ended (cancelled or superseded) has no job, whatever its phase still says (W-770: W-693).
+const ended = w => !!w.assignments?.length && w.assignments.every(a => ['cancelled', 'superseded'].includes(a.status));
+const holdsNone = w => w.kind === 'scout' || onAlex(w) || parkedOnly(w) || ended(w);
 // An internal review runs on the stream's own worker (Alex, 10-28), so it holds the stream; a reviewer pane's doesn't.
 const running = (workers, told) => w => (BUILDING.includes(w.phase) && !waitingRequest(w, told)) || (w.assignments || []).some(a => (a.kind !== 'review' || workers.has(a.owner)) && ['started', 'blocked'].includes(a.status));
 const workersOf = cfg => new Set(Object.values(cfg.supervisors || {}).map(s => s?.worker).filter(Boolean));

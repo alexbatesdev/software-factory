@@ -472,3 +472,10 @@ test('a record on the factory\'s own repo never dispatches to a stream, whatever
   assert.equal(p.action, null);
   assert.match(p.reason, /factory developer/);
 });
+
+test("a record whose every assignment was cancelled holds no stream, whatever phase it still shows (W-770: W-693 held stream 2)", () => {
+  const dropped = w('W-1', { phase: 'implementation', assignments: [{ id: 'R1', kind: 'discovery', status: 'superseded' }, { id: 'R2', kind: 'implementation', status: 'cancelled' }] });
+  assert.equal(plan([dropped, w('W-2')])['W-2'].action, 'queue');
+  const live = { ...dropped, assignments: [{ id: 'R2', kind: 'implementation', status: 'started' }] };
+  assert.equal(plan([live, w('W-2')])['W-2'].action, null);
+});
