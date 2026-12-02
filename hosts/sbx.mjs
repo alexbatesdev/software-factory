@@ -451,7 +451,7 @@ export const obsAccess = profile => ({
     try {
       for (const f of ['obs', 'obs-render.jq']) writeFileSync(join(dir, f), (await run('git', ['-C', BUILT_RAILS, 'show', `origin/main:bin/${f}`], { timeout: 20000 })).stdout);
       const { AWS_PROFILE, AWS_DEFAULT_PROFILE, OBS_AWS_PROFILE, ...env } = process.env;
-      const r = await run('bash', [join(dir, 'obs'), ...args], { cwd: dir, timeout: 300000, maxBuffer: 1 << 25, env: { ...env, ...creds } }).catch(e => ({ stdout: e.stdout || '', stderr: `${e.stderr || ''}\n${e.message}`, failed: true }));
+      const r = await run('bash', [join(dir, 'obs'), ...args], { cwd: dir, timeout: 100000, maxBuffer: 1 << 25, env: { ...env, ...creds } }).catch(e => ({ stdout: e.stdout || '', stderr: `${e.stderr || ''}\n${e.message}`, failed: true }));
       return { out: r.stdout, err: r.stderr, failed: !!r.failed };
     } finally { rmSync(dir, { recursive: true, force: true }); }
   },

@@ -48,17 +48,17 @@ export function obsRole(script) {
   return acct && role ? `arn:aws:iam::${acct}:role/${role}` : null;
 }
 
-/** A live host grant (W-744): the record's request that Alex approved and whose hour hasn't run out. */
-export const hostGrant = (state, work, now) => Object.values(state.awsRequests || {}).find(r => !r.sandbox && r.work === work && r.status === 'granted' && Date.parse(now) < Date.parse(r.expiresAt)) || null;
+/** A live host grant (W-744): the record's newest request that Alex approved and whose hour hasn't run out (a restart drops older tokens). */
+export const hostGrant = (state, work, now) => Object.values(state.awsRequests || {}).filter(r => !r.sandbox && r.work === work && r.status === 'granted' && Date.parse(now) < Date.parse(r.expiresAt)).at(-1) || null;
 
 // bin/obs subcommands that only print; `open` drives a browser on Alex's Mac, and debug and profile write files.
 export const OBS_READS = ['env', 'logs', 'jobs', 'slowq', 'dbload', 'traces', 'trace', 'perf', 'issues', 'issue', 'sessions', 'session', 'vitals', 'raw'];
-/** Why bin/obs args are refused, or null: an argument list whose subcommand is a read, with no --open. */
+/** Why bin/obs args are refused, or null. The subcommand goes first, because bin/obs lets a flag swallow the word after it. */
 export function obsArgsRefusal(args) {
-  if (!Array.isArray(args) || !args.length || args.some(a => typeof a !== 'string')) return 'args is the bin/obs argument list, e.g. ["logs", "-c", "123", "--since", "2h"].';
+  if (!Array.isArray(args) || !args.length || args.some(a => typeof a !== 'string')) return 'args is the bin/obs argument list, subcommand first, e.g. ["logs", "-c", "123", "--since", "2h"].';
   if (args.includes('--open')) return 'no --open: the reads run on the host, with no one at its browser.';
-  const sub = args.find((a, i) => !a.startsWith('-') && !['-e', '--env', '--since', '--from', '--to', '--limit'].includes(args[i - 1]));
-  return OBS_READS.includes(sub) ? null : `bin/obs ${sub || '(no subcommand)'} isn't one of the reads: ${OBS_READS.join(', ')}.`;
+  if (args.includes('--tail')) return 'no --tail: it follows the log until the read times out.';
+  return OBS_READS.includes(args[0]) ? null : `bin/obs ${args[0]} isn't one of the reads (subcommand first): ${OBS_READS.join(', ')}.`;
 }
 
 /**

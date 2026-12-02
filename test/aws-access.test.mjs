@@ -121,7 +121,7 @@ test('a host grant mints the token and runs only reads, for an hour, with output
     assert.ok(Object.values(f.store.state.messages).some(m => m.to === SUP && /obs_read/.test(m.text)), 'the asker hears how to read');
     assert.equal((await read(['open', 'logs']))[0], 400, 'open drives a browser');
     assert.equal((await read(['logs', '--open']))[0], 400);
-    const [code, body] = await read(['-e', 'us-prod', 'logs', '-c', '123', '--since', '2h']);
+    const [code, body] = await read(['logs', '-e', 'us-prod', '-c', '123', '--since', '2h']);
     assert.equal(code, 200);
     assert.equal(body.output, 'PROD-LOG-LINE\n');
     assert.equal(statSync(body.path).mode & 0o777, 0o600);
@@ -134,8 +134,33 @@ test('a host grant mints the token and runs only reads, for an hour, with output
   } finally { f.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('bin/obs args must name a read', () => {
-  assert.equal(obsArgsRefusal(['--since', '2h', 'logs']), null);
-  assert.match(obsArgsRefusal(['--since', 'logs', 'debug', 'x']), /isn't one of the reads/);
+test('bin/obs args start with a read, so no flag can swallow the word that names it', () => {
+  assert.equal(obsArgsRefusal(['logs', '--since', '2h', '--grep', 'Lever']), null);
+  assert.match(obsArgsRefusal(['--grep', 'logs', 'open']), /isn't one of the reads/, 'bin/obs would run open here');
+  assert.match(obsArgsRefusal(['debug', 'x']), /isn't one of the reads/);
+  assert.match(obsArgsRefusal(['logs', '--tail']), /no --tail/);
   assert.match(obsArgsRefusal('logs'), /argument list/);
+});
+
+test("a re-request after a restart reads with the new grant's token, not the old one", async () => {
+  const tokens = new Set(), dir = mkdtempSync(join(tmpdir(), 'spamton-obs-test-'));
+  const host = { script: async () => HOST_SCRIPT, mint: async id => tokens.add(id), read: async id => { if (!tokens.has(id)) throw new Error(`no token for ${id}`); return { out: id, err: '', failed: false }; } };
+  const f = await serve(host, () => T, offConfig, dir);
+  try {
+    await f.act(hostAsk); await f.decide({ ids: ['AR-1'], decision: 'approve' });
+    tokens.clear();
+    await f.act(hostAsk); await f.decide({ ids: ['AR-2'], decision: 'approve' });
+    const [code, body] = await f.act({ work: 'W-1', args: ['logs'] }, SUP, 'obs_read');
+    assert.equal(code, 200);
+    assert.equal(body.output, 'AR-2');
+  } finally { f.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('with the sandbox path off, an older sandbox request can be declined but not approved into its sandbox', async () => {
+  const f = await serve({ script: async () => SCRIPT, creds: async () => assert.fail('the sandbox path is off'), allow: async () => assert.fail('the sandbox path is off') }, () => T, offConfig);
+  try {
+    f.store.append({ kind: 'aws_request', payload: ask }, { now: T, by: SUP });
+    assert.equal((await f.decide({ ids: ['AR-1'], decision: 'approve' }))[0], 409);
+    assert.equal((await f.decide({ ids: ['AR-1'], decision: 'decline' }))[0], 200);
+  } finally { f.close(); }
 });

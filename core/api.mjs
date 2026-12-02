@@ -299,6 +299,9 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
         if (readOnly) return send(res, 405, { error: 'This factory does not write.' });
         const { ids = [], decision, note } = await readBody(req);
         if (!['approve', 'decline'].includes(decision)) return send(res, 400, { error: 'decision is approve or decline.' });
+        // W-744: a sandbox request filed before the path was turned off can't be approved into a sandbox either.
+        const off = decision === 'approve' && !config.aws?.sandbox && ids.filter(id => store.state.awsRequests?.[id]?.sandbox);
+        if (off?.length) return send(res, 409, { error: `${off.join(', ')} asks for a sandbox, and the sandbox path is off until the host path works (W-744). Decline it; the seat asks again without a sandbox.` });
         const results = await decideAwsRequests(store, ids, decision, note, awsHost, now);
         if (decision === 'approve') for (const id of ids) alexNote(store.state.awsRequests[id]?.work, note, `Alex, approving AWS access ${id}`);
         return send(res, 200, { results });
