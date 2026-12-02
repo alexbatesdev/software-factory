@@ -795,7 +795,7 @@ export function applyEvent(work, e, ctx) {
       for (const f of w.findings) if (f.status === 'open' && ['ci', 'conflict'].includes(f.source?.type) && !sameSha(f.source.head, w.head))
         Object.assign(f, { status: 'resolved', note: `Superseded: the head is now ${w.head.slice(0, 7)}.`, at: ctx.now });
       const open = w.findings.some(f => f.status === 'open');
-      const clean = w.reviews.some(r => sameSha(r.head, w.head) && r.result === 'clean') || capped(w, ctx);
+      const clean = cleanAtHead(w, ctx);
       if (open) { w.phase = 'fixes'; w.approvalWait = null; requestFixes(w, ctx); note(w, ctx, `Stranded (nothing live or pending): fixes requested for the open findings.`); }
       else if (clean && gate(w, ctx).ok && e.isDraft === false) enterApprovalWait(w, ctx, `healed: clean review at ${w.head}, PR marked ready`);
       // A ready PR is waived from internal review (Alex's standing waiver), so heal doesn't ask for one.
@@ -1094,6 +1094,10 @@ export function stranded(w, now) {
   const settled = r?.ack?.outcome === 'received' && (roundDoneAfter || w.reviews.some(v => v.result === 'clean' && sameSha(v.head, w.head) && v.at > r.ack.at));
   return !r || !!r.ack && (settled || !(r.ack.outcome === 'received' && (now || '') >= RECEIVED_PENDING_FROM));
 }
+
+const cleanAtHead = (w, ctx) => w.reviews.some(r => sameSha(r.head, w.head) && r.result === 'clean') || capped(w, ctx);
+/** W-728: reviewed clean at its head with nothing open, held only by its ready gate (a hold, a dependency): heal would ask for a review again. */
+export const heldReviewed = (w, ctx) => !w.findings.some(f => f.status === 'open') && cleanAtHead(w, ctx) && !gate(w, ctx).ok;
 
 export function phaseRequest(w) {
   const type = { review: 'review', rereview: 'review', fixes: 'fixes' }[w.phase];

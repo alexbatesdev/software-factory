@@ -21,7 +21,7 @@ import { wakePlan } from '../core/wake.mjs';
 import { autoDispatchPlan, busyStreams, workersDown } from '../core/dispatch.mjs';
 import { scoutPlan } from '../core/scout.mjs';
 import { mergeCloses, holdReleases, closedPrWithdrawals, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
-import { TERMINAL, trackOf, stranded, observeHealth, skipNotes, REVIEW_CAP_FROM } from '../core/work.mjs';
+import { TERMINAL, trackOf, stranded, heldReviewed, observeHealth, skipNotes, REVIEW_CAP_FROM } from '../core/work.mjs';
 import { readPrLines, readPrHealth, readPrs, readMain, readCompare, readGrowth, readOpenPrFiles, readTeamPrs } from '../sources/github.mjs';
 import { duplicateCommands, unbuiltProposals, repoOf } from '../core/duplicates.mjs';
 import { readTasks, readTopParents, readTaskFeedback, createTask, getTask, findTask, readTree, postTaskComment, taskComments, taskThread } from '../sources/teamwork.mjs';
@@ -230,7 +230,8 @@ function healTick() {
   for (const w of Object.values(store.state.work)) {
     // Only open PRs on a stream: a closed PR's record is the merge/close path's, a trusted review is Alex's to rerun.
     if (!stranded(w, new Date(t).toISOString()) || trackOf(w, skipped()) !== 'stream' || openPrs.get(w.links?.pr)?.state !== 'OPEN'
-      || derivedCtx(store.state, w.id).openQuestions || derivedCtx(store.state, w.id).samePr.length) { delete strandedSince[w.id]; continue; } // an open question: it waits on the answer
+      || derivedCtx(store.state, w.id).openQuestions || derivedCtx(store.state, w.id).samePr.length // an open question: it waits on the answer
+      || heldReviewed(w, { ...derivedCtx(store.state, w.id), now: new Date(t).toISOString() })) { delete strandedSince[w.id]; continue; } // its gate, not a review, holds it (W-728)
     strandedSince[w.id] ??= Math.min(t, Date.parse(w.updatedAt) || t); // its last change, so a server restart doesn't restart the grace (W-511)
     if (t - strandedSince[w.id] < (config.notify?.strandedGraceMs ?? 600000)) continue;
     apply([{ kind: 'event', target: w.id, payload: { type: 'heal', isDraft: openPrs.get(w.links?.pr)?.isDraft ?? null } }], 'factory (heal)');

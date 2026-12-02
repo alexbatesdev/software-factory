@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createWork, applyEvent, updateWork, gate, migrate, syncIntake, observeHead, unverifyHead, prReadyPreflight, observeHealth, stranded, trackOf } from '../core/work.mjs';
+import { createWork, applyEvent, updateWork, gate, migrate, syncIntake, observeHead, unverifyHead, prReadyPreflight, observeHealth, stranded, trackOf, heldReviewed } from '../core/work.mjs';
 
 const T = '2026-10-26T15:00:00.000Z';
 const ctx = (over = {}) => ({ now: T, by: 'test', openQuestions: 0, ...over });
@@ -1003,4 +1003,18 @@ test('once a PR outgrew its reviewed head, a later head with less measured growt
   const merged = grow(over, 'ccc3333', 359);
   assert.deepEqual([merged.phase, merged.lineage.status, gate(merged, late).ok], ['rereview', 'outgrown', false]);
   assert.match(merged.updates.at(-1).text, /grew 977 lines, 41% since the reviewed aaa1111/);
+});
+
+test('a record reviewed clean at its head and held only by its gate waits on the hold, not on another review, and moves on when the hold lifts (W-728: W-634 R4, R5)', () => {
+  const H = 'aaaaaaa1', at = now => ctx({ now }), T = '2026-12-02T00:00:00.000Z';
+  let w = run(updateWork(build(), { links: { pr: PR } }, ctx()), { type: 'transition', to: 'ready' }, { type: 'transition', to: 'queued' },
+    { type: 'transition', to: 'implementation', owner: 'sbx: s' }, { type: 'implementation_done', head: H });
+  w = updateWork(w, { externalDeps: [{ ref: 'review 2026-12-07', text: 'review by 2026-12-07 (local-head)' }] }, at(T));
+  w = applyEvent(w, { type: 'ack', requestId: w.requests.at(-1).id, outcome: 'received', by: 'sup: s' }, at('2026-12-01T23:59:00.000Z')).work;
+  w = applyEvent(w, { type: 'review', head: H, by: 'reviewer', result: 'clean' }, at(T)).work;
+  assert.equal(stranded(w, T), true, 'stranded as W-634 was');
+  assert.equal(heldReviewed(w, { now: T }), true);
+  w = updateWork(w, { externalDeps: [] }, at(T));
+  assert.equal(heldReviewed(w, { now: T }), false);
+  assert.equal(w.phase, 'ready_for_human', 'the lifted hold moves it on by itself');
 });
