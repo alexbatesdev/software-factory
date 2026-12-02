@@ -30,7 +30,7 @@ import { readPlanning } from '../sources/planning.mjs';
 import { circleReady, readJobFailures } from '../sources/circleci.mjs';
 import { compareCheck, compareWarnings, withStaleness } from '../core/ci-compare.mjs';
 import { runBrakeman, AUDIT_CHECK } from '../sources/audit.mjs';
-import { buildProjects, projectNote, projectRoots, resolveSpec, specFollowUps, specView, triageCreates, taskOf } from '../core/projects.mjs';
+import { buildProjects, inferRoots, projectNote, projectRoots, resolveSpec, specFollowUps, specView, triageCreates, taskOf } from '../core/projects.mjs';
 import { threadSnapshot } from '../core/support.mjs';
 import { list as readFleet, herdrRaw } from '../fleet/herdr.mjs';
 import { seatsOf, planSeatRestarts, stopSeat, startSeat, seatRenames } from '../fleet/factory.mjs';
@@ -249,7 +249,7 @@ function subtasksOf(trees = {}) {
 
 async function projectsTick() {
   if (DRY) return;
-  const planning = await readPlanning(), trees = { ...projectsRead.trees };
+  const planning = inferRoots(await readPlanning(), store.state.work), trees = { ...projectsRead.trees };
   for (const p of planning.filter(p => !['Archived', 'Complete'].includes(p.readme.status))) for (const root of projectRoots(p))
     try { trees[root] = await readTree(root); } catch (e) { once(`project tree ${p.slug}: ${e.message}`); }
   // Phase D: everyone's open PRs in the team repos, read-only, so a teammate's PR shows on its project task.
@@ -642,7 +642,7 @@ const INSTRUCTIONS = { 'stream-supervisor role': '~/Code/.claude/agents/stream-s
 async function manifestTick() {
   if (DRY) return;
   // A run pins the spec as it is when it starts, not the last 30-minute read: the worker reads main live (phase 2).
-  if (manifestsDue(store.state).length) try { projectsRead = { ...projectsRead, planning: await readPlanning(), readAt: now() }; } catch (e) { once(`planning read for a pin: ${e.message}`); }
+  if (manifestsDue(store.state).length) try { projectsRead = { ...projectsRead, planning: inferRoots(await readPlanning(), store.state.work), readAt: now() }; } catch (e) { once(`planning read for a pin: ${e.message}`); }
   await captureManifests(store, { root: ARTIFACTS, now, home: homedir(), factoryVersion: FACTORY_VERSION, config: readFileSync(join(ROOT, 'config.json'), 'utf8'),
     instructions: Object.fromEntries(Object.entries(INSTRUCTIONS).map(([k, p]) => [k, p.replace(/^~/, homedir())])), read: p => readFile(p),
     harness: stream => { const w = fleet?.units.find(u => u.supervisor?.label === stream)?.worker; return { agent: config.routing.supervisors[stream]?.agent || (w || config.routing.supervisors[stream] ? 'claude' : null), sandbox: w?.sandbox || null, model: tuned[stream]?.model ?? null, effort: tuned[stream]?.effort ?? null }; },

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseReadme } from '../core/spec.mjs';
-import { buildProjects } from '../core/projects.mjs';
+import { buildProjects, inferRoots } from '../core/projects.mjs';
 
 const README = `# Position End Date
 
@@ -163,4 +163,19 @@ test("a project is Alex's when he has a PR on it, the factory builds one of its 
   assert.equal(mine(P(), {}, new Map([['app-8', { url: PR(8), number: 8, title: 't', branch: 'alex/tw-112-x', base: 'main', isDraft: false }]])), true, 'his own PR on a task');
   assert.equal(mine(P(), {}, new Map(), TREE.map(n => ({ ...n, assignees: n.id === '102' ? ['Alex Example'] : [] }))), true, 'assigned to a task');
   assert.equal(mine(P({ readme: { ...planning[0].readme, owner: 'Alex Example' } })), true, 'he owns it');
+});
+
+test("a project whose README names no Teamwork root takes its records' top-level task by title, so its tasks are gated (W-767)", () => {
+  const readme = parseReadme(README.replace('https://acme.teamwork.com/app/tasks/100', '').replace('# Position End Date', '# TeamTailor: Switch to partner API'));
+  const tt = { slug: '2026-11-teamtailor', readme, reqs: 0, testPlans: [], decisions: [] };
+  const recs = { 'W-9': { id: 'W-9', phase: 'intake', source: { key: 'tw-201' }, project: { id: '200', name: 'Teamtailor - Switch to partner API' } },
+    'W-8': { id: 'W-8', phase: 'intake', source: { key: 'tw-301' }, project: { id: '300', name: 'Customer Support' } } };
+  const [p] = inferRoots([tt], recs);
+  assert.equal(p.readme.teamworkTask, '200');
+  const built = buildProjects({ planning: [p], trees: { 200: [{ id: '201', name: 'Flag', parent: '200' }] }, works: recs, prs: new Map() }).projects[0];
+  assert.equal(built.leaves[0].work, 'W-9');
+  assert.equal(built.leaves[0].gate.ready, false);
+  assert.deepEqual(inferRoots([tt], { 'W-8': recs['W-8'] }), [tt], 'no title match leaves it unrooted');
+  const twin = { 'W-7': { id: 'W-7', project: { id: '400', name: 'TeamTailor: switch to partner API' } } };
+  assert.deepEqual(inferRoots([tt], { ...recs, ...twin }), [tt], 'two tasks with the title: no guess');
 });

@@ -98,6 +98,21 @@ export function triageObjective(p, { questionsTo = 'alex' } = {}) {
   ].join('\n\n');
 }
 
+const titleKey = t => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+/**
+ * W-767: a project whose README names no Teamwork root takes the top-level task its records sit under when exactly one
+ * such task has the project's title (punctuation and case aside), so its tree is read and its tasks are gated.
+ */
+export function inferRoots(planning, works) {
+  const tops = new Map();
+  for (const w of Object.values(works)) if (w.project?.id) tops.set(String(w.project.id), titleKey(w.project.name));
+  return planning.map(p => {
+    if (p.readme?.teamworkTask || p.spec?.teamworkTask || !p.readme?.title) return p;
+    const ids = [...tops].filter(([, k]) => k === titleKey(p.readme.title)).map(([id]) => id);
+    return ids.length === 1 ? { ...p, readme: { ...p.readme, teamworkTask: ids[0], rootInferred: true } } : p;
+  });
+}
+
 /** The Teamwork tasks a project names as its root: the README's Teamwork row and the spec's teamwork_task. */
 export const projectRoots = p => [...new Set([p.readme?.teamworkTask, p.spec?.teamworkTask].filter(Boolean))];
 
