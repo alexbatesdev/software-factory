@@ -123,7 +123,7 @@ button:disabled { opacity: .5; cursor: default; }
 <aside id="side" hidden>
   <div class="sh"><h2>Approvals</h2><button id="sideClose">Close</button></div>
   <section class="feed prs"><h3>New PRs to approve <span class="n" id="prN"></span></h3><div class="mute">Company-repo work no Teamwork task asked for. Approve and it queues; Decline withdraws it.</div><div id="prList"></div></section>
-  <section class="feed aws"><h3>AWS read access to approve <span class="n" id="awsN"></span></h3><div class="mute">Approve and the factory runs bin/sbx-obs-creds for that sandbox (a one-hour ObservabilityReadOnly token, never your session) and opens the AWS hosts bin/obs reads. It needs your Observer AWS login on this Mac.</div><div id="awsList"></div></section>
+  <section class="feed aws"><h3>AWS read access to approve <span class="n" id="awsN"></span></h3><div class="mute">Approve and the factory takes a one-hour ObservabilityReadOnly token (never your session) and runs the asking seat's bin/obs reads on this Mac until it expires; a sandbox request runs bin/sbx-obs-creds into that sandbox instead. It needs your Observer AWS login on this Mac.</div><div id="awsList"></div></section>
   <section class="feed tw"><h3>New Teamwork tasks to approve <span class="n" id="twN"></span></h3><div class="mute">Receipts for work already done or under way; nothing waits on them. Approve and the factory creates the task in Teamwork through teamwork-mini; no agent runs. Decline asks for a reason.</div><div id="taskList"></div></section>
   <section class="feed thr"><h3>Review threads to resolve <span class="n" id="thrN"></span></h3><div class="mute">The factory resolves a thread itself once its checks pass; Resolve marks it resolved on GitHub now. No agent runs.</div><div id="threadList"></div></section>
 </aside>
@@ -371,7 +371,7 @@ function awsPanel(list) {
   for (const r of list) {
     const row = el('div', 'thread pr'), left = el('div'), acts = el('div', 'acts');
     if (r.support) { row.classList.add('support'); left.append(el('span', 'stag', 'Support')); }
-    left.append(el('div', 'ask', `${r.id} · ${r.sandbox}`), el('div', 'res', `${r.work}${r.title ? ` · ${r.title}` : ''} · from ${r.from}`), el('div', null, r.why));
+    left.append(el('div', 'ask', `${r.id} · ${r.sandbox || 'host (bin/obs via the factory)'}`), el('div', 'res', `${r.work}${r.title ? ` · ${r.title}` : ''} · from ${r.from}`), el('div', null, r.why));
     if (r.status === 'failed') left.append(el('div', 'fail', `Failed: ${r.detail}`));
     left.append(noteBox(r.id));
     const busy = r.status === 'approved', ok = el('button', null, busy ? 'Granting…' : r.status === 'failed' ? 'Retry' : 'Approve'), no = el('button', null, 'Decline');

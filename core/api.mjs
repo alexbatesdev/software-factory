@@ -8,7 +8,8 @@ import { sentryTracked } from './scout.mjs';
 import { prRefUrl, PR_REF } from './units.mjs';
 import { queueView } from '../views/queue.mjs';
 import { commandsFor } from './actions.mjs';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { boardView } from '../views/board.mjs';
 import { reachesAlex } from './derive.mjs';
@@ -16,7 +17,7 @@ import { supportOf, prGateView, supportThreadOf, derivedCtx } from './store.mjs'
 import { checkpointAsk, checkpointOptions, signedOff, BEFORE, unreadComments } from './support.mjs';
 import { priorDecisions } from './decisions.mjs';
 import { decideTaskRequests, STUCK_MS } from './task-requests.mjs';
-import { decideAwsRequests } from './aws-access.mjs';
+import { decideAwsRequests, hostGrant, obsArgsRefusal } from './aws-access.mjs';
 import { sameClassMissing, escapes, needsPrApproval, awaitsPrApproval, wouldAwaitPrApproval, DEFAULT_REPO, TERMINAL, LIVE_ASSIGNMENT } from './work.mjs';
 import { resolveThreads } from '../effects/threads.mjs';
 import { toolsFor, readTool, READ_TOOLS, CHECKPOINTS_NAME } from '../mcp/server.mjs';
@@ -32,7 +33,7 @@ export const roleOf = (config, seat) => config.roles?.[seat] || (seat in (config
  * @param readOnly the shadow runner serves the page and reads only; every write is refused
  * @param observed () => {units, prs} from the latest fleet and GitHub reads, for the views
  */
-export function createApi({ store, config, gh = null, tw = null, awsHost = null, onMain = null, onMainFile = null, readPr = async () => null, now = () => new Date().toISOString(), readOnly = false, observed = () => ({}), artifactRoot = null, mounts = [] }) {
+export function createApi({ store, config, gh = null, tw = null, awsHost = null, onMain = null, onMainFile = null, readPr = async () => null, now = () => new Date().toISOString(), readOnly = false, observed = () => ({}), artifactRoot = null, mounts = [], obsDir = fileURLToPath(new URL('../data/obs', import.meta.url)) }) {
   const send = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
   const readBody = req => new Promise((ok, bad) => { let b = ''; req.on('data', c => { b += c; if (b.length > 1e6) bad(new Error('Body too large.')); }); req.on('end', () => { try { ok(b ? JSON.parse(b) : {}); } catch { bad(new Error('Body is not JSON.')); } }); });
 
@@ -87,6 +88,20 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
       const repo = s.work[args.work]?.repo || DEFAULT_REPO;
       for (const path of pathsIn(`${args.discovery} ${args.text || ''}`)) if (!(await onMainFile(repo, path).catch(() => true)))
         return [409, { error: `${path} isn't on origin/main, so ${args.work}'s own PR added it: file this find with inScope: true on ${args.work} and fix it in that PR, not as separate work.` }];
+    }
+    // W-744: the sandbox path stays off until Alex says the host path works.
+    if (action === 'request_aws' && args.sandbox && !config.aws?.sandbox) return [409, { error: 'AWS access goes through the host for now (W-744, Alex 12-02): ask without sandbox, then run the reads with obs_read and copy the output into the sandbox.' }];
+    if (action === 'obs_read') {
+      const g = hostGrant(s, args.work, now()), bad = obsArgsRefusal(args.args);
+      if (!g) return [409, { error: `${args.work || 'That record'} has no live bin/obs grant: ask with request_aws (work, why, no sandbox) and wait for Alex's Approve. A grant lasts one hour.` }];
+      if (bad) return [400, { error: bad }];
+      if (!awsHost?.read) return [409, { error: 'This factory has no host runner.' }];
+      const r = await awsHost.read(g.id, args.args), n = (s.work[args.work].updates || []).filter(u => /^bin\/obs read/.test(u.text)).length + 1;
+      const dir = join(obsDir, args.work), path = join(dir, `obs-${n}.txt`);
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      writeFileSync(path, `$ bin/obs ${args.args.join(' ')}\n${r.out}${r.err ? `\n--- stderr ---\n${r.err}` : ''}`, { mode: 0o600 });
+      store.append({ kind: 'event', target: args.work, payload: { type: 'note', text: `bin/obs read ${n} under ${g.id}${r.failed ? ' (failed)' : ''}: bin/obs ${args.args.join(' ')} → ${path}` } }, { now: now(), by: seat });
+      return [200, { ok: !r.failed, path, until: g.expiresAt, output: r.out.slice(0, 20000), stderr: r.err.slice(-2000), truncated: r.out.length > 20000 }];
     }
     // A message waits in an inbox until acked, so it goes only to a seat that can read and ack one (W-414).
     if (action === 'message' && !ROLES[roleOf(config, args.to)]?.includes('ack')) return [409, { error: `${args.to} can't read or ack factory messages (no factory role with ack); reach it another way.` }];
