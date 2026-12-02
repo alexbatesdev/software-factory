@@ -10,6 +10,7 @@ const exec = promisify(execFile);
 export const gh = {
   view: async url => (await readPrs([url]))[0] || null,
   ready: async url => { await exec('gh', ['pr', 'ready', url], { timeout: 30000 }); },
+  addLabel: async (url, name) => { await exec('gh', ['pr', 'edit', url, '--add-label', name], { timeout: 30000 }); },
   /** A review thread's PR and resolved state, or null when the id isn't a review thread. */
   thread: async id => {
     // gh exits 1 on an unknown id but still prints the {node: null} answer.

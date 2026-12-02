@@ -7,8 +7,17 @@ import { sameSha } from './work.mjs';
 
 export const MAX_FILES = 10, MAX_LINES = 300;
 
+// Alex, 12-02 (W-737): a PR for a "Remove <X> Flipper Flag" task carries built-rails' "Do not merge!" label and never auto-merges.
+export const DO_NOT_MERGE = 'Do not merge!';
+export const flagRemoval = names => names.some(n => /\bremov\w*\b.*\bflipper flag\b/i.test(n || ''));
+/** Our open flag-removal PRs that don't carry the label yet. */
+export const labelPlan = (records, prs, { me, names }) => records.flatMap(w => {
+  const p = prs.get(w.links?.pr);
+  return p && p.state === 'OPEN' && p.author === me && flagRemoval(names(w)) && !(p.labels || []).includes(DO_NOT_MERGE) ? [{ work: w.id, pr: p.url }] : [];
+});
+
 /** Why this record's PR doesn't get auto-merge, or null when it does. */
-function blocker(w, p, { me, spec }) {
+function blocker(w, p, { me, spec, names = w => [w.title] }) {
   if (p.state !== 'OPEN') return 'not open';
   if (p.author !== me) return 'not ours';
   if (p.isDraft) return 'still a draft';
@@ -19,6 +28,7 @@ function blocker(w, p, { me, spec }) {
   if (s.status !== 'no spec') return s.slug ? `tied to project ${s.slug}` : `its project is ${s.status}`;
   if (w.waitingOn || (w.externalDeps || []).length) return 'a hold is on the record';
   if (w.mergeHold) return `merge hold: ${w.mergeHold.why}`;
+  if (flagRemoval(names(w)) || (p.labels || []).includes(DO_NOT_MERGE)) return `a flipper-flag removal: labelled "${DO_NOT_MERGE}" (W-737)`;
   if (p.reviewDecision === 'CHANGES_REQUESTED') return 'changes requested';
   // Small means at most 10 files and 300 changed lines (additions plus deletions), Alex 11-18; bigger keeps the usual merge.
   const lines = (p.additions || 0) + (p.deletions || 0);
@@ -28,7 +38,7 @@ function blocker(w, p, { me, spec }) {
 
 /**
  * @param prs Map(url → {state, isDraft, base, head, author, reviewDecision, autoMerge})
- * @param cfg {me, spec(w) → resolveSpec result}
+ * @param cfg {me, spec(w) → resolveSpec result, names(w) → the record's title and its Teamwork task names}
  * @returns [{work, pr, action: 'enable' | 'disable' | null, reason}] one per record with a read PR, except one already right
  */
 export function autoMergePlan(records, prs, cfg) {

@@ -3,7 +3,7 @@
 // GitHub's own ruleset decides when it merges. Enabling auto-merge is not a merge. Neutral names.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { autoMergePlan } from '../core/automerge.mjs';
+import { autoMergePlan, labelPlan } from '../core/automerge.mjs';
 
 const URL = 'https://github.com/acme-org/app/pull/7', H = 'a'.repeat(40);
 const rec = (over = {}) => ({ id: 'W-1', phase: 'awaiting_human_approval', head: H, links: { pr: URL }, findings: [], externalDeps: [], waitingOn: null, ...over });
@@ -108,4 +108,17 @@ test('a draft hold keeps a reviewed PR draft: the standing ready tick refuses it
   assert.match(waitingOn(w).text, /^Kept draft: Alex: stays draft/);
   for (const cmd of commandsFor('merge_hold', { work: 'W-1', why: 'Casey answered', release: true })) s.append(cmd, c('local-head'));
   assert.ok(!prReadyPreflight({ ...s.state.work['W-1'], phase: 'ready_for_human' }, null).some(r => /Kept draft/.test(r)));
+});
+
+test('a PR for a "Remove X Flipper Flag" task is labelled "Do not merge!" and never auto-merges, whether its record or its task carries the name (W-737)', () => {
+  const titled = rec({ title: 'Remove Position End Date Flipper Flag' }), byTask = rec({ title: 'W-500 cleanup' });
+  const names = w => w === byTask ? [w.title, 'Remove flipper flag for Position End Date'] : [w.title];
+  const prs = new Map([[URL, pr()]]);
+  assert.deepEqual(labelPlan([titled], prs, { me: 'me', names }), [{ work: 'W-1', pr: URL }]);
+  assert.deepEqual(labelPlan([byTask], prs, { me: 'me', names }), [{ work: 'W-1', pr: URL }]);
+  assert.deepEqual(labelPlan([titled], new Map([[URL, pr({ labels: ['Do not merge!'] })]]), { me: 'me', names }), [], 'already labelled');
+  assert.deepEqual(labelPlan([rec({ title: 'Add a flipper flag' })], prs, { me: 'me', names }), []);
+  assert.equal(plan(titled, pr(), { names }).at(0).action, null);
+  assert.match(plan(titled, pr(), { names }).at(0).reason, /Do not merge!/);
+  assert.equal(plan(rec({ title: 'x' }), pr({ autoMerge: true, labels: ['Do not merge!'] })).at(0).action, 'disable', 'someone labelled it by hand');
 });

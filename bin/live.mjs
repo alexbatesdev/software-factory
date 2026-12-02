@@ -52,7 +52,7 @@ import { createRuntimeLog } from '../core/runtime-log.mjs';
 import { captureManifests, manifestsDue } from '../core/manifest.mjs';
 import { outcomes, outcomesMarkdown, codexSinceOf } from '../core/outcomes.mjs';
 import { usageDue, costOf, sumTokens } from '../core/usage.mjs';
-import { autoMergePlan } from '../core/automerge.mjs';
+import { autoMergePlan, labelPlan, DO_NOT_MERGE } from '../core/automerge.mjs';
 import { readHostUsage } from '../hosts/usage.mjs';
 import { missedMs, freshPool } from '../hosts/net.mjs';
 import { retryingMount } from '../hosts/megamap.mjs';
@@ -796,7 +796,14 @@ every(config.poll.githubMs, async function autoMergeTick() {
   if (DRY || !openPrs.size) return;
   const repoOf = u => String(u || '').match(/github\.com\/[\w.-]+\/([\w.-]+)\/pull\//)?.[1];
   const records = Object.values(store.state.work).filter(w => !['done', 'cancelled'].includes(w.phase) && AM.repos.includes(repoOf(w.links?.pr)));
-  for (const x of autoMergePlan(records, openPrs, { me: config.githubLogin, spec: w => resolveSpec(w, specRead()) }).filter(x => x.action)) {
+  // A record's Teamwork task name, from the projects read, alongside its own title (W-737).
+  const leaves = buildProjects({ ...projectsRead, works: store.state.work, prs: ownPrs, me: config.githubLogin, meName: config.teamworkName }).projects.flatMap(p => p.leaves);
+  const names = w => [w.title, ...leaves.filter(l => l.work === w.id).map(l => l.name)];
+  for (const x of labelPlan(records, openPrs, { me: config.githubLogin, names })) {
+    try { await gh.addLabel(x.pr, DO_NOT_MERGE); apply([{ kind: 'event', target: x.work, payload: { type: 'note', text: `Labelled ${x.pr} "${DO_NOT_MERGE}": a flipper-flag removal (Alex, 12-02, W-737).` } }], 'factory (labels)'); log(`label ${x.work} ${x.pr}`); }
+    catch (e) { once(`label ${x.work} ${x.pr} failed: ${e.message}`); }
+  }
+  for (const x of autoMergePlan(records, openPrs, { me: config.githubLogin, spec: w => resolveSpec(w, specRead()), names }).filter(x => x.action)) {
     if (!AM.enabled) { once(`auto-merge (off): would ${x.action} ${x.work} ${x.pr}: ${x.reason}`); continue; }
     try {
       await gh.autoMerge(x.pr, x.action === 'enable');
