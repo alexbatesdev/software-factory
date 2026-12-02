@@ -198,3 +198,12 @@ export function planIdleOwners({ seats, works, watch = {}, now, graceMs = 600000
   }
   return { watch: next, due };
 }
+
+/** Commits on the factory's own repo newer than the running server: once the newest has settled, one note to local-head per head. */
+export function serverBehindNote({ boot, commits, messages, now, graceMs = 600000 }) {
+  const head = commits[0];
+  if (!boot || !head || now - head.at < graceMs) return null;
+  if (Object.values(messages).some(m => m.about?.serverBehind === head.sha)) return null;
+  const list = commits.slice(0, 5).map(c => `${c.sha} ${c.subject}`).join('; ') + (commits.length > 5 ? `; and ${commits.length - 5} more` : '');
+  return { to: 'local-head', about: { serverBehind: head.sha }, text: `${PREFIX} The factory server is running ${boot}, but its repo has ${commits.length} newer commit(s) that aren't live until the server restarts: ${list}. Ask Alex to restart the factory server.` };
+}

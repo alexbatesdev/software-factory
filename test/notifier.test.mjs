@@ -201,3 +201,15 @@ test('two host workers on one stream: each stop wakes the supervisor, naming the
   r = plan([pane('w376-mutation-action-plan', 'done'), pane('w481-mutation-gaps-6', 'done')], r.watch, T + 160000);
   assert.deepEqual(r.due.map(d => [d.work, d.worker]), [['W-481', 'w481-mutation-gaps-6']], 'the second stop too, and the first is not repeated');
 });
+
+test('local-head hears once per head that pushed factory commits are not live until the server restarts (W-732)', async () => {
+  const { serverBehindNote } = await import('../core/notifier.mjs');
+  const now = Date.parse('2026-12-02T09:00:00Z');
+  const commits = [{ sha: 'f27f630', at: Date.parse('2026-12-02T01:04:12Z'), subject: 'Heal leaves a record alone (W-728)' }, { sha: '57acef7', at: Date.parse('2026-12-01T22:18:53Z'), subject: 'Sandbox baseline (W-722)' }];
+  const note = serverBehindNote({ boot: '157f4a2', commits, messages: {}, now });
+  assert.equal(note.to, 'local-head');
+  assert.match(note.text, /running 157f4a2.*2 newer commit\(s\).*f27f630 Heal.*57acef7 Sandbox/);
+  assert.equal(serverBehindNote({ boot: '157f4a2', commits, messages: { m: { about: note.about } }, now }), null, 'once per head');
+  assert.equal(serverBehindNote({ boot: '157f4a2', commits: [], messages: {}, now }), null, 'nothing newer');
+  assert.equal(serverBehindNote({ boot: '157f4a2', commits: [{ ...commits[0], at: now - 60000 }], messages: {}, now }), null, 'waits for a burst of commits to settle');
+});

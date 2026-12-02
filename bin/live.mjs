@@ -18,6 +18,7 @@ import { sourceCommands, sourceIndex } from '../core/correlate.mjs';
 import { parseAcs } from '../core/derive.mjs';
 import { inboxCommands, expiredMessages, restartCommands } from '../core/inbox.mjs';
 import { wakePlan } from '../core/wake.mjs';
+import { serverBehindNote } from '../core/notifier.mjs';
 import { autoDispatchPlan, busyStreams, workersDown } from '../core/dispatch.mjs';
 import { scoutPlan } from '../core/scout.mjs';
 import { mergeCloses, holdReleases, closedPrWithdrawals, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
@@ -838,4 +839,12 @@ every(3600000, async function outcomesTick() {
   const out = join(homedir(), 'Code/plans', `factory-outcomes-${day}.md`);
   writeFileSync(out, outcomesMarkdown(outcomes(store.state, cfg), cfg));
   apply([{ kind: 'message', payload: { to: 'local-head', about: { outcomesReport: day }, text: `[software factory, automated, not Alex] This week's outcomes by agent (Claude vs Codex, W-558): ${out}. Give Alex the headline numbers.` } }], 'factory (outcomes)');
+});
+// W-732: a pushed factory fix isn't live until the server restarts; say so instead of letting the record read done.
+every(300000, async function serverBehindTick() {
+  if (DRY || !FACTORY_VERSION) return;
+  const out = await run('git', ['-C', ROOT, 'log', '--format=%h %ct %s', `${FACTORY_VERSION}..HEAD`]).then(r => r.stdout.trim(), () => '');
+  const commits = out ? out.split('\n').map(l => { const [sha, ct, ...s] = l.split(' '); return { sha, at: Number(ct) * 1000, subject: s.join(' ') }; }) : [];
+  const note = serverBehindNote({ boot: FACTORY_VERSION, commits, messages: store.state.messages, now: Date.now() });
+  if (note) apply([{ kind: 'message', payload: note }], 'factory (version)');
 });
