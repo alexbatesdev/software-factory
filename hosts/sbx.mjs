@@ -5,10 +5,10 @@
 //   recycle(worker, log) → {ok, detail}  replace the host and start a fresh agent in the worker's pane
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { join, relative, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readFileSync, readdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { sandboxToken } from '../core/sandbox-seat.mjs';
 import { STANDARDS, MIRROR, IN_SANDBOX, CODEX_REVIEW, standardsClaudeMd } from './standards.mjs';
 import { QUIT } from '../fleet/factory.mjs';
@@ -436,27 +436,7 @@ export const obsAccess = profile => ({
     p.stdin.end(script);
   }),
   allow: (sandbox, hosts) => run('sbx', ['policy', 'allow', 'network', '--sandbox', sandbox, hosts.join(',')], { timeout: 60000 }),
-  // W-744: the host path. The token lives only in this process, so a restart ends the grant early, never late.
-  mint: async (id, work, role) => {
-    const aws = (...a) => run('aws', [...a, ...(profile ? ['--profile', profile] : [])], { timeout: 60000 }).then(r => r.stdout.trim());
-    const caller = await aws('sts', 'get-caller-identity', '--query', 'Arn', '--output', 'text');
-    if (!/:assumed-role\/AWSReservedSSO_(Observer|Operator)_/.test(caller)) throw new Error(`refusing to run as this identity: ${caller.split('/')[1] || caller}`);
-    const c = JSON.parse(await aws('sts', 'assume-role', '--role-arn', role, '--role-session-name', `factory-${work}`, '--source-identity', caller.split('/').at(-1), '--duration-seconds', '3600', '--query', 'Credentials', '--output', 'json'));
-    obsTokens.set(id, { AWS_ACCESS_KEY_ID: c.AccessKeyId, AWS_SECRET_ACCESS_KEY: c.SecretAccessKey, AWS_SESSION_TOKEN: c.SessionToken, AWS_DEFAULT_REGION: 'us-west-2' });
-  },
-  read: async (id, args) => {
-    const creds = obsTokens.get(id);
-    if (!creds) throw new Error(`the factory holds no token for ${id} (it restarted since Alex approved): ask again with request_aws`);
-    const dir = mkdtempSync(join(tmpdir(), 'spamton-obs-'));
-    try {
-      for (const f of ['obs', 'obs-render.jq']) writeFileSync(join(dir, f), (await run('git', ['-C', BUILT_RAILS, 'show', `origin/main:bin/${f}`], { timeout: 20000 })).stdout);
-      const { AWS_PROFILE, AWS_DEFAULT_PROFILE, OBS_AWS_PROFILE, ...env } = process.env;
-      const r = await run('bash', [join(dir, 'obs'), ...args], { cwd: dir, timeout: 100000, maxBuffer: 1 << 25, env: { ...env, ...creds } }).catch(e => ({ stdout: e.stdout || '', stderr: `${e.stderr || ''}\n${e.message}`, failed: true }));
-      return { out: r.stdout, err: r.stderr, failed: !!r.failed };
-    } finally { rmSync(dir, { recursive: true, force: true }); }
-  },
 });
-const obsTokens = new Map();
 
 // W-561: a finished job's tokens, read inside its worker's sandbox. The script goes inline, so a full disk can't stop it.
 const USAGE_PY = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'usage.py'));
