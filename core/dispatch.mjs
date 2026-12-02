@@ -202,11 +202,16 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
   order.filter(first).forEach(place);
   // A job the factory paused for a disk recycle resumes before other parked work (W-571): it was stopped mid-round.
   for (const w of works.filter(parkedOnly).sort((a, b) => (b.parked || []).some(x => x.cleared && x.recycle) - (a.parked || []).some(x => x.cleared && x.recycle))) {
-    const p = (w.parked || []).find(x => x.cleared), to = routeOf(w, labels);
-    if (!p || !to) continue;
+    const p = (w.parked || []).find(x => x.cleared), own = routeOf(w, labels);
+    if (!p || !own) continue;
+    // A parked job isn't mid-flight, so support or priority work resumes on any free stream when its own is busy (W-313: W-671).
+    const elsewhere = busy.has(own) && first(w) && !w.streamPin
+      ? labels.find(l => !busy.has(l) && canTake(w, l, cfg.supervisors) && !(w.model && cfg.supervisors[l]?.agent === 'codex')) : null;
+    const to = elsewhere || own;
     if (busy.has(to)) { out.push({ id: w.id, action: null, reason: `${p.waitingOn} cleared; ${to} is busy with ${busy.get(to)}, resumes next` }); continue; }
     busy.set(to, w.id); runningOn.set(to, w.id);
-    out.push({ id: w.id, action: 'resume', to, assignmentId: p.assignmentId, version: p.version, reason: `${p.why || `${p.waitingOn} cleared`}, ${to} is free` });
+    out.push({ id: w.id, action: 'resume', to, ...(elsewhere ? { from: own } : {}), assignmentId: p.assignmentId, version: p.version,
+      reason: `${p.why || `${p.waitingOn} cleared`}, ${to} is free${elsewhere ? ` (${own} is busy with ${busy.get(own)})` : ''}` });
   }
   order.filter(w => !first(w)).forEach(place);
   // W-582: a round a supervisor queued for its own worker, with no worker live on the record, while its stream runs another

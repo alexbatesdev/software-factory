@@ -242,6 +242,16 @@ test('queued support work takes a free stream before a parked job resumes there 
   assert.equal(p['W-1'].action, null); assert.match(p['W-1'].reason, /busy with W-2/);
 });
 
+test("a support job's cleared park resumes on a free stream when its own is busy, ahead of other work (W-313: W-671 waited on stream-1)", () => {
+  const sup = w('W-1', { support: true, streamPin: null, phase: 'implementation', parked: [{ assignmentId: 'R4', waitingOn: 'TB-9', cleared: true }], assignments: [{ id: 'R4', kind: 'fixes', owner: S1, status: 'blocked', waitingOn: 'TB-9' }] });
+  const busyOnS1 = w('W-3', { phase: 'implementation', assignments: [{ id: 'R1', kind: 'implementation', owner: S1, status: 'started' }] });
+  const p = plan([sup, busyOnS1, loose('W-2')]);
+  assert.deepEqual([p['W-1'].action, p['W-1'].to, p['W-1'].from], ['resume', S2, S1]);
+  assert.match(p['W-2'].reason, /every stream is busy/);
+  assert.equal(plan([{ ...sup, support: false }, busyOnS1])['W-1'].action, null, 'other parked work still waits for its own stream');
+  assert.equal(plan([{ ...sup, streamPin: { by: 'alex' } }, busyOnS1])['W-1'].action, null, 'a pinned job waits for its pin');
+});
+
 import { scoutBrief } from '../core/scout.mjs';
 test("the scout reproduces on an origin/main worktree, never the clone's base checkout, which may sit on production (W-327)", () => {
   const b = scoutBrief({ projects: ['p'], maxProposals: 2 }, []);

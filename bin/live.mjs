@@ -166,7 +166,9 @@ function autoDispatchTick() {
   for (const p of plan.filter(p => p.action === 'resume')) {
     const key = `${p.id}/${p.assignmentId}/v${p.version}`;
     if (Object.values(store.state.messages).some(m => m.about?.resume === key)) continue;
-    apply([{ kind: 'message', payload: { to: p.to, work: p.id, about: { resume: key }, text: `[software factory] Resume ${p.id} ${p.assignmentId}: ${p.reason}. Brief a fresh worker from its handoff, then progress ${p.assignmentId} --stage started.` } },
+    const moved = p.from ? [{ kind: 'update', target: p.id, payload: { stream: p.to, owner: p.to } },
+      { kind: 'message', payload: { to: p.from, work: p.id, about: { resumedAway: key, fyi: true }, text: `[software factory, automated, not Alex] ${p.id} ${p.assignmentId} resumes on ${p.to}: your worker is busy and support goes first. Nothing to do.` } }] : [];
+    apply([...moved, { kind: 'message', payload: { to: p.to, work: p.id, about: { resume: key }, text: `[software factory] Resume ${p.id} ${p.assignmentId}: ${p.reason}. Brief a fresh worker from its handoff, then progress ${p.assignmentId} --stage started${p.from ? ` --owner "${config.routing.supervisors[p.to]?.worker || p.to}"` : ''}.` } },
       { kind: 'event', target: p.id, payload: { type: 'note', text: `Resume sent to ${p.to}: ${p.reason}.` } }], 'factory (auto-dispatch)');
     log(`resume ${p.id} ${p.assignmentId} -> ${p.to}`);
   }
