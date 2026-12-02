@@ -304,6 +304,14 @@ test('a fixes round GitHub asked for reaches a stream while the record has open 
   assert.equal(plan([loose('W-1', { openQuestions: 1 })])['W-1'].action, null);
 });
 
+test('a review round reaches a stream while the record has an open question; its fixes round still waits on it (W-734: W-708 R7 on TB-303)', () => {
+  const onQuestion = { phase: 'rereview', assignments: [{ id: 'R7', kind: 'fixes', status: 'done' }], openQuestions: 1, waitingOn: { who: 'TB-303', what: 'three calls' } };
+  const review = plan([fixesWaiting('W-708', { ...onQuestion, requests: [{ id: 'R7', type: 'review', by: S1, ack: null, head: 'h1' }] })])['W-708'];
+  assert.deepEqual([review.action, review.request], ['deliver', 'W-708/R7']);
+  const fixes = plan([fixesWaiting('W-708', { ...onQuestion, phase: 'fixes', requests: [{ id: 'R7', type: 'fixes', by: S1, ack: null, head: 'h1' }] })])['W-708'];
+  assert.equal(fixes.action, null);
+});
+
 test("a project's task that isn't ready to start waits, naming what it needs (projects phase B)", () => {
   const p = plan([loose('W-1', { projectGate: { slug: '2026-10-position-end-date', ready: false, reasons: ['no test plan for task 102'] } }), loose('W-2', { projectGate: { slug: 'x', ready: true, reasons: [] } })]);
   assert.equal(p['W-1'].action, null); assert.match(p['W-1'].reason, /project 2026-10-position-end-date isn't ready for it: no test plan for task 102/);
