@@ -92,13 +92,27 @@ export async function list(pairs = {}) {
   return { units, others: all.filter(a => !used.has(a.label)), layout: layoutIssues({ workspaces, tabs, agents: all, units }) };
 }
 
+/** The sbx steps that put host files in a sandbox's /tmp/briefs, readable by its agent (W-736), and where each lands. */
+export function copyInSteps(sandbox, files) {
+  const paths = files.map(f => `/tmp/briefs/${path.basename(f)}`);
+  return { paths, steps: [['sbx', 'exec', sandbox, 'mkdir', '-p', '/tmp/briefs'], ...files.map((f, i) => ['sbx', 'cp', f, `${sandbox}:${paths[i]}`]),
+    ['sbx', 'exec', sandbox, 'sudo', 'chown', '-R', 'agent:agent', '/tmp/briefs']] };
+}
+
+/** Copy host files into a worker's sandbox; returns the paths it reads them at. */
+export async function copyIn(agent, files) {
+  if (!agent?.sandbox) throw new Error(`${agent?.label || 'that pane'} isn't an sbx worker with a sandbox`);
+  const { paths, steps } = copyInSteps(agent.sandbox, files);
+  for (const [cmd, ...args] of steps) await run(cmd, args, { timeout: 60000 });
+  return paths;
+}
+
 async function type(agent, line, dryRun) {
   const steps = [];
   let readPath = line.path;
   if (agent.sandbox && line.path) {
-    readPath = `/tmp/briefs/${path.basename(line.path)}`;
-    steps.push(['sbx', 'exec', agent.sandbox, 'mkdir', '-p', '/tmp/briefs'], ['sbx', 'cp', line.path, `${agent.sandbox}:${readPath}`],
-      ['sbx', 'exec', agent.sandbox, 'sudo', 'chown', '-R', 'agent:agent', '/tmp/briefs']);
+    const c = copyInSteps(agent.sandbox, [line.path]);
+    readPath = c.paths[0]; steps.push(...c.steps);
   }
   const text = line.text.replace('{path}', readPath);
   steps.push(['herdr', 'pane', 'send-text', agent.ref, text], ['herdr', 'pane', 'send-keys', agent.ref, 'enter']);

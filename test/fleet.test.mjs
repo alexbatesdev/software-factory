@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseFooter, agentState, layoutIssues } from '../fleet/status.mjs';
+import { copyInSteps } from '../fleet/herdr.mjs';
 
 test('the Claude Code footer reports background shells', () => {
   assert.equal(parseFooter('  ⏵⏵ auto mode on · 1 shell').jobs, 1);
@@ -82,4 +83,11 @@ test('local-head hears once a day which seat needs a login, with the line its pa
 test("Codex's first-run sign-in screen counts as needing a login (W-570)", async () => {
   const { loginPrompt } = await import('../fleet/status.mjs');
   assert.match(loginPrompt('  Welcome to Codex\n  Choose how you want to use Codex.\n  1. Sign in with ChatGPT\n  2. Provide your own API key'), /Sign in with ChatGPT|Welcome to Codex/);
+});
+
+test("a brief and its context files go into the worker's own /tmp/briefs, owned by its agent, whatever host folder they came from (W-736)", () => {
+  const { paths, steps } = copyInSteps('sb-2', ['/Users/a/Code/plans/w699-r4-brief.md', '/Users/a/Code/repos/x/tmp/brief/ctx.md']);
+  assert.deepEqual(paths, ['/tmp/briefs/w699-r4-brief.md', '/tmp/briefs/ctx.md']);
+  assert.deepEqual(steps.map(s => s.join(' ')), ['sbx exec sb-2 mkdir -p /tmp/briefs', 'sbx cp /Users/a/Code/plans/w699-r4-brief.md sb-2:/tmp/briefs/w699-r4-brief.md',
+    'sbx cp /Users/a/Code/repos/x/tmp/brief/ctx.md sb-2:/tmp/briefs/ctx.md', 'sbx exec sb-2 sudo chown -R agent:agent /tmp/briefs']);
 });
