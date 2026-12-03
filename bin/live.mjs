@@ -18,7 +18,7 @@ import { sourceCommands, sourceIndex } from '../core/correlate.mjs';
 import { parseAcs } from '../core/derive.mjs';
 import { inboxCommands, expiredMessages, restartCommands } from '../core/inbox.mjs';
 import { wakePlan } from '../core/wake.mjs';
-import { serverBehindNote } from '../core/notifier.mjs';
+import { serverBehindNote, routeOf } from '../core/notifier.mjs';
 import { autoDispatchPlan, busyStreams, workersDown } from '../core/dispatch.mjs';
 import { scoutPlan } from '../core/scout.mjs';
 import { mergeCloses, holdReleases, closedPrWithdrawals, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
@@ -31,7 +31,7 @@ import { circleReady, readJobFailures } from '../sources/circleci.mjs';
 import { compareCheck, compareWarnings, withStaleness } from '../core/ci-compare.mjs';
 import { runBrakeman, AUDIT_CHECK } from '../sources/audit.mjs';
 import { buildProjects, inferRoots, projectNote, projectRoots, resolveSpec, specFollowUps, specView, triageCreates, taskOf } from '../core/projects.mjs';
-import { threadSnapshot } from '../core/support.mjs';
+import { threadSnapshot, threadNews } from '../core/support.mjs';
 import { list as readFleet, herdrRaw } from '../fleet/herdr.mjs';
 import { seatsOf, planSeatRestarts, stopSeat, startSeat, seatRenames } from '../fleet/factory.mjs';
 import { toolsFor } from '../mcp/server.mjs';
@@ -768,12 +768,14 @@ async function supportThreadTick() {
   mkdirSync(THREADS, { recursive: true });
   for (const w of Object.values(store.state.work).filter(x => supportOf(store.state, x.id) && !['done', 'cancelled'].includes(x.phase) && taskOf(x))) {
     try {
-      const snap = threadSnapshot(w, await taskThread(taskOf(w)));
+      const thread = await taskThread(taskOf(w)), snap = threadSnapshot(w, thread);
       if (snap.hash === w.supportThread?.hash) continue;
       const path = join(THREADS, `${w.id}.md`);
       writeFileSync(path, snap.text);
       // Kept as the record's artifact too, so a worker reads it through the factory, never through a credential (W-686).
       const bytes = Buffer.from(snap.text), art = looksSecret(bytes) ? null : { sha256: storeBytes(ARTIFACTS, bytes), bytes: bytes.length };
+      const news = threadNews(w, thread, w.supportThread, { stream: routeOf(w, Object.keys(config.routing.supervisors || {})), lead: LEAD });
+      if (news && !Object.values(store.state.messages).some(m => m.about?.supportNews === news.key)) apply([{ kind: 'message', payload: { to: news.to, work: w.id, about: { supportNews: news.key }, text: news.text } }], 'factory');
       apply([{ kind: 'event', target: w.id, payload: { type: 'support_thread', path, commentIds: snap.commentIds, total: snap.total, hash: snap.hash } },
         ...(art ? [{ kind: 'artifact', payload: { key: `${w.id}@thread:${snap.hash}`, work: w.id, head: null, link: path, from: 'host', status: 'retained', found: path, ...art } }] : [])], 'teamwork');
     } catch (e) { once(`support thread ${w.id}: ${e.message}`); }

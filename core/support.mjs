@@ -52,3 +52,17 @@ export function threadSnapshot(w, t) {
 
 /** The snapshot's comment ids an intake's threadRead doesn't name. */
 export const unreadComments = (thread, threadRead) => (thread?.commentIds || []).filter(id => !String(threadRead || '').includes(id));
+
+// W-783 (Alex 12-03): an answer can land on the Teamwork thread with no code (a client-side cause, an admin step, "resolved").
+// New comments since the factory's last read go to a seat that can judge them: the stream running a job on the record,
+// else the factory lead. Only a comment that settles the case reaches Alex, as one close-or-keep question.
+const clip = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n)}…` : t; };
+export function threadNews(w, t, prev, { stream = null, lead }) {
+  if (!prev?.commentIds) return null;
+  const fresh = (t.comments || []).filter(c => !prev.commentIds.includes(c.id));
+  if (!fresh.length) return null;
+  const live = (w.assignments || []).some(a => ['started', 'blocked'].includes(a.status));
+  const to = live && stream ? stream : lead;
+  const settle = `If they settle the case (a cause outside Built's code, a fix needing no code such as an admin step, or someone saying it's resolved), file one ask on ${w.id} for Alex: "Close ${w.id} as resolved without code?", quoting the comment, options a) close it, b) keep working. Otherwise nothing to do.`;
+  return { to, key: `${w.id}/${fresh.at(-1).id}`, text: `[software factory, automated, not Alex] ${w.id} (support): ${fresh.length} new Teamwork comment(s) on task ${t.id} since the factory last read it: ${fresh.map(c => `${c.id} (user ${c.by}): "${clip(c.body, 300)}"`).join('; ')}. Full thread: data/support-threads/${w.id}.md. ${live ? 'Fold anything that changes the running job into it. ' : ''}${settle}` };
+}

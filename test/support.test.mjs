@@ -277,3 +277,19 @@ test("a discovery round that brings a plan to Alex ends the round, not the recor
     assert.equal(built, 200, 'the approved build round is accepted');
   } finally { f.close(); }
 });
+
+test('new Teamwork comments on a support record go to a seat that can judge them, asking for one close-or-keep question to Alex only when they settle the case (W-783: W-723 ADP 204)', async () => {
+  const { threadNews } = await import('../core/support.mjs');
+  const t = { id: '41644930', comments: [{ id: '6463112', by: 610193, body: 'Submitted a support ticket with ADP.' },
+    { id: '6463176', by: 610193, body: 'From ADP support: You are getting 204 --> Client has granted NO access to any employees to your integration.' }] };
+  const queued = { id: 'W-723', assignments: [] }, cfg = { stream: 'sup: stream-1', lead: 'factory lead' };
+  assert.equal(threadNews(queued, t, null, cfg), null, 'the first read is the intake, not news');
+  assert.equal(threadNews(queued, t, { commentIds: ['6463112', '6463176'] }, cfg), null, 'nothing new');
+  const n = threadNews(queued, t, { commentIds: ['6463112'] }, cfg);
+  assert.deepEqual([n.to, n.key], ['factory lead', 'W-723/6463176'], 'no job running: the factory lead judges');
+  assert.match(n.text, /6463176 \(user 610193\): "From ADP support.*granted NO access/);
+  assert.match(n.text, /Close W-723 as resolved without code\?/);
+  assert.doesNotMatch(n.text, /6463112/, 'only the new comments');
+  const running = { ...queued, assignments: [{ id: 'R1', status: 'started' }] };
+  assert.equal(threadNews(running, t, { commentIds: ['6463112'] }, cfg).to, 'sup: stream-1', 'a running job: its stream judges');
+});
