@@ -96,7 +96,15 @@ test('a dispatch acked received with no assignment since wakes its idle supervis
   assert.deepEqual(plan(rec([])).due.map(d => [d.work, d.assignment, d.acked, d.key]), [['W-650', 'R1', true, 'W-650/R1/acked']]);
   assert.deepEqual(plan(rec([]), { 'W-650/R1/acked': {} }).due, [], 'one notice per acked dispatch');
   assert.deepEqual(plan(rec([{ id: 'R1', status: 'started', at: '2026-11-21T10:35:00Z' }])).due, [], 'an assignment recorded after the request settles it');
-  assert.deepEqual(plan({ 'W-650': { ...rec([])['W-650'], requests: [{ ...req, ack: null }] } }).due, [], 'an unacked dispatch is the wake loop\'s, not this');
+});
+
+test('a dispatch nobody acked wakes its idle stream once more, since acking the notice alone leaves it stranded (W-786: W-664 R1, 11 days)', () => {
+  const units = [{ id: 'u2', supervisor: { label: SUP, status: 'idle' }, worker: { label: 'sbx: stream-1', status: 'idle' } }];
+  const rec = (over = {}) => ({ 'W-664': { id: 'W-664', kind: 'scout', phase: 'queued', stream: SUP, requests: [{ id: 'R1', type: 'dispatch', at: '2026-11-22T14:35:31Z', ack: null }], assignments: [], ...over } });
+  const plan = (works, sent = {}) => planIdleQueues({ units, works, watch: { u2: 0 }, sent, now: 600000, supervisors: [SUP] });
+  assert.deepEqual(plan(rec()).due.map(d => [d.work, d.assignment, d.unacked, d.key]), [['W-664', 'R1', true, 'W-664/R1/unacked']]);
+  assert.deepEqual(plan(rec(), { 'W-664/R1/unacked': {} }).due, [], 'once per request');
+  assert.deepEqual(plan(rec({ phase: 'cancelled' })).due, [], 'only while still queued');
 });
 
 test('a queued assignment says what holds its stream: started work, a busy pane, or the wake-up the board has scheduled', async () => {

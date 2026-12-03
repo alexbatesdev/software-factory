@@ -185,6 +185,17 @@ test('no scout while work dispatches, a scout is open, the last closed under 6 h
   assert.equal(none([scout('W-1'), ...proposals(4)]), S1);
 });
 
+test('a scout no stream started within 6 h is withdrawn so a fresh one can run; a started one is left alone (W-786: W-664 sat 11 days)', () => {
+  const stale = scout('W-1', { phase: 'queued', completion: null, createdAt: '2026-11-09T05:59:00.000Z', assignments: [], requests: [{ id: 'R1', type: 'dispatch', at: '2026-11-09T05:59:15.000Z', ack: null }] });
+  const p = scoutPlan([stale], autoDispatchPlan([stale], scfg), scfg, NOW);
+  assert.deepEqual([p.expire.target, p.expire.payload.type], ['W-1', 'withdraw']);
+  assert.equal(p.create, undefined, 'the fresh scout comes on the next tick');
+  const fresh = { ...stale, createdAt: '2026-11-09T06:01:00.000Z' };
+  assert.equal(scoutPlan([fresh], autoDispatchPlan([fresh], scfg), scfg, NOW).expire, undefined);
+  const started = { ...stale, phase: 'implementation', assignments: [{ id: 'R1', status: 'started' }] };
+  assert.equal(scoutPlan([started], autoDispatchPlan([started], scfg), scfg, NOW).expire, undefined);
+});
+
 test('a host stream never scouts: scout work is app', () => {
   const H = 'sup: host';
   const hcfg = { ...scfg, supervisors: { [H]: { repos: { x: '~/x' } }, [S1]: {} } };

@@ -173,7 +173,10 @@ export function planIdleQueues({ units, works, watch = {}, sent = {}, now, grace
     // W-651: a dispatch acked `received` with no assignment recorded since is a job nobody briefed.
     const acked = Object.values(works).filter(r => r.stream === to && !TERMINAL_PHASES.includes(r.phase)).flatMap(r => (r.requests || [])
       .filter(q => q.type === 'dispatch' && q.ack?.outcome === 'received' && !(r.assignments || []).some(a => (a.at || '') >= (q.at || '')))
-      .map(q => [r, { to, work: r.id, assignment: q.id, kind: 'dispatch', acked: true, key: `${r.id}/${q.id}/acked` }]));
+      .map(q => [r, { to, work: r.id, assignment: q.id, kind: 'dispatch', acked: true, key: `${r.id}/${q.id}/acked` }]))
+      // W-786: a dispatch nobody acked (typed into a pane at a dialog) is sent once more when the stream is idle.
+      .concat(Object.values(works).filter(r => r.stream === to && r.phase === 'queued').flatMap(r => (r.requests || [])
+        .filter(q => q.type === 'dispatch' && !q.ack).map(q => [r, { to, work: r.id, assignment: q.id, kind: 'dispatch', unacked: true, key: `${r.id}/${q.id}/unacked` }])));
     const q = [...queued, ...acked].sort(([r1], [r2]) => queueOrder(r1, r2)).map(([, d]) => d).find(d => !sent[d.key]);
     if (!q) continue;
     next[u.id] = watch[u.id] ?? now;

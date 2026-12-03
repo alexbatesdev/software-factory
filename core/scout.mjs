@@ -48,6 +48,10 @@ export function scoutPlan(works, plan, cfg, now) {
   if (plan.some(p => p.action)) return { reason: 'work is being dispatched' };
   const scouts = works.filter(w => w.kind === 'scout');
   const open = scouts.find(w => !TERMINAL.includes(w.phase));
+  // W-786: a scout no stream ever started (W-664 sat unacked 11 days) gives way to a fresh one.
+  const staleMs = (sc.staleHours ?? 6) * 3600000;
+  if (open && !(open.assignments || []).length && Date.parse(now) - Date.parse(open.createdAt) >= staleMs)
+    return { reason: `${open.id} expired`, expire: { kind: 'event', target: open.id, payload: { type: 'withdraw', note: `No stream started this scout within ${staleMs / 3600000} hours; the next free stream gets a fresh one (W-786).` } } };
   if (open) return { reason: `${open.id} is open` };
   const last = scouts.map(w => w.completion?.at || w.updatedAt).sort().at(-1);
   if (last && Date.parse(now) - Date.parse(last) < sc.gapHours * 3600000) return { reason: `the last scout closed at ${last}` };
