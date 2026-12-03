@@ -914,6 +914,16 @@ test("a PR body linking a Teamwork task the record doesn't complete opens one fi
   assert.equal(fixed.findings.at(-1).status, 'resolved');
 });
 
+test('a PR-body link set a supervisor accepted is not raised again at later heads, only when the linked set changes (W-776: W-708 #9185)', () => {
+  const c = { now: '2026-12-03T19:00:00.000Z', by: 'github' }, w = { ...readyPr(), source: { type: 'pr', key: 'app-77' }, links: { pr: PR }, head: 'aaa' };
+  const read = (x, head, tasks) => observeHealth({ ...x, head }, { head, conflict: false, failing: [], prBodyTasks: tasks }, c);
+  const raised = read(w, 'aaa', ['111', '222']);
+  const accepted = { ...raised, findings: raised.findings.map(f => f.source?.type === 'pr_body' ? { ...f, status: 'accepted', note: 'the PR completes both' } : f) };
+  const later = read(accepted, 'bbb', ['111', '222']);
+  assert.equal(later.findings.filter(f => f.status === 'open').length, 0, 'same set at a new head: still accepted');
+  assert.deepEqual(read(accepted, 'bbb', ['111', '333']).findings.at(-1).source.ids, ['111', '333'], 'a different set is raised');
+});
+
 test("with no task of its own a record's single linked task is taken as its own; two or more are flagged", () => {
   const c = { now: '2026-11-16T22:30:00.000Z', by: 'github' }, w = { ...readyPr(), source: { type: 'pr', key: 'app-77' }, links: { pr: PR }, head: 'aaa' };
   assert.equal(observeHealth(w, { head: 'aaa', conflict: false, failing: [], prBodyTasks: ['111'] }, c), w);

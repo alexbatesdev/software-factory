@@ -1010,6 +1010,7 @@ export const ownTasks = w => new Set([w.source?.key, ...(w.aliases || [])].map(k
   .concat([w.links?.teamwork, w.links?.source].map(u => String(u || '').match(/teamwork\.com\/app\/tasks\/(\d+)/)?.[1])).filter(Boolean));
 
 /** GitHub's merge and CI state at the record's head: one finding per problem per commit, so a red build is assessed once. */
+const BODY_ACCEPT_KEEPS_FROM = '2026-12-03T18:30:00.000Z';
 export function observeHealth(work, { head, conflict, base, failing = [], inherited = [], trackedOn = {}, changesRequested = [], threads = [], comments = [], mainGreen = null, ciCompare = {}, prBodyTasks = null, prOwnTasks = [], ciTests = null }, ctx) {
   const atHead = !!head && sameSha(head, work.head);
   if (TERMINAL.includes(work.phase) || !head || (!atHead && ctx.now < FEEDBACK_ANY_HEAD_FROM)) return work;
@@ -1031,7 +1032,9 @@ export function observeHealth(work, { head, conflict, base, failing = [], inheri
   // Alex 11-16 hard rule (W-519): the body links only the Teamwork task this PR completes; others are plain text.
   const own = new Set([...ownTasks(work), ...prOwnTasks]), linked = prBodyTasks || [], foreign = !own.size && linked.length <= 1 ? [] : linked.filter(t => !own.has(t));
   const openBody = (work.findings || []).filter(f => f.status === 'open' && f.source?.type === 'pr_body');
-  const bodyNew = foreign.length > 0 && !openBody.some(f => f.source.ids.join() === foreign.join()), bodyFixed = !!prBodyTasks && !foreign.length && openBody.length > 0;
+  // W-776: a link set a supervisor accepted stays accepted until the body links a different set.
+  const bodyAccepted = (ctx.now || '') >= BODY_ACCEPT_KEEPS_FROM && (work.findings || []).some(f => f.status === 'accepted' && f.source?.type === 'pr_body' && f.source.ids.join() === foreign.join());
+  const bodyNew = foreign.length > 0 && !bodyAccepted && !openBody.some(f => f.source.ids.join() === foreign.join()), bodyFixed = !!prBodyTasks && !foreign.length && openBody.length > 0;
   // W-598: the failing tests per CircleCI job go on the open CI finding at this head, so no seat needs CircleCI tools to read them.
   const untested = ciTests && atHead && Object.keys(ciTests).length ? (work.findings || []).filter(f => f.status === 'open' && f.source?.type === 'ci' && sameSha(f.source.head, head) && !f.source.tests) : [];
   if (!fresh.length && !reviews.length && !newThreads.length && !newComments.length && !mergeMain && !unquoted.length && !newInherited && !bodyNew && !bodyFixed && !untested.length) return work;
