@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { readFileSync } from 'node:fs';
 import { openStore } from '../core/store.mjs';
 import { createApi } from '../core/api.mjs';
 
@@ -576,6 +577,14 @@ test('a record flagged for a design check gets its design note asked for, checke
     await f.act(S1, 'deliver', { work: 'W-1', title: 'Design note: end date permissions', text: '# Surfaces\n…' });
     assert.equal((await done())[0], 200);
   } finally { f.close(); }
+});
+
+test("the factory's own Plan project jobs start without Alex's New PR click under the live config, while other agent work still waits (W-778: W-768)", async () => {
+  const { needsPrApproval } = await import('../core/work.mjs');
+  const live = JSON.parse(readFileSync(new URL('../config.json', import.meta.url))).prApproval;
+  const plan = { kind: 'build', repo: 'project-planning', source: { type: 'agent', by: 'factory (projects)', key: 'project:x' } };
+  assert.equal(needsPrApproval(plan, live), false);
+  assert.equal(needsPrApproval({ ...plan, source: { type: 'agent', by: 'sup: stream-1' } }, live), true);
 });
 
 // W-600: W-599 (project-planning) was told at triage it "will wait in Alex's New PRs list", then dispatched 15 s later.

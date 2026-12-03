@@ -132,8 +132,8 @@
     "projects": [1010115]
   },
   "prApproval": {
-    "_why": "A new PR no Teamwork task asked for waits for Alex's go on the dashboard (Alex, 11-09). A source here needs no click: a type (teamwork) or type:by (agent:local-head).",
-    "trusted": ["teamwork"],
+    "_why": "A new PR no Teamwork task asked for waits for Alex's go on the dashboard (Alex, 11-09). A source here needs no click: a type (teamwork) or type:by (agent:local-head). The factory's own Plan project jobs start on their own (Alex 12-03, W-778): the planning PR stays a draft Alex merges.",
+    "trusted":["teamwork","agent:factory (projects)"],
     "_direct": "Repos that commit to main, so their work opens no PR to approve: Alex's own tooling. Every other repo (a record with no repo is built-rails) goes through PRs and waits for his go, a new one included (W-600: project-planning slipped through the old allow-list).",
     "direct": ["teamwork-mini-mcp", "software-factory"]
   },
