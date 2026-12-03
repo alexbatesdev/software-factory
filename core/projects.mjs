@@ -183,7 +183,7 @@ const PREFIX = '[software factory, automated, not Alex]';
 const clip = t => (t.length > 300 ? `${t.slice(0, 297)}...` : t);
 
 /**
- * A spec edit during a job, on an enabled project (architecture decision 11): added or changed REQs become an in-scope
+ * A spec edit during a job, on an enabled project (`slugs: true` is every project; architecture decision 11): added or changed REQs become an in-scope
  * finding (a fixes round once nothing runs), a removed REQ is a question to Alex, and the supervisor hears once per
  * assignment and spec version. The job's brief and pin stay as they were.
  */
@@ -193,7 +193,7 @@ export function specFollowUps(state, read, { slugs = [] } = {}) {
     if (['done', 'cancelled'].includes(w.phase)) continue;
     const a = [...(w.assignments || [])].reverse().find(a => BUILDING.includes(a.kind) && state.manifests?.[`${w.id}/${a.id}/1`]?.spec);
     const pin = a && state.manifests[`${w.id}/${a.id}/1`].spec;
-    if (!pin || !slugs.includes(pin.slug)) continue;
+    if (!pin || (slugs !== true && !slugs.includes(pin.slug))) continue;
     const now = resolveSpec(w, read), d = specDelta(pin, now);
     if (!d || d.unavailable) continue;
     // Each change is told once: a later edit elsewhere in the spec doesn't file it again, a second edit to it does.

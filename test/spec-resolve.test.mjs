@@ -109,6 +109,7 @@ test('a spec delta on an enabled project becomes an in-scope finding, a question
   const now = read([P({ specBlob: 'b9', commit: 'c9', spec: { teamworkTask: '100', reqs: { 'REQ-001': { text: 'One, edited.', removed: false }, 'REQ-002': { text: 'Two.', removed: true }, 'REQ-003': { text: 'Gone.', removed: true } } } }), Q]);
   const state = { work, manifests, messages: {} };
   assert.deepEqual(specFollowUps(state, now, { slugs: [] }), [], 'only enabled projects');
+  assert.deepEqual(specFollowUps(state, now, { slugs: true }), specFollowUps(state, now, { slugs: ['p-end-date'] }), 'true enables every project (Alex 12-03)');
   const cmds = specFollowUps(state, now, { slugs: ['p-end-date'] });
   const [finding, ask, msg] = cmds;
   assert.deepEqual([finding.kind, finding.target, finding.payload.type, finding.payload.inScope], ['event', 'W-1', 'discovery', true]);
