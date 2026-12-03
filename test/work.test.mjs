@@ -750,6 +750,27 @@ test('a fix round that outgrows the reviewed PR gets a new review once its findi
   assert.equal(settled.requests.filter(r => r.type === 'review' && r.head === 'bbb2222').length, 1, 'a review of the grown head is requested');
 });
 
+test('a fixes round reported done passes review only after GitHub reads its growth, and growth past the limit queues a whole-PR review (W-775: W-670 #160)', () => {
+  const late = { now: '2026-12-03T18:00:00.000Z' };
+  const lateRun = (w, ...events) => events.reduce((acc, e) => applyEvent(acc, e, capCtx(late)).work, w);
+  const lateGh = (w, grown) => observeHead(w, { sha: 'bbb2222', via: 'github', isDraft: true, ancestry: { base: 'aaa1111', status: 'ahead', grown, size: 416, limit: 125 } }, capCtx({ ...late, by: 'github' }));
+  const found = reviewedAt('findings', [{ text: 'wrong exclusion' }]);
+  const settled = lateRun(found, { type: 'implementation_done', head: 'bbb2222' }, { type: 'finding', findingId: 'F1', status: 'resolved', note: 'fixed in bbb2222' });
+  assert.equal(settled.phase, 'fixes', 'no "internal review passed" on an assumed descent');
+  assert.match(prReadyPreflight({ ...settled, phase: 'ready_for_human' }, { head: 'bbb2222', isDraft: true }, late).join(' '), /hasn't yet read how much bbb2222 grew/);
+  const grown = lateGh(settled, 128);
+  assert.equal(grown.phase, 'rereview');
+  assert.equal(grown.requests.filter(r => r.type === 'review' && r.head === 'bbb2222').length, 1, 'the whole-PR review is requested');
+  assert.equal(lateGh(settled, 40).phase, 'ready_for_human', 'under the limit it passes once read');
+  // Already marked ready on an assumed descent (the 16:52 order): the growth read revokes the authorization and requests the review.
+  const ready = { ...settled, phase: 'ready_for_human', prReadyAuth: { prUrl: PR, head: 'bbb2222' } };
+  const revoked = lateGh(ready, 128);
+  assert.deepEqual([revoked.phase, revoked.prReadyAuth, revoked.requests.filter(r => r.type === 'review' && r.head === 'bbb2222').length], ['rereview', null, 1]);
+  // Left in rereview with no request (W-670 before this fix): the next settle requests it.
+  const stuck = { ...grown, requests: grown.requests.filter(r => !(r.type === 'review' && r.head === 'bbb2222')) };
+  assert.equal(lateRun(stuck, { type: 'note', text: 'x' }).requests.filter(r => r.type === 'review' && r.head === 'bbb2222').length, 1);
+});
+
 test('a reported head is assumed to descend until GitHub shows otherwise', () => {
   const ready = reviewedAt('clean');
   const reported = capRun(ready, { type: 'head', sha: 'bbb2222' });

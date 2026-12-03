@@ -181,15 +181,18 @@ export function normalize(w, ctx = {}) {
     return w;
   }
   // Under the cap, reviewed work with nothing open and no one on it is ready (e.g. its fixes round's findings just settled).
-  if (['fixes', ...REVIEWING].includes(w.phase) && !liveAssignment(w) && capped(w, ctx) && gate(w, ctx).ok) {
+  if (['fixes', ...REVIEWING].includes(w.phase) && !liveAssignment(w) && capped(w, ctx) && !growthUnread(w, ctx) && gate(w, ctx).ok) {
     w.phase = 'ready_for_human';
     note(w, ctx, `Internal review passed at ${w.head} (reviewed once, findings settled). This is not merged, deployed or complete in Teamwork.`);
     return w;
   }
   // W-593: a fixes round that outgrew the reviewed PR settles into a whole-PR review, not ready.
-  if (w.phase === 'fixes' && !liveAssignment(w) && outgrown(w) && !w.findings.some(f => f.status === 'open')) {
+  const outgrowable = ctx.now >= LINEAGE_READ_FROM ? ['fixes', ...REVIEWING] : ['fixes'];
+  if (outgrowable.includes(w.phase) && !liveAssignment(w) && outgrown(w) && !w.findings.some(f => f.status === 'open')
+    && !(w.phase !== 'fixes' && w.requests.some(r => r.type === 'review' && sameSha(r.head, w.head)))) {
+    if (ctx.now && w.phase === 'fixes') note(w, ctx, outgrown(w));
     w.phase = 'rereview';
-    if (ctx.now) { note(w, ctx, outgrown(w)); requestRereview(w, ctx); }
+    if (ctx.now) requestRereview(w, ctx);
     return w;
   }
   if (w.phase !== 'ready_for_human') return w;
@@ -238,6 +241,10 @@ function setHead(w, sha, ctx, via = 'report', ancestry = null) {
     if (ctx.now >= REVIEW_CAP_FROM && ancestry && !trace(w, ancestry, w.head, ctx) && [...REVIEWING, 'ready_for_human', 'awaiting_human_approval'].includes(w.phase)) {
       w.phase = 'rereview';
       note(w, ctx, outgrown(w) || `GitHub shows ${w.head} does not descend from the reviewed ${w.lineage.reviewed} (rebased or force pushed): it needs a new internal review.`);
+      if (ctx.now >= LINEAGE_READ_FROM) {
+        if (w.prReadyAuth) { w.prReadyAuth = null; note(w, ctx, `PR-ready authorization for ${w.head} dropped: it needs a new internal review.`); }
+        requestRereview(w, ctx);
+      }
     }
     return;
   }
@@ -265,6 +272,9 @@ const SAME_PR_FROM = '2026-11-21T04:30:00.000Z';
 export const REVIEW_CAP_FROM = '2026-11-09T20:10:00.000Z';
 const DESCENDS = ['ahead', 'identical', 'assumed'];
 const outgrown = w => { const l = w.lineage; return l?.status === 'outgrown' && sameSha(l.head, w.head) ? `${w.head} grew ${l.grown} lines, ${l.size ? Math.round(100 * l.grown / l.size) : 100}% since the reviewed ${l.reviewed} (a ${l.size}-line PR then): it needs a new internal review of the whole PR.` : null; };
+// W-775: from here a PR's reported head passes review only once GitHub has read its growth since the reviewed head.
+const LINEAGE_READ_FROM = '2026-12-03T17:30:00.000Z';
+const growthUnread = (w, ctx) => (ctx.now || '') >= LINEAGE_READ_FROM && prLinked(w) && w.lineage?.status === 'assumed' && sameSha(w.lineage.head, w.head) && !w.reviews.some(r => !r.forAlex && sameSha(r.head, w.head));
 const lastReview = w => (w.reviews || []).filter(r => !r.forAlex).at(-1);
 /** The internal review the current head inherits through a descending push, if any. Lineage is only set from REVIEW_CAP_FROM. */
 const inherited = w => { const r = lastReview(w), l = w.lineage; return r && l && sameSha(l.reviewed, r.head) && sameSha(l.head, w.head) && DESCENDS.includes(l.status) ? r : null; };
@@ -1273,6 +1283,7 @@ export function prReadyPreflight(w, remote, ctx = {}) {
   if (ctx.supportReady === false) r.push(`A support PR goes ready only after Alex signs off its intake, root-cause and ready checkpoints, ready at ${w.head} (W-677).`);
   const g = gate(w, ctx);
   if (!g.ok) r.push(...g.reasons);
+  if (growthUnread(w, { now: ctx.now || new Date().toISOString() })) r.push(`GitHub hasn't yet read how much ${w.head} grew since the reviewed ${w.lineage.reviewed}.`);
   const a = w.prReadyAuth;
   if (!a) r.push('No per-item authorization to mark the PR ready.');
   else {
