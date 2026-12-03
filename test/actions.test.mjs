@@ -161,3 +161,14 @@ test("a New-PR breakdown carries the duplicate search it ran, and a proposal ano
   assert.match(close.payload.note, /Duplicate of https:\/\/github\.com\/acme-org\/app\/pull\/8790: reviewer-sam's diff/);
   assert.throws(() => commandsFor('triage', { work: 'W-1', bucket: 'close', reason: 'duplicate', of: '#8790', note: 'x' }), /W-n or a PR URL/);
 });
+
+test("an ask about who does a task is refused, quoting Alex; who may see or use something can still be asked (W-782: TB-312, TB-314, TB-317)", () => {
+  const ask = title => () => commandsFor('ask', { title, promptedBy: 'x', wwbd: 'no passage applies' });
+  for (const t of ['FD-020: Who creates "dev built" in Built\'s Teamtailor sandbox and holds its partner API key?',
+    'FD-022: Who does the REQ-022 security review of the partner endpoints, and where is it recorded?',
+    'FD-028: Who runs the Teamtailor sandbox trial?', 'Who will deploy the migration?'])
+    assert.throws(ask(t), /never a question for Alex.*Who will do X/, t);
+  assert.doesNotThrow(ask('Who can see Position End Date on the plan grid?'));
+  assert.doesNotThrow(ask('Should the webhook retry on a 5xx?'));
+  assert.doesNotThrow(() => commandsFor('ask', { amend: 'TB-312', note: 'who runs it: see plan' }), 'amending an existing ask is not a new ask');
+});
