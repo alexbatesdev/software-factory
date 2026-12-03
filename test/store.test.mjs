@@ -127,6 +127,17 @@ test('a replay gives records the streams they were decided with, whatever the co
   assert.equal(openStore(path, { supervisors: [] }).state.work[id].stream, 'sup: old');
 });
 
+test("a supervisor starting a round on another stream's record takes the record to its stream (W-777: W-671 R6)", () => {
+  const A = 'sup: stream-2', B = 'sup: stream-1', at = { now: '2026-12-03T19:00:00.000Z' };
+  const s = openStore(':memory:', { supervisors: [A, B] });
+  const { id } = s.append(build, ctx(at));
+  s.append({ kind: 'update', target: id, payload: { owner: A } }, ctx({ ...at, by: A }));
+  assert.equal(s.state.work[id].stream, A);
+  s.append({ kind: 'event', target: id, payload: { type: 'assign', assignmentId: 'R1', kind: 'implementation', owner: 'sbx: stream-1', status: 'started', evidence: 'brief' } }, ctx({ ...at, by: B }));
+  assert.equal(s.state.work[id].stream, B);
+  assert.match(s.state.work[id].updates.at(-1).text, /Stream moved from sup: stream-2 to sup: stream-1: it started R1/);
+});
+
 test('acking a request closes the message that told the seat about it, so no wake follows', () => {
   const s = openStore();
   const { id } = s.append(build, ctx());

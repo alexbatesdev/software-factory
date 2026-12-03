@@ -228,10 +228,16 @@ export function fold(state, row, { supervisors = [] } = {}) {
   return touched;
 }
 
+const STREAM_FOLLOWS_FROM = '2026-12-03T18:30:00.000Z';
 function finish(state, row, observed, touched, supervisors) {
   // A record takes its stream once, from a supervisor that owns or owned it, so owner and stream never drift apart.
   const t = state.work[touched];
   if (t && !t.stream) { const s = inferStream(t, observed.supervisors || []); if (s) state.work[touched] = { ...t, stream: s }; }
+  // W-777: a supervisor starting a round on another stream's record takes the record to its stream, so the queue counts the stream really running it.
+  const p = row.payload || {}, started = row.kind === 'event' && ((p.type === 'assign' && p.status === 'started') || (p.type === 'progress' && p.stage === 'started'));
+  const live = started && t?.assignments?.find(a => a.id === p.assignmentId && ['started', 'blocked'].includes(a.status));
+  if (live && t.stream && t.stream !== observed.by && !t.streamPin && (observed.supervisors || []).includes(observed.by) && observed.now >= STREAM_FOLLOWS_FROM)
+    state.work[touched] = { ...t, stream: observed.by, updates: [...t.updates, { at: observed.now, by: 'board', text: `Stream moved from ${t.stream} to ${observed.by}: it started ${live.id} there.` }] };
   // Ready labels drop as soon as a dependency regresses, not only on the item's own events. Never pass on this row's observations.
   for (const [wid, w] of Object.entries(state.work)) {
     if (['ready_for_human', 'awaiting_human_approval'].includes(w.phase)) state.work[wid] = W.normalize(w, { now: observed.now, by: 'board', ...derivedCtx(state, wid) });
