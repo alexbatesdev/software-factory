@@ -167,6 +167,15 @@ test('a host stream with no paired worker is woken when the worker its started j
   assert.deepEqual(r.due.map(d => [d.to, d.work, d.assignment, d.worker]), [['sup: host', 'W-234', 'R2', 'w234-create-task']]);
 });
 
+test("a host worker whose own job is closed sends no stop notice, even when the stream's one started job is another record's (W-780: w768-teamtailor-plan beside W-559 R1)", () => {
+  const host = { id: 'host', supervisor: { label: 'sup: host', workspace: 'Host' }, worker: null };
+  const works = { 'W-768': { id: 'W-768', stream: 'sup: host', assignments: [{ id: 'R1', kind: 'implementation', owner: 'w768-teamtailor-plan', status: 'done' }] },
+    'W-559': { id: 'W-559', stream: 'sup: host', assignments: [{ id: 'R1', kind: 'implementation', owner: 'w559-kay-adp-rm', status: 'started' }] } };
+  const stop = label => planWorkerStops({ units: [host], others: [{ label, status: 'done', workspace: 'Host' }], works, watch: { [`host/${label}`]: { armed: true, stoppedAt: T0 } }, now: T0 + 70000, graceMs: 60000, supervisors: ['sup: host'] }).due;
+  assert.deepEqual(stop('w768-teamtailor-plan'), []);
+  assert.deepEqual(stop('w559-kay-adp-rm').map(d => [d.work, d.assignment]), [['W-559', 'R1']]);
+});
+
 test("a codex worker's pane can be woken when its seat runs codex, and nowhere else", () => {
   const W = 'sbx: stream-2', codex = agent({ agent: 'codex', label: W });
   assert.equal(resolveTarget([codex], W, 'codex').ok, true);

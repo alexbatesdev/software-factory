@@ -94,6 +94,9 @@ function hostJob(u, works, label) {
   const n = workIdOf(label);
   const pick = jobs.filter(([, a]) => a.owner === label);
   const byLabel = pick.length ? pick : jobs.filter(([r]) => n && r.id === n);
+  // W-780: a worker tied to its own record (by label or an owned job) whose job is closed stopped on nothing: never another record's job.
+  const tied = Object.values(works).some(r => (n && r.id === n) || (r.assignments || []).some(a => a.owner === label));
+  if (!byLabel.length && tied) return null;
   return byLabel.length === 1 ? byLabel[0] : jobs.length === 1 ? jobs[0] : jobs.length ? { several: jobs } : null;
 }
 
