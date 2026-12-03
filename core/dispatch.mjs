@@ -19,7 +19,7 @@ export const waitingRequest = (w, told = new Set()) => !liveJob(w)
   && (w.requests || []).find(r => ['fixes', 'review'].includes(r.type) && currentRequest(w, r) && !told.has(`${w.id}/${r.id}`)) || null;
 // A stream is busy while its worker has a job: building or fixing, a live work assignment, or a dispatch not yet started
 // (unacked, or acked before the supervisor records it started: W-554).
-const active = told => w => (BUILDING.includes(w.phase) || live(w) || (w.phase === 'queued' && (pendingDispatch(w) || takenUp(w)))) && !unrequested(w) && !waitingRequest(w, told);
+const active = told => w => ((BUILDING.includes(w.phase) && !roundDone(w)) || live(w) || (w.phase === 'queued' && (pendingDispatch(w) || takenUp(w)))) && !unrequested(w) && !waitingRequest(w, told);
 
 /**
  * The agent a job fits (W-557, Alex 11-18), or null for no preference. Codex: rounds whose brief is the spec (fixes,
@@ -49,8 +49,16 @@ const parkedOnly = w => (w.assignments || []).some(parked) && !(w.assignments ||
 // A record whose every assignment ended (cancelled or superseded) has no job, whatever its phase still says (W-770: W-693).
 const ended = w => !!w.assignments?.length && w.assignments.every(a => ['cancelled', 'superseded'].includes(a.status));
 const holdsNone = w => w.kind === 'scout' || onAlex(w) || parkedOnly(w) || ended(w);
+// W-784 (W-699 R11): a building phase whose last work round is done, with no round queued or running and its last request
+// settled by that round, holds no stream; what comes next (a review, a heal) is queued on its own.
+const roundDone = w => {
+  const work = (w.assignments || []).filter(a => a.kind !== 'review'), last = work.at(-1);
+  if (!last || last.status !== 'done' || work.some(a => LIVE_ASSIGNMENT.includes(a.status))) return false;
+  const r = (w.requests || []).filter(x => ['fixes', 'dispatch'].includes(x.type)).at(-1);
+  return !r || ['done', 'declined'].includes(r.ack?.outcome) || (!!r.ack && (last.history?.at(-1)?.at || '') > r.ack.at);
+};
 // An internal review runs on the stream's own worker (Alex, 10-28), so it holds the stream; a reviewer pane's doesn't.
-const running = (workers, told) => w => (BUILDING.includes(w.phase) && !waitingRequest(w, told)) || (w.assignments || []).some(a => (a.kind !== 'review' || workers.has(a.owner)) && ['started', 'blocked'].includes(a.status));
+const running = (workers, told) => w => (BUILDING.includes(w.phase) && !waitingRequest(w, told) && !roundDone(w)) || (w.assignments || []).some(a => (a.kind !== 'review' || workers.has(a.owner)) && ['started', 'blocked'].includes(a.status));
 const workersOf = cfg => new Set(Object.values(cfg.supervisors || {}).map(s => s?.worker).filter(Boolean));
 
 /** Busy streams and what holds each: running work first, then queued assignments and unacked dispatches, then draining. */

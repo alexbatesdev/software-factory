@@ -489,3 +489,15 @@ test("a record whose every assignment was cancelled holds no stream, whatever ph
   const live = { ...dropped, assignments: [{ id: 'R2', kind: 'implementation', status: 'started' }] };
   assert.equal(plan([live, w('W-2')])['W-2'].action, null);
 });
+
+test('a record still in fixes after its last round finished, with its review queued on another stream, does not hold its own stream (W-784: W-699 R11 on stream-2)', async () => {
+  const { busyStreams } = await import('../core/dispatch.mjs');
+  const w = { id: 'W-699', kind: 'build', phase: 'fixes', stream: S2, head: 'h9',
+    assignments: [{ id: 'R10', kind: 'review', status: 'queued', owner: 'sbx: stream-1' }, { id: 'R11', kind: 'fixes', status: 'done', owner: 'sbx: stream-2', history: [{ status: 'started', at: '2026-12-03T21:00:00Z' }] }],
+    requests: [{ id: 'R11', type: 'fixes', head: 'h9', at: '2026-12-03T20:50:00Z', ack: { outcome: 'done', at: '2026-12-03T22:18:37Z' } }] };
+  assert.equal(busyStreams([w], cfg).has(S2), false);
+  const running = { ...w, assignments: [w.assignments[0], { ...w.assignments[1], status: 'started' }] };
+  assert.equal(busyStreams([running], cfg).get(S2), 'W-699', 'a round still running holds it');
+  const taken = { ...w, assignments: [w.assignments[0]], requests: [{ ...w.requests[0], ack: { outcome: 'received', at: '2026-12-03T22:00:00Z' } }] };
+  assert.equal(busyStreams([taken], cfg).get(S2), 'W-699', 'a round acked but not yet recorded started still holds it (W-554)');
+});
