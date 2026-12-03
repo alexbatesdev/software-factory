@@ -929,7 +929,7 @@ export function applyEvent(work, e, ctx) {
         break;
       }
       if (e.review || e.deferred) {
-        const d = e.review ? { ref: `review ${e.review.by}`, review: e.review, text: `review by ${e.review.by} (${e.review.reviewer})` } : { ref: `deferred ${e.deferred}`, deferred: e.deferred, text: `deferred to ${e.deferred}` };
+        const d = e.review ? { ref: `review ${e.review.by}`, review: e.review, text: `review by ${e.review.by} (${e.review.reviewer})` } : { ref: `deferred ${e.deferred}`, deferred: e.deferred, text: `deferred to ${e.deferred}`, at: ctx.now };
         if (!w.externalDeps.some(x => x.text === d.text)) w.externalDeps = [...w.externalDeps, d];
         note(w, ctx, `Held: ${d.text}.`);
         break;

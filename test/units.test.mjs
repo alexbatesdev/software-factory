@@ -217,3 +217,33 @@ test('a record waiting for approval whose PR closed unmerged, with nothing runni
   assert.equal(s.state.work['W-1'].phase, 'cancelled');
   assert.match(s.state.work['W-1'].completion.withdrawn, /#7 was closed on GitHub without merging/);
 });
+
+test('a hold deferred to product with no review date of its own comes due for the factory lead two weeks after it was set (W-785: W-465, W-755)', async () => {
+  const { reviewsDue } = await import('../core/units.mjs');
+  const w = { id: 'W-755', phase: 'intake', externalDeps: [{ ref: 'deferred product', deferred: 'product', text: 'deferred to product', at: '2026-11-18T12:00:00Z' }] };
+  assert.deepEqual(reviewsDue({ [w.id]: w }, '2026-12-01T10:00:00Z', { lead: 'factory lead' }), [], 'inside two weeks');
+  assert.deepEqual(reviewsDue({ [w.id]: w }, '2026-12-03T10:00:00Z', { lead: 'factory lead' }), [{ id: 'W-755', by: '2026-12-02', reviewer: 'factory lead', deferred: 'product' }]);
+  const dated = { ...w, externalDeps: [...w.externalDeps, { review: { by: '2026-12-20', reviewer: 'local-head' } }] };
+  assert.deepEqual(reviewsDue({ [w.id]: dated }, '2026-12-03T10:00:00Z'), [], 'its own review date wins');
+});
+
+test('a park waiting only on a factory restart clears once the running server has the commits it names, or started after it (W-785)', async () => {
+  const { staleRestartParks } = await import('../core/units.mjs');
+  const park = (id, who, at = '2026-11-21T00:00:00Z') => ({ id, phase: 'ready', waitingOn: { who, what: 'Fixed.', at } });
+  const ws = Object.fromEntries([park('W-641', 'factory restart to load 6e30355'), park('W-783', 'next factory restart (loads edb8a69)'), park('W-651', 'factory restart'),
+    park('W-900', 'factory restart', '2026-12-04T00:00:00Z'), park('W-639', 'Alex: factory restart to load 499ae0c, then config.prThreadQuestions.enabled true'),
+    park('W-673', 'Alex restarts local-head fresh with --agent local-head (Main pane)'), park('W-678', 'factory server restart, and Alex runs ~/Code/plans/x.sh')].map(w => [w.id, w]));
+  const got = staleRestartParks(ws, { boot: '2026-12-03T22:18:55Z', known: x => ['6e30355', 'edb8a69', '499ae0c'].includes(x), live: x => x !== 'edb8a69' }).map(p => p.id);
+  assert.deepEqual(got, ['W-641', 'W-651'], 'not: a commit not yet live, a park newer than the server, or one that also waits on someone');
+});
+
+test('an active record whose PR closed unmerged gets one close-or-keep question for Alex (W-785: W-311 #8472)', async () => {
+  const { closedPrAsks } = await import('../core/units.mjs');
+  const pr = 'https://github.com/acme-org/app/pull/8472', w = { id: 'W-311', phase: 'intake', title: 'Old fix', links: { pr }, assignments: [] };
+  const [c] = closedPrAsks({ [w.id]: w }, new Map([[pr, { state: 'CLOSED' }]]));
+  assert.equal(c.kind, 'ask');
+  assert.match(c.payload.title, /W-311 .*#8472 was closed unmerged\. Close the record\?/);
+  assert.deepEqual(closedPrAsks({ [w.id]: w }, new Map([[pr, { state: 'CLOSED' }]]), { 'TB-1': { item: `closed-pr:${pr}` } }), [], 'asked once');
+  assert.deepEqual(closedPrAsks({ [w.id]: { ...w, phase: 'awaiting_human_approval' } }, new Map([[pr, { state: 'CLOSED' }]])), [], 'the approval wait withdraws instead (W-571)');
+  assert.deepEqual(closedPrAsks({ [w.id]: w }, new Map([[pr, { state: 'MERGED' }]])), []);
+});

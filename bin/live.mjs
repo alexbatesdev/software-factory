@@ -21,7 +21,7 @@ import { wakePlan } from '../core/wake.mjs';
 import { serverBehindNote, routeOf } from '../core/notifier.mjs';
 import { autoDispatchPlan, busyStreams, workersDown } from '../core/dispatch.mjs';
 import { scoutPlan } from '../core/scout.mjs';
-import { mergeCloses, holdReleases, closedPrWithdrawals, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
+import { mergeCloses, holdReleases, closedPrWithdrawals, closedPrAsks, staleRestartParks, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
 import { TERMINAL, trackOf, stranded, heldReviewed, waitsOnQuestion, observeHealth, skipNotes, REVIEW_CAP_FROM } from '../core/work.mjs';
 import { readPrLines, readPrHealth, readPrs, readMain, readCompare, readGrowth, readOpenPrFiles, readTeamPrs } from '../sources/github.mjs';
 import { duplicateCommands, unbuiltProposals, repoOf } from '../core/duplicates.mjs';
@@ -414,6 +414,7 @@ async function githubTick() {
     reviewTick();
     healTick();
     // W-571: a PR closed unmerged takes its record out of the approval wait; the factory lead hears.
+    for (const c of closedPrAsks(store.state.work, openPrs, store.state.questions)) try { store.append(c, by('factory (closed PR)')); log(`asked Alex about ${c.payload.work}: its PR closed unmerged`); } catch (e) { once(`closed PR ask ${c.payload.work}: ${e.message}`); }
     for (const x of closedPrWithdrawals(store.state.work, openPrs))
       try { store.append(x.cmd, { ...by('factory (closed PR)'), prState: { url: x.pr, state: 'CLOSED' } }); log(`withdrew ${x.work}: its PR closed unmerged`);
         apply([{ kind: 'message', payload: { to: LEAD, work: x.work, about: { closedPr: x.work }, text: `[software factory, automated, not Alex] ${x.work}: its PR ${x.pr} was closed on GitHub without merging, so the factory withdrew the record from the approval wait. Reopen it if the work still matters.` } }], 'factory'); }
@@ -478,10 +479,12 @@ async function mergeTick() {
 
 // A hold past its review date tells its reviewer once per date; the hold stays until someone triages it (W-317).
 function reviewTick() {
-  for (const d of reviewsDue(store.state.work, now())) {
+  for (const d of reviewsDue(store.state.work, now(), { lead: LEAD })) {
     const key = `${d.id}/${d.by}`;
     if (Object.values(store.state.messages).some(m => m.about?.reviewDue === key)) continue;
-    apply([{ kind: 'message', payload: { to: d.reviewer, work: d.id, about: { reviewDue: key }, text: `[software factory, automated, not Alex] ${d.id}'s hold was due for review on ${d.by}. Look again: re-triage it (ready, a new reviewBy, untilMerged/untilAnswered, deferredTo, or close). The board has not released it.` } }], 'factory (hold review)');
+    const text = `[software factory, automated, not Alex] ${d.id}'s hold ${d.deferred ? `(deferred to ${d.deferred}, with no review date of its own) has been held two weeks, to ${d.by}` : `was due for review on ${d.by}`}. Look again: re-triage it (ready, a new reviewBy, untilMerged/untilAnswered, deferredTo, or close). The board has not released it.`;
+    // W-785: the factory lead hears of every overdue hold too, so one its reviewer doesn't act on still gets acted on.
+    apply([...new Set([d.reviewer, LEAD])].map((to, i) => ({ kind: 'message', payload: { to, work: d.id, about: i ? { reviewDueLead: key } : { reviewDue: key }, text } })), 'factory (hold review)');
   }
 }
 
@@ -639,6 +642,19 @@ async function artifactTick(only) {
 
 // What each started run ran with: harness, config, factory version and the instruction files, kept by hash.
 const FACTORY_VERSION = await run('git', ['-C', ROOT, 'rev-parse', '--short', 'HEAD']).then(r => r.stdout.trim(), () => null);
+// W-785: a park waiting only on a restart clears once this server has what it waited for; the factory developer verifies and resolves.
+const BOOT_AT = new Date().toISOString();
+async function staleParkTick() {
+  if (DRY || !FACTORY_VERSION) return;
+  const git = (...a) => run('git', ['-C', ROOT, ...a]).then(() => true, () => false), shas = new Set();
+  for (const w of Object.values(store.state.work)) if (w.waitingOn?.who) for (const m of `${w.waitingOn.who} ${w.waitingOn.what || ''}`.matchAll(/\b[0-9a-f]{7,40}\b/g)) shas.add(m[0]);
+  const known = new Set(), live = new Set();
+  for (const sha of shas) if (await git('cat-file', '-e', `${sha}^{commit}`)) { known.add(sha); if (await git('merge-base', '--is-ancestor', sha, FACTORY_VERSION)) live.add(sha); }
+  const dev = Object.entries(config.roles || {}).find(([, r]) => r === DEVELOPER_ROLE)?.[0];
+  for (const p of staleRestartParks(store.state.work, { boot: BOOT_AT, known: x => known.has(x), live: x => live.has(x) }))
+    apply([{ kind: 'event', target: p.id, payload: { type: 'wait', clear: true, evidence: `The running factory (${FACTORY_VERSION}, up since ${BOOT_AT}) has what "${p.who}" waited for${p.shas.length ? ` (${p.shas.join(', ')})` : ''}.` } },
+      ...(dev ? [{ kind: 'message', payload: { to: dev, work: p.id, about: { staleRestartPark: `${p.id}/${FACTORY_VERSION}` }, text: `[software factory, automated, not Alex] ${p.id}: its restart park cleared (live in ${FACTORY_VERSION}). Verify it live and resolve it, or say what's still missing.` } }] : [])], 'factory (restart park)');
+}
 const INSTRUCTIONS = { 'stream-supervisor role': '~/Code/.claude/agents/stream-supervisor.md', 'definition of done': '~/Code/plans/standards/DEFINITION_OF_DONE.md',
   'internal review (claude)': '~/.claude/skills/internal-review/SKILL.md', 'internal review (codex)': '~/Code/plans/standards/internal-review-codex.md' };
 async function manifestTick() {
@@ -788,6 +804,7 @@ every(60000, duplicateTick);
 every(60000, manifestTick);
 if (BACKUP) every(BACKUP.everyMs, backupTick); else log('backups are off (config.backup.enabled is false)');
 every(60000, seatRestartTick);
+every(3600000, staleParkTick);
 // W-568: a heartbeat far past due means the Mac slept; its pooled connections are dead, so the server takes a fresh pool.
 let beatAt = Date.now();
 setInterval(() => {

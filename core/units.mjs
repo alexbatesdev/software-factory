@@ -87,9 +87,41 @@ export function watchedPrs(works, bySource) {
 }
 
 /** Review-dated holds whose date has passed (W-317): {id, by, reviewer}. The caller notifies; nothing here releases a hold. */
-export function reviewsDue(works, now) {
+export function reviewsDue(works, now, { lead = 'factory lead' } = {}) {
   const today = String(now).slice(0, 10);
-  return Object.values(works).filter(w => !TERMINAL.includes(w.phase)).flatMap(w => (w.externalDeps || []).filter(d => d.review && d.review.by < today).map(d => ({ id: w.id, by: d.review.by, reviewer: d.review.reviewer })));
+  // W-785: a deferred hold with no review date of its own is looked at again two weeks after it was set, by the factory lead.
+  const deferredDue = (w, d) => d.deferred && d.at && !(w.externalDeps || []).some(x => x.review) ? new Date(Date.parse(d.at) + 14 * 864e5).toISOString().slice(0, 10) : null;
+  return Object.values(works).filter(w => !TERMINAL.includes(w.phase)).flatMap(w => (w.externalDeps || []).flatMap(d =>
+    d.review && d.review.by < today ? [{ id: w.id, by: d.review.by, reviewer: d.review.reviewer }]
+      : deferredDue(w, d) && deferredDue(w, d) < today ? [{ id: w.id, by: deferredDue(w, d), reviewer: lead, deferred: d.deferred }] : []));
+}
+
+const SHA_IN = /\b[0-9a-f]{7,40}\b/g;
+/**
+ * W-785: a record parked only on a factory restart, once the running server has what it waited for: every factory commit
+ * it names is in the server's build, or (naming none) the park predates the server's start. A park that also waits on
+ * someone ("and Alex runs …", "then …") is left alone. known(sha) and live(sha) answer for the factory repo.
+ */
+export function staleRestartParks(works, { boot, known, live }) {
+  return Object.values(works).filter(w => !TERMINAL.includes(w.phase) && w.waitingOn?.who).flatMap(w => {
+    const who = String(w.waitingOn.who);
+    if (!/restart/i.test(who) || !/\b(factory|server)\b/i.test(who) || /\b(and|then|runs?|run|lifts?|decide|Alex:)\b/i.test(who.replace(/\(loads? [^)]*\)/gi, ''))) return [];
+    const shas = [...new Set([...`${who} ${w.waitingOn.what || ''}`.matchAll(SHA_IN)].map(m => m[0]))].filter(known);
+    const ok = shas.length ? shas.every(live) : !(who.match(SHA_IN)) && !!w.waitingOn.at && w.waitingOn.at < boot;
+    return ok ? [{ id: w.id, shas, who }] : [];
+  });
+}
+
+/** W-785: an active record whose PR closed unmerged, outside the approval wait (closedPrWithdrawals has that), gets one close-or-keep question. */
+export function closedPrAsks(works, prs, questions = {}) {
+  const asked = new Set(Object.values(questions).map(q => q.item).filter(Boolean));
+  return Object.values(works).filter(w => !TERMINAL.includes(w.phase) && !['awaiting_human_approval', 'ready_for_human'].includes(w.phase) && w.links?.pr
+    && prs.get(w.links.pr)?.state === 'CLOSED' && !asked.has(`closed-pr:${w.links.pr}`) && !(w.assignments || []).some(a => ['started', 'blocked'].includes(a.status)))
+    .map(w => ({ kind: 'ask', payload: { work: w.id, item: `closed-pr:${w.links.pr}`, promptedBy: `GitHub shows ${w.links.pr} closed without merging while ${w.id} is still ${w.phase}.`,
+      title: `${w.id} "${String(w.title || '').slice(0, 80)}": its PR #${w.links.pr.split('/pull/')[1]} was closed unmerged. Close the record?`,
+      options: [{ key: 'a', text: 'Close it: the work is no longer wanted' }, { key: 'b', text: 'Keep it: the work still matters (a new PR or a reopened one)' }], recommend: 'a',
+      why: 'A closed PR on an active record means the record no longer describes live work, or the work needs a new PR (W-785).',
+      wwbd: 'No passage settles whether work whose PR was closed is still wanted.' } }));
 }
 
 const HOUR = 3600000, ago = (now, t) => Date.parse(now) - Date.parse(t || 0);
