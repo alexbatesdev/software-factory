@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createWork, applyEvent, updateWork, gate, migrate, syncIntake, observeHead, unverifyHead, prReadyPreflight, observeHealth, stranded, trackOf, heldReviewed } from '../core/work.mjs';
+import { createWork, applyEvent, updateWork, gate, migrate, syncIntake, observeHead, unverifyHead, prReadyPreflight, observeHealth, stranded, trackOf, heldReviewed, waitsOnQuestion } from '../core/work.mjs';
 
 const T = '2026-10-26T15:00:00.000Z';
 const ctx = (over = {}) => ({ now: T, by: 'test', openQuestions: 0, ...over });
@@ -1017,4 +1017,13 @@ test('a record reviewed clean at its head and held only by its gate waits on the
   w = updateWork(w, { externalDeps: [] }, at(T));
   assert.equal(heldReviewed(w, { now: T }), false);
   assert.equal(w.phase, 'ready_for_human', 'the lifted hold moves it on by itself');
+});
+
+test("a stranded record waits on an open question only when every open finding is held on it (W-773: W-708 F48/F49 vs TB-310)", () => {
+  const f = (id, heldOn) => ({ id, status: 'open', ...(heldOn ? { heldOn } : {}) });
+  const ctx = { openQuestions: 1, openQuestionIds: ['TB-310'] };
+  assert.equal(waitsOnQuestion({ findings: [f('F47', 'TB-310'), f('F48'), f('F49')] }, ctx), false);
+  assert.equal(waitsOnQuestion({ findings: [f('F47', 'TB-310')] }, ctx), true);
+  assert.equal(waitsOnQuestion({ findings: [] }, ctx), true, 'with nothing to fix it still waits on the answer');
+  assert.equal(waitsOnQuestion({ findings: [f('F48')] }, { openQuestions: 0, openQuestionIds: [] }), false);
 });

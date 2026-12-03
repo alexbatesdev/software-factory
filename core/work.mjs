@@ -1140,6 +1140,8 @@ const FEEDBACK_ANY_HEAD_FROM = '2026-11-09T20:00:00.000Z';
 const HEAL_WAIVER_FROM = '2026-11-06T21:18:00.000Z';
 const DECLINE_SETTLES_FROM = '2026-11-06T20:38:00.000Z';
 /** Open findings that wait on a question still open on the record (W-657). */
+/** W-773: a stranded record waits on an open question only when no open finding can be worked without its answer (W-657's rule). */
+export const waitsOnQuestion = (w, ctx) => !!ctx.openQuestions && !w.findings.some(f => f.status === 'open' && !heldFindings(w, ctx).includes(f));
 const heldFindings = (w, ctx) => w.findings.filter(f => f.status === 'open' && f.heldOn && (ctx.openQuestionIds || []).includes(f.heldOn));
 /** Fixes with nothing pending strands a record: queue the request unless one is already open for this head. */
 function requestFixes(w, ctx) {
