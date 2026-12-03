@@ -456,7 +456,8 @@ test("local-head's tools offer every board action, each with a field for Alex's 
   const tools = toolsFor('local-head');
   assert.ok(tools.some(t => t.name === 'cancel') && tools.some(t => t.name === 'resolve_thread'));
   assert.ok(tools.filter(t => !['inbox', 'read', 'questions', 'checkpoints', 'deliverables'].includes(t.name)).every(t => t.inputSchema.properties.alexAsked), 'every action tool takes alexAsked');
-  assert.ok(!toolsFor('factory-lead').some(t => t.inputSchema.properties.alexAsked), 'only local-head speaks for Alex');
+  // drop carries Alex's verbatim words from any seat that holds it (W-771); no other factory-lead tool speaks for him.
+  assert.ok(!toolsFor('factory-lead').some(t => t.name !== 'drop' && t.inputSchema.properties.alexAsked), 'only local-head speaks for Alex');
 });
 
 test("a discovery citing a file that isn't on origin/main is the PR's own code: it is filed inScope, not split out as new work (W-509: W-507, W-508)", async () => {

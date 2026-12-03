@@ -7,8 +7,8 @@ export const LEAD_ROLE = 'factory-lead', DEVELOPER_ROLE = 'factory-developer';
 export const ROLES = {
   'local-head': ['read', 'ack', 'answer', 'ask', 'create', 'assign', 'set_owner', 'progress', 'approve_pr', 'deliver', 'archive_deliverable'],
   'questions-router': ['read', 'ack', 'route', 'create', 'set_owner'],
-  'stream-supervisor': ['read', 'ack', 'assign', 'progress', 'done', 'review', 'await_approval', 'ask', 'cancel', 'resolve_thread', 'settle_finding', 'propose_task', 'request_aws', 'deliver', 'archive_deliverable'],
-  'factory-lead': ['read', 'ack', 'create', 'set_owner', 'assign', 'progress', 'message', 'triage', 'ask', 'verify', 'cancel', 'propose_task', 'deliver', 'archive_deliverable'],
+  'stream-supervisor': ['read', 'ack', 'assign', 'progress', 'done', 'review', 'await_approval', 'ask', 'cancel', 'resolve_thread', 'settle_finding', 'propose_task', 'request_aws', 'deliver', 'archive_deliverable', 'drop'],
+  'factory-lead': ['read', 'ack', 'create', 'set_owner', 'assign', 'progress', 'message', 'triage', 'ask', 'verify', 'cancel', 'propose_task', 'deliver', 'archive_deliverable', 'drop'],
   'factory-developer': ACTIONS,
   'trusted-reviewer': [], // PR review carve-out (Alex, 11-06): trusted reviews run off the board
   // A stream's sbx worker, on the sandbox port only. Its instructions come in its brief, not a role file.
