@@ -161,7 +161,7 @@ import { scoutPlan, sentryCited } from '../core/scout.mjs';
 const SC = { maxProposals: 3, gapHours: 6, maxUntriaged: 5, projects: ['web', 'app-eu'] };
 const scfg = { ...cfg, scout: SC };
 const NOW = '2026-11-09T12:00:00.000Z';
-const scout = (id, over = {}) => w(id, { kind: 'scout', phase: 'done', completion: { at: '2026-11-09T05:00:00.000Z' }, ...over });
+const scout = (id, over = {}) => w(id, { kind: 'scout', phase: 'done', completion: { at: '2026-11-09T05:00:00.000Z' }, assignments: [{ id: 'R1', status: 'done' }], ...over });
 
 test('an idle stream with nothing to dispatch gets a Sentry scout that skips issues the board already cites', () => {
   const works = [w('W-1', { phase: 'implementation' }), loose('W-2', { owner: null, phase: 'done', links: { sentry: 'https://acmeapp.sentry.io/issues/6012345678/' }, updates: [{ text: 'Seen as APP-EU-2K4 too' }] })];
@@ -194,6 +194,13 @@ test('a scout no stream started within 6 h is withdrawn so a fresh one can run; 
   assert.equal(scoutPlan([fresh], autoDispatchPlan([fresh], scfg), scfg, NOW).expire, undefined);
   const started = { ...stale, phase: 'implementation', assignments: [{ id: 'R1', status: 'started' }] };
   assert.equal(scoutPlan([started], autoDispatchPlan([started], scfg), scfg, NOW).expire, undefined);
+});
+
+test('a scout dropped or expired before any stream started it starts no gap: the next scout can run at once (W-786: W-664 dropped 23:33Z)', () => {
+  const none = works => scoutPlan(works, autoDispatchPlan(works, scfg), scfg, NOW).to;
+  const dropped = scout('W-1', { phase: 'cancelled', completion: { at: '2026-11-09T11:59:00.000Z' }, assignments: [] });
+  assert.equal(none([dropped]), S1);
+  assert.equal(none([{ ...dropped, assignments: [{ id: 'R1', status: 'done' }] }]), undefined, 'a scout that ran still spaces the next');
 });
 
 test('a host stream never scouts: scout work is app', () => {
