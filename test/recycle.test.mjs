@@ -232,6 +232,14 @@ test("a quit command left sitting in Codex's input box is submitted again, so th
   assert.equal(exitChoice('Background work is running\n  1. Exit and stop tasks\n', '/exit'), '1', 'the dialog answer still wins');
 });
 
+test("a Codex that dropped the quit while booting reads as idle at its prompt, so the quit is typed again (W-652: recycle of sbx: stream-2, 12-03 20:41Z)", async () => {
+  const { idlePrompt } = await import('../hosts/sbx.mjs');
+  assert.equal(idlePrompt('>_ OpenAI Codex (v0.166.0)\n\n› Ask Codex to do anything\n\n  GPT-6-Sol medium · ~/built-rails-a\n'), true);
+  assert.equal(idlePrompt('• Final report.\n\n› \n'), true, 'an empty box');
+  assert.equal(idlePrompt('› /quit\n'), false, 'the quit still sitting there is the Enter case');
+  assert.equal(idlePrompt('• Working (12s • esc to interrupt)\n'), false, 'a busy agent');
+});
+
 test("a sandbox's baseline puts the worker's skills in its skills dir (W-444: after the 02:44Z recycle sbx: stream-1 had no internal-review)", async () => {
   const { installSkills } = await import('../hosts/sbx.mjs');
   const wrote = {};

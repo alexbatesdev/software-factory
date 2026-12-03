@@ -311,6 +311,9 @@ export function exitChoice(screen, quit) {
   return quit && String(screen).split('\n').some(l => /^\s*[›❯>]\s*(\S.*)$/.exec(l)?.[1].trim() === quit) ? 'enter' : null;
 }
 
+/** An agent idle at an empty prompt (Codex shows its placeholder there): a quit typed while it was still booting was dropped (W-652). Pure. */
+export const idlePrompt = screen => String(screen).split('\n').some(l => /^\s*[›❯>]\s*(Ask Codex to do anything)?\s*$/.test(l));
+
 let lastScreen = '';
 /** What a pane that wouldn't quit showed, for the failure notice (W-652). */
 export const stuckScreen = screen => String(screen).split('\n').map(l => l.trim()).filter(Boolean).slice(-6).join(' / ').slice(0, 400);
@@ -325,8 +328,8 @@ async function exitAgent(worker) {
     const screen = (await herdr('pane', 'read', worker.ref, '--source', 'visible').catch(() => ({ stdout: '' }))).stdout;
     const key = exitChoice(screen, quit);
     if (key) await herdr('pane', 'send-keys', worker.ref, key);
-    // The dialog ate the quit, so it is typed again once the prompt is back.
-    if (key && /Approaching rate limits/.test(screen)) { await pause(1000); await herdr('pane', 'send-text', worker.ref, quit); await pause(500); await herdr('pane', 'send-keys', worker.ref, 'enter'); }
+    // A dialog, or a still-booting agent, ate the quit, so it is typed again once the prompt is back.
+    if ((key && /Approaching rate limits/.test(screen)) || (!key && i % 4 === 3 && idlePrompt(screen))) { await pause(1000); await herdr('pane', 'send-text', worker.ref, quit); await pause(500); await herdr('pane', 'send-keys', worker.ref, 'enter'); }
   }
   if (await atShell(worker)) return true;
   lastScreen = (await herdr('pane', 'read', worker.ref, '--source', 'visible').catch(() => ({ stdout: '' }))).stdout;
