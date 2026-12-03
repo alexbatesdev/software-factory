@@ -246,8 +246,12 @@ const BUILT_RAILS = join(homedir(), 'Code/repos/built-rails-a');
 const loadMcp = (name, sandbox) => run('sbx', ['mcp', 'load', name, '--sandbox', sandbox], { timeout: 60000 });
 // The image compiles Ruby (MISE_RUBY_COMPILE=true), but a sandbox can't reach ruby-lang.org; a prebuilt one comes from GitHub (W-448).
 // Main's pin too: the checkout may be on an older branch than the one a worker builds on (W-451).
-export const pinnedToolsCommand = `cd '${BUILT_RAILS}' && MISE_RUBY_COMPILE=false mise install && MISE_RUBY_COMPILE=false mise install "ruby@$(git show origin/main:.ruby-version)"`;
-const pinnedTools = sandbox => run('sbx', ['exec', sandbox, 'bash', '-lc', pinnedToolsCommand], { timeout: 900000 });
+// W-781: a fresh VM clone's origin/main can predate the bump (stream-2, 12-03: it read 3.4.12), so the host's main pin is installed too.
+export const pinnedToolsFor = hostMain => `cd '${BUILT_RAILS}' && MISE_RUBY_COMPILE=false mise install && MISE_RUBY_COMPILE=false mise install "ruby@$(git show origin/main:.ruby-version)"`
+  + (/^\d+\.\d+\.\d+$/.test(hostMain || '') ? ` && MISE_RUBY_COMPILE=false mise install ruby@${hostMain}` : '');
+export const pinnedToolsCommand = pinnedToolsFor(null);
+const hostMainRuby = () => run('git', ['-C', BUILT_RAILS, 'show', 'origin/main:.ruby-version'], { timeout: 30000 }).then(r => r.stdout.trim(), () => null);
+const pinnedTools = async sandbox => run('sbx', ['exec', sandbox, 'bash', '-lc', pinnedToolsFor(await hostMainRuby())], { timeout: 900000 });
 const gemSecrets = sandbox => run(join(BUILT_RAILS, 'bin/sbx-secrets'), [sandbox], { cwd: BUILT_RAILS, timeout: 120000 });
 
 /** The worker's way onto the board: the factory's sandbox port, with this sandbox's name and token (sbx-workers-on-the-board). */

@@ -250,6 +250,13 @@ test("a recreated sandbox gets the checkout's pinned Ruby as a prebuilt download
   assert.match(pinnedToolsCommand, /MISE_RUBY_COMPILE=false mise install "ruby@\$\(git show origin\/main:\.ruby-version\)"/);
 });
 
+test("a recreated sandbox also gets the Ruby the host's origin/main pins, since the VM clone's origin/main can predate the bump (W-781: stream-2 got 3.4.12, main pins 3.4.13)", async () => {
+  const { pinnedToolsFor } = await import('../hosts/sbx.mjs');
+  assert.match(pinnedToolsFor('3.4.13'), /&& MISE_RUBY_COMPILE=false mise install ruby@3\.4\.13$/);
+  assert.doesNotMatch(pinnedToolsFor('3.4.13; rm -rf ~'), /rm -rf/, 'only a plain version reaches the shell');
+  assert.doesNotMatch(pinnedToolsFor(null), /ruby@3/);
+});
+
 test("a finished record's leftover worktree doesn't block a recycle; it is dropped with the sandbox and named (W-493: w439-r5)", async () => {
   const { releaseFinished } = await import('../core/recycle.mjs');
   const works = { 'W-439': { id: 'W-439', phase: 'cancelled' }, 'W-440': { id: 'W-440', phase: 'fixes' } };
