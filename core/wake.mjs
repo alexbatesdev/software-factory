@@ -29,4 +29,6 @@ export function unsentInput(screen) {
 }
 
 /** W-798: whether a wake waits for Alex's unsent text: yes while it is there, until it has waited maxMs. Pure. */
+/** Seats whose wakes wait while Alex has unsent text in their box (W-798); local-head by default. */
+export const waitsForInput = (config, seat) => (config.notify?.waitForInput ?? ['local-head']).includes(seat);
 export const holdForInput = (screen, waitedMs, maxMs = 15 * 60000) => !!unsentInput(screen) && waitedMs < maxMs;

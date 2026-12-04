@@ -43,3 +43,17 @@ test('a wake into a pane holding unsent text waits, and goes through once the bo
   assert.equal(holdForInput(pane('❯ '), 30000), false);
   assert.equal(holdForInput(pane('❯ half a sentence'), 15 * 60000), false, 'a box stuck with text cannot hold notices forever');
 });
+
+test("a peer's message to local-head goes through the factory's wake, which waits while Alex is typing there (W-806)", async () => {
+  const { refusal } = await import('../core/capabilities.mjs');
+  const { wakePlan, waitsForInput, holdForInput } = await import('../core/wake.mjs');
+  for (const role of ['stream-supervisor', 'questions-router', 'agent-unblocker', 'factory-lead', 'factory-developer'])
+    assert.equal(refusal(role, 'message', { to: 'local-head', text: 'x' }), null, `${role} reaches local-head through the factory`);
+  assert.match(refusal('stream-supervisor', 'message', { to: 'sup: stream-2', text: 'x' }), /only local-head/);
+  const state = { messages: { 'M-1': { id: 'M-1', to: 'local-head', from: 'sup: host', text: 'W-725 ETA' } } };
+  assert.deepEqual(wakePlan(state, {}, 0).map(w => w.seat), ['local-head']);
+  assert.equal(waitsForInput({}, 'local-head'), true);
+  const rule = '─'.repeat(70), pane = box => `${rule}\n${box}\n${rule}\n  status`;
+  assert.equal(holdForInput(pane('❯ Alex mid-sentence'), 1000), true, 'waits while Alex types');
+  assert.equal(holdForInput(pane('❯ '), 1000), false, 'then arrives');
+});

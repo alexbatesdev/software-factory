@@ -17,7 +17,7 @@ import { projectPrs, projectTasks, headCommands, ancestryWanted, healthCommands,
 import { sourceCommands, sourceIndex } from '../core/correlate.mjs';
 import { parseAcs } from '../core/derive.mjs';
 import { inboxCommands, expiredMessages, restartCommands } from '../core/inbox.mjs';
-import { wakePlan } from '../core/wake.mjs';
+import { wakePlan, waitsForInput } from '../core/wake.mjs';
 import { serverBehindNote, routeOf, openRounds } from '../core/notifier.mjs';
 import { autoDispatchPlan, busyStreams, workersDown, resumeTold } from '../core/dispatch.mjs';
 import { scoutPlan } from '../core/scout.mjs';
@@ -219,7 +219,7 @@ async function inboxTick() {
   for (const c of plan.cmds) { store.append(c, by('factory')); log(`message -> ${c.payload.to}: ${JSON.stringify(c.payload.about)}`); }
   const sessions = Object.fromEntries([...(fleet?.others || []), ...(fleet?.units || []).flatMap(u => [u.supervisor, u.worker].filter(Boolean))].map(a => [a.label, a.session]));
   for (const w of wakePlan(store.state, woken, Date.now(), config.notify?.reminderMs, sessions)) {
-    const r = await wake({ ...w, agent: seatAgent(config, w.seat), waitForInput: (config.notify?.waitForInput ?? ['local-head']).includes(w.seat) }).catch(e => ({ ok: false, reason: e.message }));
+    const r = await wake({ ...w, agent: seatAgent(config, w.seat), waitForInput: waitsForInput(config, w.seat) }).catch(e => ({ ok: false, reason: e.message }));
     if (r.ok) { woken[w.seat] = { at: Date.now(), ids: w.ids, reminded: w.reminder, session: r.session }; log(`woke ${w.seat}${w.reminder ? ' (reminder)' : ''}`); }
     else if (!/ is (working|blocked|unknown|not interactive-ready|holding unsent input)/.test(r.reason || '')) once(`wake ${w.seat} refused: ${r.reason}`); // a busy seat retries quietly; anything else is named (W-565)
   }
