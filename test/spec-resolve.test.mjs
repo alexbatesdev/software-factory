@@ -178,3 +178,41 @@ test('a record with no Teamwork task of its own is placed by the tasks its PR bo
   assert.equal(resolveSpec(agent, read()).status, 'no spec', 'no PR body read: still no spec');
   assert.deepEqual(resolveSpec(W('111'), { ...read(), prTasks: () => ['201'] }).tasks, ['111'], 'a record\'s own task wins over its PR body');
 });
+
+// W-822 (Alex 12-04): the factory's planning PR merges at code-complete, so its plan and test plans gate from the open PR's branch.
+test("an open planning PR's branch supplies the factory plan, decision log and test plans; spec and README stay main's", async () => {
+  const { readPlanning } = await import('../sources/planning.mjs');
+  const main = { 'projects/p/README.md': '# P\n', 'projects/p/spec.md': '## Requirements\n| REQ-001 | One. | |\n' };
+  const branch = { ...main, 'projects/p/spec.md': '## Requirements\n| REQ-009 | Branch edit. | |\n', 'projects/p/factory/implementation-plan.md': '# Plan\n', 'projects/p/test-plans/111-x.md': 'Covers REQ-001.\n' };
+  const ls = fs => Object.keys(fs).map(f => `100644 blob ${f.length}\t${f}`).join('\n');
+  const calls = [];
+  const run = async (_, args) => {
+    const a = args.slice(2); calls.push(a.join(' '));
+    if (a[0] === 'fetch') return { stdout: '' };
+    if (a[0] === 'rev-parse') return { stdout: a[1] === 'origin/main' ? 'c0ffee\n' : 'beef01\n' };
+    if (a[0] === 'ls-tree' && a.includes('projects/')) return { stdout: 'projects/p\n' };
+    if (a[0] === 'ls-tree' && a[1] === '-r') return { stdout: ls(a[2] === 'c0ffee' ? main : branch) };
+    if (a[0] === 'show') { const [ref, f] = a[1].split(':'); const fs = ref === 'c0ffee' ? main : branch; if (f in fs) return { stdout: fs[f] }; throw new Error(`no ${a[1]}`); }
+    throw new Error(`unexpected ${a.join(' ')}`);
+  };
+  const [p] = await readPlanning('/x', run, { p: 'alex/factory/p-plan' });
+  assert.deepEqual([p.factoryPlan, p.testPlans, p.planBranch, p.planCommit], [true, ['111'], 'alex/factory/p-plan', 'beef01']);
+  assert.deepEqual(Object.keys(p.spec.reqs), ['REQ-001'], "the spec is main's, never the branch's");
+  assert.ok(calls.includes('fetch -q origin alex/factory/p-plan'));
+  const [m] = await readPlanning('/x', run);
+  assert.deepEqual([m.factoryPlan, m.testPlans, m.planBranch], [false, [], undefined], 'without an open planning PR only main counts');
+});
+
+test("a project's open planning record names the branch its plan is read from; a merged or dropped one doesn't", async () => {
+  const { planBranches } = await import('../core/projects.mjs');
+  const rec = (id, phase, slug) => ({ id, phase, source: { type: 'agent', key: `project:${slug}` }, links: { branch: `alex/factory/${slug}-plan` } });
+  assert.deepEqual(planBranches({ a: rec('W-768', 'awaiting_human_approval', 'tt'), b: rec('W-512', 'done', 'ped'), c: rec('W-9', 'cancelled', 'x'), d: { id: 'W-1', phase: 'queued', links: { branch: 'b' } } }), { tt: 'alex/factory/tt-plan' });
+});
+
+test("a project task's brief names the open planning PR's branch and has the worker log its decisions there, never on main", async () => {
+  const { projectNote } = await import('../core/projects.mjs');
+  const n = projectNote({ slug: 'p', planBranch: 'alex/factory/p-plan' }, { testPlanPath: 'projects/p/test-plans/111-x.md' }, { status: 'resolved', reqs: {}, commit: 'c0ffee1' });
+  assert.match(n, /\(project-planning branch alex\/factory\/p-plan, the open planning PR\)/);
+  assert.match(n, /append each decision it makes and why, and any other audit artifact, to projects\/p\/factory\/ on alex\/factory\/p-plan \(commit and push there, never main\)/);
+  assert.match(projectNote({ slug: 'p', planBranch: null }, {}, { status: 'resolved', reqs: {}, commit: 'c' }), /\(project-planning origin\/main\)/);
+});

@@ -91,8 +91,8 @@ test("a decision keeps its full text, so a gate can see which REQ or task it men
 // Phase C (Alex 11-16): one planning job per project the factory is about to work, on the host stream, through a PR Alex merges.
 const C = (over = {}, worksOver = works) => buildProjects({ planning: [{ ...planning[0], reqs: 12, testPlanReqs: { 111: [], 112: [] }, decisions: [], factoryPlan: false, factoryDecisions: [], ...over }], trees: { 100: TREE.map(n => ({ ...n, assignees: n.id === '112' ? ['Alex Bates'] : ['Casey Example'] })) }, works: worksOver, prs }).projects[0];
 
-test('a leaf also waits for the project\'s factory plan on main, and open factory decisions hold it like the team\'s', () => {
-  assert.match(leaf(C(), '112').gate.reasons.join(), /no factory implementation plan on project-planning main \(projects\/2026-10-position-end-date\/factory\/implementation-plan\.md\)/);
+test('a leaf also waits for the project\'s factory plan, on main or its open planning PR, and open factory decisions hold it like the team\'s', () => {
+  assert.match(leaf(C(), '112').gate.reasons.join(), /no factory implementation plan on project-planning main or the project's open planning PR \(projects\/2026-10-position-end-date\/factory\/implementation-plan\.md\)/);
   assert.deepEqual(leaf(C({ factoryPlan: true }), '112').gate, { ready: true, reasons: [] });
   const held = leaf(C({ factoryPlan: true, factoryDecisions: [{ id: 'FD-002', title: 'Bulk edit limit', text: 'needs: Casey\nrefs: 112' }] }), '112');
   assert.deepEqual(held.gate.reasons, ['open decision FD-002 (Bulk edit limit) names task 112']);

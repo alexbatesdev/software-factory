@@ -12,7 +12,7 @@ export function leafGate(pl, taskId) {
   if (!pl.reqs) reasons.push(`the project's spec.md has no requirements (REQ IDs)`);
   if (!(pl.testPlans || []).includes(taskId)) reasons.push(`no test plan for task ${taskId} in projects/${pl.slug}/test-plans/`);
   // Phase C: the factory's own plan, merged by Alex, comes before any task starts; its open questions hold like the team's.
-  if (!pl.factoryPlan) reasons.push(`no factory implementation plan on project-planning main (projects/${pl.slug}/factory/implementation-plan.md)`);
+  if (!pl.factoryPlan) reasons.push(`no factory implementation plan on project-planning main or the project's open planning PR (projects/${pl.slug}/factory/implementation-plan.md)`);
   for (const d of [...(pl.decisions || []), ...(pl.factoryDecisions || [])]) {
     const req = reqs.find(r => new RegExp(`\\b${r}\\b`).test(d.text || ''));
     if (req) reasons.push(`open decision ${d.id} (${d.title}) covers ${req}`);
@@ -53,7 +53,7 @@ export function buildProjects({ planning, trees, works, prs, teamPrs = [], me = 
     } };
     if (tree) walk(root, []);
     const out = { slug: pl.slug, title: pl.readme.title, stage: pl.readme.stage, status: pl.readme.status, owner: pl.readme.owner, teamworkTask: root,
-      reqs: pl.reqs, openDecisions: pl.openDecisions, decisions: (pl.decisions || []).map(d => ({ id: d.id, title: d.title })), treeRead: !!tree, factoryPlan: !!pl.factoryPlan,
+      reqs: pl.reqs, openDecisions: pl.openDecisions, planBranch: pl.planBranch || null, decisions: (pl.decisions || []).map(d => ({ id: d.id, title: d.title })), treeRead: !!tree, factoryPlan: !!pl.factoryPlan,
       developers: [...new Set((tree || []).filter(n => !kids.has(n.id)).flatMap(n => n.assignees || []))], leaves, progress: { done: leaves.filter(l => l.state === 'done').length, total: leaves.length } };
     // Alex's project (11-19, the page's "just mine"): his PR on a task, a factory record on one, or he owns it or is assigned.
     const devs = new Set((tree || []).flatMap(n => n.assignees || []));
@@ -69,6 +69,10 @@ export function buildProjects({ planning, trees, works, prs, teamPrs = [], me = 
 export const PLANNING_REPO = 'project-planning';
 const NOT_BUILT = ['proposed', 'intake', 'clarification', 'ready', 'queued'];
 const keyOf = p => `project:${p.slug}`;
+
+/** W-822: each project's open factory planning PR branch, from its planning record; the plan is read there until it merges. */
+export const planBranches = works => Object.fromEntries(Object.values(works).filter(w => /^project:/.test(w.source?.key || '') && w.links?.branch && !['done', 'cancelled'].includes(w.phase))
+  .map(w => [w.source.key.slice('project:'.length), w.links.branch]));
 
 /** One create per project the factory is about to work (one of its tasks has a record not built yet) with no plan on main and no open planning job. */
 export function triageCreates(projects, works, cfg = {}) {
@@ -225,7 +229,9 @@ export function specFollowUps(state, read, { slugs = [] } = {}) {
 
 /** A project task's dispatch note: the plan and test plan to build to, and the requirements its job is pinned against. */
 export function projectNote(p, leaf, r) {
-  const base = `Project ${p.slug}: build to projects/${p.slug}/factory/implementation-plan.md${leaf.testPlanPath ? ` and test against ${leaf.testPlanPath}` : ''} (project-planning origin/main); put both paths in the brief.`;
+  const where = p.planBranch ? `project-planning branch ${p.planBranch}, the open planning PR` : 'project-planning origin/main';
+  const log = p.planBranch ? ` Have the worker append each decision it makes and why, and any other audit artifact, to projects/${p.slug}/factory/ on ${p.planBranch} (commit and push there, never main).` : '';
+  const base = `Project ${p.slug}: build to projects/${p.slug}/factory/implementation-plan.md${leaf.testPlanPath ? ` and test against ${leaf.testPlanPath}` : ''} (${where}); put both paths in the brief.${log}`;
   if (r?.status !== 'resolved') return `${base} Spec: ${r?.status || 'unknown'}${r?.reason ? ` (${r.reason})` : ''}: build from the task and ask your supervisor before guessing at requirements.`;
   const ids = Object.entries(r.reqs || {}), live = ids.filter(([, x]) => !x.removed).map(([id]) => id), gone = ids.filter(([, x]) => x.removed).map(([id]) => id);
   return `${base} Requirements: ${live.join(', ') || 'none named by the test plan'} (projects/${p.slug}/spec.md at ${String(r.commit).slice(0, 7)}).${gone.length ? ` ${gone.join(', ')} ${gone.length > 1 ? 'were' : 'was'} removed from the spec: don't build ${gone.length > 1 ? 'them' : 'it'}.` : ''}`;
