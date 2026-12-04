@@ -447,8 +447,8 @@ async function githubTick() {
   } catch (e) { log(`github: ${e.message}`); }
 }
 
-// W-426 (Alex, 11-11): re-request a non-approving reviewer once their threads are resolved and the head moved, once
-// per round. Off by default: with config.rerequest.enabled false it only logs who it would ask.
+// W-426 (Alex, 11-11): re-request a non-approving reviewer once the author answered them and the head moved, once
+// per round, 2 hours after their review at the earliest and 3 per tick (W-816). Off by default: with config.rerequest.enabled false it only logs who it would ask.
 async function rerequestTick() {
   const s = store.state, urls = [...new Set(Object.values(s.work).filter(w => w.links?.pr && !TERMINAL.includes(w.phase) && trackOf(w, skipped()) !== 'excluded').map(w => w.links.pr))]
     .filter(u => openPrs.get(u)?.state === 'OPEN');
@@ -457,7 +457,7 @@ async function rerequestTick() {
   for (let i = 0; i < urls.length; i += 8)
     for (const p of await Promise.all(urls.slice(i, i + 8).map(u => reviewState(u).catch(e => { once(`review state ${u}: ${e.message}`); return null; }))))
       if (p?.open && p.author === config.githubLogin) prs.push(p);
-  for (const r of rerequestPlan(s.work, prs, { maxAgeMs: (config.rerequest?.maxAgeDays ?? 7) * 86400000 })) {
+  for (const r of rerequestPlan(s.work, prs, { maxAgeMs: (config.rerequest?.maxAgeDays ?? 7) * 86400000, coolMs: (config.rerequest?.cooldownHours ?? 2) * 3600000, limit: config.rerequest?.perTick ?? 3 })) {
     if (!config.rerequest?.enabled || DRY) { once(`re-request (off): would re-request ${r.reviewer} on ${r.pr} (${r.work}, ${r.state} at ${r.reviewAt})`); continue; }
     const ok = await requestReview(r.pr, r.reviewer).catch(e => { log(`re-request ${r.reviewer} on ${r.pr}: ${e.message}`); return false; });
     if (ok) apply([{ kind: 'event', target: r.work, payload: { type: 'reviewer_rerequested', reviewer: r.reviewer, reviewAt: r.reviewAt, head: r.head, state: r.state } }], 'factory (re-request)');

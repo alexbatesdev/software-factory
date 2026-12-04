@@ -9,14 +9,15 @@ const rec = (extra = {}) => ({ 'W-1': { id: 'W-1', phase: 'awaiting_human_approv
 const review = (by, state, at, commit = 'aaa') => ({ by, state, at, commit, bot: /\[bot\]$|-bot$|^chatgpt-codex-connector$/.test(by) });
 const pr = (over = {}) => ({ url: PR, head: 'bbb', isDraft: false, reviews: [], threads: [], requested: [], ...over });
 
-test('a reviewer who asked for changes is re-requested once their threads are resolved and the head moved', () => {
-  const p = pr({ reviews: [review('reviewer-sam', 'CHANGES_REQUESTED', '2026-11-11T10:00:00Z')], threads: [{ by: 'reviewer-sam', resolved: true }, { by: 'reviewer-cb', resolved: false }] });
+test('a reviewer who asked for changes is re-requested once the author answered their threads and the head moved', () => {
+  const p = pr({ author: 'alex', reviews: [review('reviewer-sam', 'CHANGES_REQUESTED', '2026-11-11T10:00:00Z')], threads: [{ by: 'reviewer-sam', resolved: false, lastBy: 'alex' }, { by: 'reviewer-cb', resolved: false, lastBy: 'reviewer-cb' }] });
   assert.deepEqual(rerequestPlan(rec(), [p]), [{ work: 'W-1', pr: PR, reviewer: 'reviewer-sam', head: 'bbb', reviewAt: '2026-11-11T10:00:00Z', state: 'CHANGES_REQUESTED' }]);
 });
 
-test('not while one of their threads is open, nor on the head they reviewed, nor on a draft', () => {
+test('not while one of their threads has no answer from the author, nor on the head they reviewed, nor on a draft', () => {
   const r = [review('reviewer-sam', 'COMMENTED', '2026-11-11T10:00:00Z')];
-  assert.deepEqual(rerequestPlan(rec(), [pr({ reviews: r, threads: [{ by: 'reviewer-sam', resolved: false }] })]), []);
+  assert.deepEqual(rerequestPlan(rec(), [pr({ author: 'alex', reviews: r, threads: [{ by: 'reviewer-sam', resolved: false, lastBy: 'reviewer-sam' }] })]), []);
+  assert.deepEqual(rerequestPlan(rec(), [pr({ author: 'alex', reviews: r, threads: [{ by: 'reviewer-sam', resolved: false, lastBy: null }] })]), [], 'an unread last reply counts as theirs');
   assert.deepEqual(rerequestPlan(rec(), [pr({ reviews: r, head: 'aaa' })]), [], 'nothing changed since their review');
   assert.deepEqual(rerequestPlan(rec(), [pr({ reviews: r, isDraft: true })]), []);
 });
@@ -73,4 +74,24 @@ test("never while the reviewer has a PR comment newer than the author's last one
   assert.deepEqual(rerequestPlan(rec(), [pr({ author: 'alex', reviews: r, comments: [{ by: 'alex', at: '2026-11-16T21:00:00Z' }, { by: 'reviewer-bc', at: '2026-11-16T22:00:00Z' }] })]), []);
   assert.deepEqual(rerequestPlan(rec(), [pr({ author: 'alex', reviews: r, threads: [{ by: 'reviewer-bc', resolved: true, lastBy: 'reviewer-bc' }] })]), [], 'resolved without a reply is not answered');
   assert.equal(rerequestPlan(rec(), [pr({ author: 'alex', reviews: r, threads: [{ by: 'reviewer-bc', resolved: true, lastBy: 'alex' }] })]).length, 1);
+});
+
+// W-816 (Alex, 12-04): Benny's complaints on #8283 and #8876 followed re-requests 9 and 31 minutes after his review.
+test('not until 2 hours after their latest review', () => {
+  const p = pr({ reviews: [review('reviewer-bc', 'CHANGES_REQUESTED', '2026-12-04T10:00:00Z')] });
+  const at = t => rerequestPlan(rec(), [p], { now: Date.parse(t), coolMs: 2 * 3600000 }).length;
+  assert.equal(at('2026-12-04T10:31:00Z'), 0);
+  assert.equal(at('2026-12-04T11:59:00Z'), 0);
+  assert.equal(at('2026-12-04T12:00:00Z'), 1);
+});
+
+test('an open thread the author answered no longer blocks: open threads never block merges (Alex, 12-04)', () => {
+  const p = pr({ author: 'alex', reviews: [review('reviewer-bc', 'CHANGES_REQUESTED', '2026-12-04T10:00:00Z')], threads: [{ by: 'reviewer-bc', resolved: false, lastBy: 'alex' }] });
+  assert.equal(rerequestPlan(rec(), [p]).length, 1);
+});
+
+test('at most the limit per tick, oldest review first; the rest wait', () => {
+  const ppl = ['a', 'b', 'c', 'd', 'e'], hours = [14, 10, 12, 11, 13];
+  const p = pr({ reviews: ppl.map((by, i) => review(`reviewer-${by}`, 'COMMENTED', `2026-12-04T${hours[i]}:00:00Z`)) });
+  assert.deepEqual(rerequestPlan(rec(), [p], { limit: 3 }).map(r => r.reviewer), ['reviewer-b', 'reviewer-d', 'reviewer-c']);
 });
