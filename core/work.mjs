@@ -609,8 +609,13 @@ export function applyEvent(work, e, ctx) {
       if (!['done', 'declined', 'received'].includes(e.outcome)) fail('An ack outcome is received, done or declined.');
       r.ack = { by: e.by, outcome: e.outcome, note: e.note || null, at: ctx.now };
       // A declined fixes request is the supervisor's word that nothing in it needs a change (W-255): its open findings stand.
-      if (e.outcome === 'declined' && r.type === 'fixes' && ctx.now >= DECLINE_SETTLES_FROM)
-        for (const f of w.findings.filter(f => f.status === 'open')) Object.assign(f, { status: 'accepted', note: `Declined with ${r.id} by ${e.by}${e.note ? `: ${e.note}` : ''}`, at: ctx.now });
+      if (e.outcome === 'declined' && r.type === 'fixes' && ctx.now >= DECLINE_SETTLES_FROM) {
+        // A red-CI finding settles only with its verdict (flake, red on main) or a fix, never by a decline (W-810: W-708 F71).
+        const assessed = f => !(f.source?.type === 'ci' && ctx.now >= DECLINE_SPARES_CI_FROM);
+        const open = w.findings.filter(f => f.status === 'open'), ci = open.filter(f => !assessed(f));
+        for (const f of open.filter(assessed)) Object.assign(f, { status: 'accepted', note: `Declined with ${r.id} by ${e.by}${e.note ? `: ${e.note}` : ''}`, at: ctx.now });
+        if (ci.length) note(w, ctx, `${ci.map(f => f.id).join(', ')} (red CI) stay${ci.length > 1 ? '' : 's'} open: a decline doesn't assess CI. Settle with settle_finding: "flake: <test>", "red on main: <test>", or the fixing commit (W-810).`);
+      }
       if (e.outcome === 'done') {
         if (r.type === 'cancel') w.phase = 'cancelled';
         if (r.type === 'pause') w.paused = true;
@@ -1178,6 +1183,7 @@ const WITHDRAW_CANCELLED_FROM = '2026-11-09T22:00:00.000Z';
 const FEEDBACK_ANY_HEAD_FROM = '2026-11-09T20:00:00.000Z';
 const HEAL_WAIVER_FROM = '2026-11-06T21:18:00.000Z';
 const DECLINE_SETTLES_FROM = '2026-11-06T20:38:00.000Z';
+const DECLINE_SPARES_CI_FROM = '2026-12-04T18:45:00.000Z';
 /** Open findings that wait on a question still open on the record (W-657). */
 /** W-773: a stranded record waits on an open question only when no open finding can be worked without its answer (W-657's rule). */
 export const waitsOnQuestion = (w, ctx) => !!ctx.openQuestions && !w.findings.some(f => f.status === 'open' && !heldFindings(w, ctx).includes(f));

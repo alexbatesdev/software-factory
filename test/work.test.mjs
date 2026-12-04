@@ -666,6 +666,20 @@ test('declining a fixes request settles its open findings as accepted with the r
   assert.equal(stranded(x, '2026-11-06T20:40:00.000Z'), true, 'heal then moves it on');
 });
 
+test('declining a fixes request leaves a red-CI finding open: it settles only with its verdict or a fix (W-810: W-708 F71)', () => {
+  const H = 'aaaaaaa1', at = now => ctx({ now });
+  let w = run(updateWork(build(), { links: { pr: PR } }, ctx()), { type: 'transition', to: 'ready' }, { type: 'transition', to: 'queued' },
+    { type: 'transition', to: 'implementation', owner: 'sbx: s' }, { type: 'implementation_done', head: H });
+  w = applyEvent(w, { type: 'review', head: H, by: 'reviewer 1', result: 'findings', findings: ['held for Alex'] }, at('2026-12-04T18:00:00.000Z')).work;
+  w = observeHealth(w, { head: H, failing: ['ci/circleci: feature-tests'] }, at('2026-12-04T18:25:53.000Z'));
+  const fx = w.requests.at(-1).id, decline = { type: 'ack', requestId: fx, outcome: 'declined', by: 'sup: stream-1', note: 'Same as R21: nothing to fix' };
+  const byType = x => Object.fromEntries(x.findings.map(f => [f.source?.type || 'review', f.status]));
+  assert.deepEqual(byType(applyEvent(w, decline, at('2026-12-04T18:29:49.000Z')).work), { review: 'accepted', ci: 'accepted' }, 'replayed as recorded before the rule');
+  const x = applyEvent(w, decline, at('2026-12-04T19:00:00.000Z')).work;
+  assert.deepEqual(byType(x), { review: 'accepted', ci: 'open' });
+  assert.ok(x.updates.some(u => /red CI\) stays open.*flake: <test>/.test(u.text)));
+});
+
 test('a fixes request acked "received" is settled by a later clean review at the head, so heal moves the record on (W-249: #8563 body-only fixes)', () => {
   const H = 'aaaaaaa1', at = now => ctx({ now });
   let w = run(updateWork(build(), { links: { pr: PR } }, ctx()), { type: 'transition', to: 'ready' }, { type: 'transition', to: 'queued' },
