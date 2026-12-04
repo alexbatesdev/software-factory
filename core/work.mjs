@@ -467,8 +467,9 @@ export function applyEvent(work, e, ctx) {
       // W-800: whether a merged support PR is on origin/production, read live (merged into production, or carried there by a release).
       if (!Array.isArray(e.prs) || !e.prs.length) fail('A production check needs the PRs it read.');
       const on = e.prs.every(p => p.on), was = w.production?.on;
-      w.production = { on, prs: e.prs.map(p => ({ url: p.url, base: p.base || null, on: !!p.on })), at: ctx.now };
-      if (was !== on) note(w, ctx, on ? `On production: ${e.prs.map(p => p.url).join(', ')}.` : `Merged, not on production: ${e.prs.filter(p => !p.on).map(p => `${p.url} merged into ${p.base}`).join(', ')}. A support fix is live only on production (Alex, 12-04).`);
+      const rides = p => p.release ? `, riding open release ${p.release}` : '';
+      w.production = { on, prs: e.prs.map(p => ({ url: p.url, base: p.base || null, on: !!p.on, ...(p.release ? { release: p.release } : {}) })), at: ctx.now };
+      if (was !== on) note(w, ctx, on ? `On production: ${e.prs.map(p => p.url).join(', ')}.` : `Merged, not on production: ${e.prs.filter(p => !p.on).map(p => `${p.url} merged into ${p.base}${rides(p)}`).join(', ')}. A support fix is live only on production (Alex, 12-04).`);
       break;
     }
     case 'merged': {

@@ -342,6 +342,25 @@ test("a merged support fix that isn't on production says so, can't be confirmed 
   } finally { f.close(); }
 });
 
+test('a fix an open release PR into production already holds gets no backport, and a dropped backport is never cut again (W-808: #9296 carried #9277)', async () => {
+  const { productionChecks, needsBackport } = await import('../core/units.mjs');
+  const { backportCreate } = await import('../core/support.mjs');
+  const f = await serve();
+  try {
+    f.store.append({ kind: 'event', target: 'W-1', payload: { type: 'merged', prs: [{ url: PR, state: 'MERGED', mergedAt: NOW }], support: true } }, { now: NOW, by: 'poller' });
+    const REL = 'https://github.com/o/r/pull/9296', read = { url: PR, base: 'main', on: false, release: REL };
+    assert.equal(needsBackport(read), false);
+    assert.equal(needsBackport({ url: PR, base: 'main', on: false }), true);
+    f.store.append({ kind: 'event', target: 'W-1', payload: { type: 'production', prs: [read] } }, { now: NOW, by: 'poller' });
+    assert.equal(f.store.state.work['W-1'].production.prs[0].release, REL);
+    assert.match(f.store.state.work['W-1'].updates.at(-1).text, /riding open release .*pull\/9296/);
+    const { id } = f.store.append({ kind: 'create', payload: backportCreate(f.store.state.work['W-1'], { url: PR }) }, { now: NOW, by: 'factory (production)' });
+    f.store.append({ kind: 'event', target: id, payload: { type: 'drop', alexAsked: 'oh, drop the hotfix', note: 'release carries it' } }, { now: NOW, by: 'local-head' });
+    assert.equal(f.store.state.work[id].phase, 'cancelled');
+    assert.equal(productionChecks(f.store.state.work, () => true, Date.parse(NOW) + 3600000)[0].backport, true, 'the dropped backport still counts');
+  } finally { f.close(); }
+});
+
 test('a support fix merged off production gets a backport record that reuses its intake and root cause, and its merge into production marks the original live (W-800)', async () => {
   const { productionChecks } = await import('../core/units.mjs');
   const { backportCreate } = await import('../core/support.mjs');

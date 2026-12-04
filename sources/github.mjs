@@ -28,6 +28,12 @@ export async function readCompare(owner, repo, base, head, run = exec) {
   return (await run('gh', ['api', `repos/${owner}/${repo}/compare/${base}...${head}`, '--jq', '.status'], { timeout: 30000 })).stdout.trim();
 }
 
+/** Open PRs into `base`, with their head commit (W-808: a release PR into production may already carry a fix). */
+export async function readOpenPrsInto(owner, repo, base, run = exec) {
+  const { stdout } = await run('gh', ['pr', 'list', '-R', `${owner}/${repo}`, '--base', base, '--state', 'open', '--json', 'url,headRefOid', '--limit', '30'], { timeout: 30000 });
+  return JSON.parse(stdout).map(p => ({ url: p.url, head: p.headRefOid }));
+}
+
 /**
  * W-593: how far a PR grew since its reviewed head, and its size then. Growth is the reviewed...head diff over files in the PR's
  * own diff at head, so a merge of main into the branch isn't counted. limit = min(pct% of size, lines).

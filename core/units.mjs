@@ -162,6 +162,9 @@ export function closedPrWithdrawals(works, prs) {
       note: `its PR #${w.links.pr.split('/pull/')[1]} was closed on GitHub without merging, so it left the approval wait (W-571). If the work still matters, reopen the PR and the record.` } } }));
 }
 
+/** A PR read off production needs a backport unless an open release PR into production already holds it (W-808). */
+export const needsBackport = r => !r.on && !r.release;
+
 /** W-800: merged support records whose production state is unread, or read off production more than everyMs ago (a release may carry it). */
 export function productionChecks(works, isSupport, nowMs, everyMs = 3600000) {
   return Object.values(works).filter(w => w.phase === 'awaiting_confirmation' && w.completion?.kind === 'merged' && isSupport(w.id) && hotfixRepo(w)
@@ -169,8 +172,9 @@ export function productionChecks(works, isSupport, nowMs, everyMs = 3600000) {
     .map(w => {
       // Once its backport merged, that PR is what carries the fix to production.
       // Backports are per PR: records sharing a PR (W-674, W-675 on #9176) share its one backport.
-      const own = w.completion.prs.map(p => p.url), carries = b => b.backportOf && own.includes(b.backportPr) && b.phase !== 'cancelled';
-      const bp = Object.values(works).find(b => carries(b) && b.completion?.kind === 'merged');
+      const own = w.completion.prs.map(p => p.url), carries = b => b.backportOf && own.includes(b.backportPr);
+      const bp = Object.values(works).find(b => carries(b) && b.phase !== 'cancelled' && b.completion?.kind === 'merged');
+      // A dropped backport is a decision (W-808: Alex dropped W-808), so the factory never cuts another for that PR.
       return { id: w.id, prs: (bp || w).completion.prs.map(p => p.url), backport: Object.values(works).some(carries) };
     });
 }

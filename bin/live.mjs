@@ -21,9 +21,9 @@ import { wakePlan } from '../core/wake.mjs';
 import { serverBehindNote, routeOf, openRounds } from '../core/notifier.mjs';
 import { autoDispatchPlan, busyStreams, workersDown } from '../core/dispatch.mjs';
 import { scoutPlan } from '../core/scout.mjs';
-import { mergeCloses, holdReleases, closedPrWithdrawals, closedPrAsks, staleRestartParks, productionChecks, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
+import { mergeCloses, holdReleases, closedPrWithdrawals, closedPrAsks, staleRestartParks, productionChecks, needsBackport, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
 import { TERMINAL, PRODUCTION, targetsProduction, trackOf, stranded, heldReviewed, waitsOnQuestion, observeHealth, skipNotes, REVIEW_CAP_FROM } from '../core/work.mjs';
-import { readPrLines, readPrHealth, readPrs, readMain, readCompare, readGrowth, readOpenPrFiles, readTeamPrs } from '../sources/github.mjs';
+import { readPrLines, readPrHealth, readPrs, readMain, readCompare, readGrowth, readOpenPrFiles, readTeamPrs, readOpenPrsInto } from '../sources/github.mjs';
 import { duplicateCommands, unbuiltProposals, repoOf } from '../core/duplicates.mjs';
 import { readTasks, readTopParents, readTaskFeedback, createTask, getTask, findTask, readTree, postTaskComment, taskComments, taskThread } from '../sources/teamwork.mjs';
 import { readPlanning } from '../sources/planning.mjs';
@@ -483,7 +483,7 @@ async function mergeTick() {
 
 // W-800 (Alex 12-04: "They might think it's live because it got merged, but it isn't"): a merged support fix is live only on production.
 async function productionTick() {
-  const s = store.state;
+  const s = store.state, releases = new Map();
   for (const c of productionChecks(s.work, id => supportOf(s, id), Date.now())) {
     const prs = await readPrs(c.prs).catch(() => []);
     if (prs.length !== c.prs.length) continue;
@@ -491,15 +491,22 @@ async function productionTick() {
       const [, owner, repo] = /github\.com\/([^/]+)\/([^/]+)\/pull\//.exec(p.url) || [];
       if (targetsProduction(p.base)) return { url: p.url, base: p.base, on: true };
       // A compare GitHub couldn't answer is no reading: skip the record this tick rather than call the fix not live.
-      const status = p.mergeCommit ? await readCompare(owner, repo, PRODUCTION, p.mergeCommit).catch(() => null) : null;
-      return status ? { url: p.url, base: p.base, on: ['behind', 'identical'].includes(status) } : null;
+      const contains = async base => ['behind', 'identical'].includes(await readCompare(owner, repo, base, p.mergeCommit));
+      try {
+        if (!p.mergeCommit) return null;
+        if (await contains(PRODUCTION)) return { url: p.url, base: p.base, on: true };
+        // W-808: an open release PR into production that already holds the fix carries it; no backport.
+        releases.has(repo) || releases.set(repo, readOpenPrsInto(owner, repo, PRODUCTION));
+        for (const r of await releases.get(repo)) if (await contains(r.head)) return { url: p.url, base: p.base, on: false, release: r.url };
+        return { url: p.url, base: p.base, on: false };
+      } catch { return null; }
     }));
     if (read.includes(null)) { once(`production check ${c.id}: GitHub compare unread`); continue; }
     apply([{ kind: 'event', target: c.id, payload: { type: 'production', prs: read } }], 'poller (production)');
-    const off = prs.filter((p, i) => !read[i].on);
+    const off = prs.filter((p, i) => needsBackport(read[i]));
     if (off.length && !c.backport) try { const { id } = store.append({ kind: 'create', payload: backportCreate(s.work[c.id], off[0]) }, by('factory (production)')); log(`backport ${id} for ${c.id}`); } catch (e) { once(`backport ${c.id}: ${e.message}`); }
     if (!read.every(p => p.on) && !Object.values(store.state.messages).some(m => m.about?.offProduction === c.id))
-      apply([{ kind: 'message', payload: { to: 'local-head', work: c.id, about: { offProduction: c.id }, text: `[software factory] ${c.id} is support work whose PR merged into ${read.filter(p => !p.on).map(p => `${p.base} (${p.url})`).join(', ')}, not production: the customer does not have the fix, though it reads as merged. Tell Alex; the factory queued a production backport record for it (W-800).` } }], 'factory');
+      apply([{ kind: 'message', payload: { to: 'local-head', work: c.id, about: { offProduction: c.id }, text: `[software factory] ${c.id} is support work whose PR merged into ${read.filter(p => !p.on).map(p => `${p.base} (${p.url})`).join(', ')}, not production: the customer does not have the fix, though it reads as merged. Tell Alex; ${off.length ? (c.backport ? 'it already has a backport record (W-800).' : 'the factory queued a production backport record for it (W-800).') : `it rides ${[...new Set(read.map(p => p.release).filter(Boolean))].join(', ')} into production, so no backport: it is live once that release merges (W-808).`}` } }], 'factory');
   }
 }
 
