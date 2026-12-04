@@ -3,7 +3,7 @@ import { QUESTION_ID } from './questions.mjs';
 // Pure: the server applies the plan through ordinary events and logs each one on its record.
 import { routeOf, currentRequest } from './notifier.mjs';
 import { prKey } from './units.mjs';
-import { BUILDING, REVIEWING, TERMINAL, LIVE_ASSIGNMENT, isFactoryWork, parked, trackOf, queueOrder, isHotfix, needsPrApproval, DEFAULT_REPO } from './work.mjs';
+import { BUILDING, REVIEWING, TERMINAL, LIVE_ASSIGNMENT, isFactoryWork, parked, trackOf, queueOrder, isHotfix, needsPrApproval, DEFAULT_REPO, enteredAt } from './work.mjs';
 
 const live = w => (w.assignments || []).some(a => a.kind !== 'review' && LIVE_ASSIGNMENT.includes(a.status));
 const pendingDispatch = w => (w.requests || []).some(r => r.type === 'dispatch' && !r.ack);
@@ -238,4 +238,15 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
       reason: `${a.id} (${a.kind}) has waited since ${a.at} for ${a.owner}, and ${w.stream} is busy with ${runner.id}; ${to} is free` });
   }
   return out;
+}
+
+/**
+ * Whether a resume for `key` (W-n/R-n/vN) is still told to `stream` (W-811). One sent before the stream started another job
+ * is stale: its supervisor took that job instead (W-643 R7, M-6577), so the parked job is told again once the stream is free.
+ */
+export function resumeTold(works, messages, key, stream) {
+  const sent = Object.values(messages).filter(m => m.about?.resume === key).map(m => m.at).sort().at(-1);
+  if (!sent) return false;
+  const job = key.replace(/\/v\d+$/, '');
+  return !Object.values(works).some(w => w.stream === stream && (w.assignments || []).some(a => `${w.id}/${a.id}` !== job && (enteredAt(a, 'started') || '') > sent));
 }

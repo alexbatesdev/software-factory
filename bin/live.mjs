@@ -19,7 +19,7 @@ import { parseAcs } from '../core/derive.mjs';
 import { inboxCommands, expiredMessages, restartCommands } from '../core/inbox.mjs';
 import { wakePlan } from '../core/wake.mjs';
 import { serverBehindNote, routeOf, openRounds } from '../core/notifier.mjs';
-import { autoDispatchPlan, busyStreams, workersDown } from '../core/dispatch.mjs';
+import { autoDispatchPlan, busyStreams, workersDown, resumeTold } from '../core/dispatch.mjs';
 import { scoutPlan } from '../core/scout.mjs';
 import { mergeCloses, holdReleases, closedPrWithdrawals, closedPrAsks, staleRestartParks, productionChecks, needsBackport, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
 import { TERMINAL, PRODUCTION, targetsProduction, trackOf, stranded, heldReviewed, waitsOnQuestion, observeHealth, skipNotes, REVIEW_CAP_FROM } from '../core/work.mjs';
@@ -165,7 +165,7 @@ function autoDispatchTick() {
   for (const p of plan.filter(p => p.action === 'retune')) if (!retune.has(p.to)) { retune.set(p.to, p); log(`retune ${p.to} for ${p.id}: ${p.reason}`); }
   for (const p of plan.filter(p => p.action === 'resume')) {
     const key = `${p.id}/${p.assignmentId}/v${p.version}`;
-    if (Object.values(store.state.messages).some(m => m.about?.resume === key)) continue;
+    if (resumeTold(store.state.work, store.state.messages, key, p.to)) continue;
     const moved = p.from ? [{ kind: 'update', target: p.id, payload: { stream: p.to, owner: p.to } },
       { kind: 'message', payload: { to: p.from, work: p.id, about: { resumedAway: key, fyi: true }, text: `[software factory, automated, not Alex] ${p.id} ${p.assignmentId} resumes on ${p.to}: your worker is busy and support goes first. Nothing to do.` } }] : [];
     apply([...moved, { kind: 'message', payload: { to: p.to, work: p.id, about: { resume: key }, text: `[software factory] Resume ${p.id} ${p.assignmentId}: ${p.reason}. Brief a fresh worker from its handoff, then progress ${p.assignmentId} --stage started${p.from ? ` --owner "${config.routing.supervisors[p.to]?.worker || p.to}"` : ''}.` } },

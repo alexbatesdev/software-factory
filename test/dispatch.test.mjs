@@ -528,3 +528,14 @@ test('a record still in fixes after its last round finished, with its review que
   const taken = { ...w, assignments: [w.assignments[0]], requests: [{ ...w.requests[0], ack: { outcome: 'received', at: '2026-12-03T22:00:00Z' } }] };
   assert.equal(busyStreams([taken], cfg).get(S2), 'W-699', 'a round acked but not yet recorded started still holds it (W-554)');
 });
+
+test('a resume its stream passed over for another job is told again once the stream is free (W-811: W-643 R7, M-6577)', async () => {
+  const { resumeTold } = await import('../core/dispatch.mjs');
+  const S = 'sup: stream-2', key = 'W-643/R7/v2';
+  const parkedJob = { id: 'W-643', stream: S, assignments: [{ id: 'R7', status: 'blocked', version: 2, at: '2026-12-04T17:00:00Z', history: [{ status: 'queued', at: '2026-12-04T17:10:00Z' }, { status: 'started', at: '2026-12-04T17:40:00Z' }] }] };
+  const other = started => ({ id: 'W-799', stream: S, assignments: [{ id: 'R1', status: 'blocked', version: 9, at: '2026-12-04T17:30:00Z', history: [{ status: 'queued', at: started }, { status: 'started', at: '2026-12-04T18:44:00Z' }] }] });
+  const messages = { 'M-6577': { id: 'M-6577', to: S, about: { resume: key }, at: '2026-12-04T18:00:51.504Z', ackedAt: '2026-12-04T18:03:38Z', outcome: 'done' } };
+  assert.equal(resumeTold({}, {}, key, S), false, 'never told');
+  assert.equal(resumeTold({ 'W-643': parkedJob, 'W-799': other('2026-12-04T17:37:43Z') }, messages, key, S), true, 'told, and the stream ran nothing new since');
+  assert.equal(resumeTold({ 'W-643': parkedJob, 'W-799': other('2026-12-04T18:05:13Z') }, messages, key, S), false, 'the stream started W-799 after the resume: tell it again');
+});
