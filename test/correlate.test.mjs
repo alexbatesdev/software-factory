@@ -262,3 +262,19 @@ test("a record may take a PR its same-work partner holds, whichever side recorde
   assert.equal(claimPr(state, 'W-675', PR, idx), null);
   assert.throws(() => claimPr(state, 'W-9', PR, idx), /already belongs to W-674/);
 });
+
+test('support carries across a same-work link from either side from the cutoff on; earlier events replay one-way (W-813)', async () => {
+  const { supportOf } = await import('../core/store.mjs');
+  const state = { work: { 'W-674': { id: 'W-674', support: true, related: [{ to: 'W-675', kind: 'same-work' }] }, 'W-675': { id: 'W-675', related: [] } } };
+  assert.equal(supportOf(state, 'W-675'), true, 'W-674 named the link; W-675 is support work too');
+  assert.equal(supportOf(state, 'W-675', '2026-12-04T19:00:00.000Z'), false, 'replayed as recorded before the rule');
+});
+
+test('one place decides same-work partners: no other module filters related links by kind (W-813)', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const hits = [];
+  for (const dir of ['core', 'bin', 'sources', 'hosts', 'wake', 'mcp'])
+    for (const f of readdirSync(new URL(`../${dir}/`, import.meta.url)).filter(f => f.endsWith('.mjs')))
+      if (readFileSync(new URL(`../${dir}/${f}`, import.meta.url), 'utf8').includes("kind === 'same-work'")) hits.push(`${dir}/${f}`);
+  assert.deepEqual(hits.sort(), ['core/store.mjs', 'core/work.mjs'], 'work.mjs sameWorkPartners, and store.mjs only for replay before SAME_WORK_BOTH_FROM');
+});

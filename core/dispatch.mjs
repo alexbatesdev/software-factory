@@ -3,7 +3,7 @@ import { QUESTION_ID } from './questions.mjs';
 // Pure: the server applies the plan through ordinary events and logs each one on its record.
 import { routeOf, currentRequest } from './notifier.mjs';
 import { prKey } from './units.mjs';
-import { BUILDING, REVIEWING, TERMINAL, LIVE_ASSIGNMENT, isFactoryWork, parked, trackOf, queueOrder, isHotfix, needsPrApproval, DEFAULT_REPO, enteredAt } from './work.mjs';
+import { BUILDING, REVIEWING, TERMINAL, LIVE_ASSIGNMENT, isFactoryWork, parked, trackOf, queueOrder, isHotfix, needsPrApproval, DEFAULT_REPO, enteredAt, sameWorkPartners } from './work.mjs';
 
 const live = w => (w.assignments || []).some(a => a.kind !== 'review' && LIVE_ASSIGNMENT.includes(a.status));
 const pendingDispatch = w => (w.requests || []).some(r => r.type === 'dispatch' && !r.ack);
@@ -93,7 +93,7 @@ const STREAM_LOAD = ['queued', ...BUILDING, ...REVIEWING];
 export function boundStream(w, byId, labels) {
   if (w.streamPin && routeOf(w, labels)) return { to: w.stream, why: `pinned by ${w.streamPin.by}` };
   if (liveJob(w) && routeOf(w, labels)) return { to: w.stream, why: 'its worker is mid-job on it' };
-  const near = [w.parent, ...(w.related || []).filter(r => r.kind === 'same-work').map(r => r.to), ...(w.deps || [])]
+  const near = [w.parent, ...sameWorkPartners(Object.fromEntries(byId), w.id), ...(w.deps || [])]
     .map(id => byId.get(id)).filter(o => o && !TERMINAL.includes(o.phase) && liveJob(o) && routeOf(o, labels));
   return near.length ? { to: near[0].stream, why: `${near[0].id} shares its branch` } : null;
 }

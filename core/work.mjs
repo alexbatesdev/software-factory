@@ -327,6 +327,12 @@ function expandHead(w, from, to) {
 // Reports often carry an abbreviated SHA; one that abbreviates the current head is that head.
 export const sameSha = (a, b) => !!a && !!b && a.length >= 7 && b.length >= 7 && (a.startsWith(b) || b.startsWith(a));
 
+/** A record's same-work partners, whichever side recorded the link (W-812: W-674 named W-675; W-675 named no one). */
+export const sameWorkPartners = (works, id) => {
+  const named = x => (x?.related || []).filter(r => r.kind === 'same-work').map(r => r.to);
+  return [...new Set([...named(works[id]), ...Object.values(works).filter(x => named(x).includes(id)).map(x => x.id)])];
+};
+
 /** Each time an assignment entered `status`, oldest first (W-805): a history entry is the status it left, at that time. */
 export const timesEntered = (a, status) => {
   const h = a.history || [], out = (h[0]?.status ?? a.status) === status && a.at ? [a.at] : [];

@@ -1,6 +1,6 @@
 // PR work units: once tasks are implemented in a PR, the PR's record is the unit that groups them, and follow-up
 // work hangs off it as children. Membership is derived from links, coverage and relations; nothing else stores it. Pure.
-import { TERMINAL, DEFAULT_REPO, LIVE_ASSIGNMENT, isFactoryWork, hotfixRepo } from './work.mjs';
+import { TERMINAL, DEFAULT_REPO, LIVE_ASSIGNMENT, isFactoryWork, hotfixRepo, sameWorkPartners } from './work.mjs';
 
 /** `repo-n` for a GitHub PR URL, the key the board files PRs under. */
 export const prKey = url => { const m = String(url || '').match(/github\.com\/[\w.-]+\/([\w.-]+)\/pull\/(\d+)/); return m ? `${m[1]}-${m[2]}` : null; };
@@ -18,7 +18,7 @@ export function unitsOf(w, works, bySource) {
   const urls = [w.links?.pr, ...(w.coverage?.state === 'open-pr' ? (w.coverage.prs || []).map(p => p.url) : [])].filter(Boolean);
   const ids = new Set();
   for (const u of urls) { const id = bySource[prKey(u)]; if (id && id !== w.id && isPrUnit(works[id], bySource)) ids.add(id); }
-  for (const r of w.related || []) if (r.kind === 'same-work' && isPrUnit(works[r.to], bySource)) ids.add(r.to);
+  for (const id of sameWorkPartners(works, w.id)) if (isPrUnit(works[id], bySource)) ids.add(id);
   return [...ids];
 }
 

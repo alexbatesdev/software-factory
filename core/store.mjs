@@ -23,15 +23,18 @@ export const emptyState = () => ({ work: {}, questions: {}, threads: {}, taskReq
 
 // What the reducer needs to know about other records, computed from the fold so far.
 /** Support work (Alex's support week, 11-09): a support task's record, or one filed from, under or as the same work as one. */
-export const supportOf = (state, id) => supportChain(state, id).some(w => w.support);
+// From here a same-work link counts from either side of the relation (W-813); earlier events replay one-way, as recorded.
+const SAME_WORK_BOTH_FROM = '2026-12-04T19:45:00.000Z';
+export const supportOf = (state, id, now = SAME_WORK_BOTH_FROM) => supportChain(state, id, new Set(), now).some(w => w.support);
 /** The record and those it was filed from, under or as the same work as, nearest first, stopping at a record marked not support: the one chain support follows. */
-export function supportChain(state, id, seen = new Set()) {
+export function supportChain(state, id, seen = new Set(), now = SAME_WORK_BOTH_FROM) {
   const w = state.work[id];
   if (!w || seen.has(id)) return [];
   seen.add(id);
   // W-719: a support mark Alex cleared (triage support: false) also stops what the record would inherit.
   if (w.support === false) return [w];
-  return [w, ...[w.proposedFrom, w.parent, ...(w.related || []).filter(r => r.kind === 'same-work').map(r => r.to)].flatMap(r => r ? supportChain(state, r, seen) : [])];
+  const partners = now >= SAME_WORK_BOTH_FROM ? sameWorkPartners(state.work, id) : (w.related || []).filter(r => r.kind === 'same-work').map(r => r.to);
+  return [w, ...[w.proposedFrom, w.parent, ...partners].flatMap(r => r ? supportChain(state, r, seen, now) : [])];
 }
 /** W-685: the Teamwork thread a support record's intake covers (its own, or the nearest along its chain), and whether any task exists to read. */
 export const supportThreadOf = (state, id) => { const c = supportChain(state, id); return { thread: c.find(w => w.supportThread)?.supportThread || null, hasTask: c.some(w => taskOf(w)) }; };
@@ -50,7 +53,7 @@ export const askedFor = (state, w) => Object.values(state.questions).some(q => q
 /** The record as the new-PR gate reads it: support and asked-for work skip Alex's go. */
 export const prGateView = (state, w) => ({ ...w, support: supportOf(state, w.id), asked: askedFor(state, w) });
 
-export function derivedCtx(state, id, { prState = () => null, owner } = {}) {
+export function derivedCtx(state, id, { prState = () => null, owner, now } = {}) {
   const rec = d => state.work[d];
   const w = rec(id), keys = new Set([w?.source?.key, ...(w?.aliases || [])].filter(Boolean));
   const open = Object.entries(state.questions).filter(([, q]) => q.status === 'open' && (q.work === id || keys.has(q.item)));
@@ -60,7 +63,7 @@ export function derivedCtx(state, id, { prState = () => null, owner } = {}) {
     openDeps: (rec(id)?.deps || []).filter(d => !W.SATISFIES_DEPS.includes(rec(d)?.phase)),
     samePr: samePrHolds(state, w),
     // W-677: a support PR goes ready only on Alex's sign-off at its current head.
-    supportReady: supportOf(state, id) ? ['intake', 'root-cause'].every(cp => signedOff(state, id, cp)) && signedOff(state, id, 'ready', { head: w?.head }) : null,
+    supportReady: supportOf(state, id, now) ? ['intake', 'root-cause'].every(cp => signedOff(state, id, cp)) && signedOff(state, id, 'ready', { head: w?.head }) : null,
     depPhase: d => rec(d)?.phase,
     depWorkerDone: d => [...(rec(d)?.assignments || [])].reverse().find(a => a.kind !== 'review')?.status === 'done',
     parked: (w?.assignments || []).filter(W.parked).map(a => {
@@ -153,7 +156,7 @@ export function fold(state, row, { supervisors = [] } = {}) {
     // W-640: a reply to a factory question belongs to that question, not feedback for a fixes round.
     if (kind === 'question_reply' && w) state.work[w.id] = replyToQuestion(w, payload.id, q, observed);
     if (['answer', 'question_verify'].includes(kind) && w?.phase === 'clarification' && !w.waitingOn) {
-      const next = W.syncIntake(w, { bucket: w.triage?.bucket || 'clarify', openQuestions: derivedCtx(state, w.id).openQuestions });
+      const next = W.syncIntake(w, { bucket: w.triage?.bucket || 'clarify', openQuestions: derivedCtx(state, w.id, { now: observed.now }).openQuestions });
       if (next.phase !== w.phase) state.work[w.id] = { ...next, updates: [...w.updates, { at: observed.now, by: observed.by, text: `Questions answered; ${next.phase === 'ready' ? 'ready to queue' : `back to ${next.phase}`}.` }] };
     }
     // W-677: Alex's sign-off that the customer's case is fixed closes the merged support record.
@@ -174,7 +177,7 @@ export function fold(state, row, { supervisors = [] } = {}) {
     Object.assign(state, swap(state)); state.seq = row.seq; return null;
   }
   if (kind === 'observe_source') { const t = observeSource(state, payload, observed); finish(state, row, observed, t, supervisors); return t; }
-  const ctx = id ? { ...observed, ...derivedCtx(state, id) } : observed;
+  const ctx = id ? { ...observed, ...derivedCtx(state, id, { now: observed.now }) } : observed;
   const cur = id && (state.work[id] || (() => { throw new Error(`There is no work item ${id}.`); })());
   let touched = id;
   switch (kind) {
@@ -240,7 +243,7 @@ function finish(state, row, observed, touched, supervisors) {
     state.work[touched] = { ...t, stream: observed.by, updates: [...t.updates, { at: observed.now, by: 'board', text: `Stream moved from ${t.stream} to ${observed.by}: it started ${live.id} there.` }] };
   // Ready labels drop as soon as a dependency regresses, not only on the item's own events. Never pass on this row's observations.
   for (const [wid, w] of Object.entries(state.work)) {
-    if (['ready_for_human', 'awaiting_human_approval'].includes(w.phase)) state.work[wid] = W.normalize(w, { now: observed.now, by: 'board', ...derivedCtx(state, wid) });
+    if (['ready_for_human', 'awaiting_human_approval'].includes(w.phase)) state.work[wid] = W.normalize(w, { now: observed.now, by: 'board', ...derivedCtx(state, wid, { now: observed.now }) });
   }
   state.seq = row.seq;
 }
@@ -257,7 +260,7 @@ function settlePartners(state, id, ctx) {
     if (!open.length) continue;
     const note = `Settled on ${id} (same PR): its internal review passed at ${w.head}.`;
     const next = { ...p, findings: p.findings.map(f => open.includes(f) ? { ...f, status: 'resolved', note, at: ctx.now } : f), updates: [...p.updates, { at: ctx.now, by: 'board', text: `Findings ${open.map(f => f.id).join(', ')} ${note}` }] };
-    state.work[pid] = W.normalize(next, { now: ctx.now, by: 'board', ...derivedCtx(state, pid) });
+    state.work[pid] = W.normalize(next, { now: ctx.now, by: 'board', ...derivedCtx(state, pid, { now: ctx.now }) });
   }
 }
 

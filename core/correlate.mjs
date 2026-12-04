@@ -1,6 +1,7 @@
 // Which record a task or PR belongs to. Derived from the records themselves (source key + aliases), never stored apart.
 import { prKey } from './units.mjs';
-import { TERMINAL, PRE_QUEUE, trackOf } from './work.mjs';
+import { TERMINAL, PRE_QUEUE, trackOf, sameWorkPartners } from './work.mjs';
+export { sameWorkPartners };
 
 /** key (tw-n, repo-n) → record id: each record's source, aliases and linked PR. */
 export function sourceIndex(state) {
@@ -66,12 +67,6 @@ export function ownerOf(state, item, idx = sourceIndex(state), now = null) {
   }
   return null;
 }
-
-/** A record's same-work partners, whichever side recorded the link (W-812: W-674 named W-675; W-675 named no one). */
-export const sameWorkPartners = (works, id) => {
-  const named = x => (x?.related || []).filter(r => r.kind === 'same-work').map(r => r.to);
-  return [...new Set([...named(works[id]), ...Object.values(works).filter(x => named(x).includes(id)).map(x => x.id)])];
-};
 
 /**
  * Who holds a PR link a record is about to take: null when free or already its own, a placeholder to absorb,
