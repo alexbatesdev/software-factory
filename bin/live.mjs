@@ -217,9 +217,9 @@ async function inboxTick() {
   for (const c of plan.cmds) { store.append(c, by('factory')); log(`message -> ${c.payload.to}: ${JSON.stringify(c.payload.about)}`); }
   const sessions = Object.fromEntries([...(fleet?.others || []), ...(fleet?.units || []).flatMap(u => [u.supervisor, u.worker].filter(Boolean))].map(a => [a.label, a.session]));
   for (const w of wakePlan(store.state, woken, Date.now(), config.notify?.reminderMs, sessions)) {
-    const r = await wake({ ...w, agent: seatAgent(config, w.seat) }).catch(e => ({ ok: false, reason: e.message }));
+    const r = await wake({ ...w, agent: seatAgent(config, w.seat), waitForInput: (config.notify?.waitForInput ?? ['local-head']).includes(w.seat) }).catch(e => ({ ok: false, reason: e.message }));
     if (r.ok) { woken[w.seat] = { at: Date.now(), ids: w.ids, reminded: w.reminder, session: r.session }; log(`woke ${w.seat}${w.reminder ? ' (reminder)' : ''}`); }
-    else if (!/ is (working|blocked|unknown|not interactive-ready)/.test(r.reason || '')) once(`wake ${w.seat} refused: ${r.reason}`); // a busy seat retries quietly; anything else is named (W-565)
+    else if (!/ is (working|blocked|unknown|not interactive-ready|holding unsent input)/.test(r.reason || '')) once(`wake ${w.seat} refused: ${r.reason}`); // a busy seat retries quietly; anything else is named (W-565)
   }
 }
 

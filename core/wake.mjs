@@ -19,3 +19,14 @@ export function wakePlan(state, woken, nowMs, remindMs = 20 * 60000, sessions = 
 
 export const wakeText = ({ seat, ids, reminder }) =>
   `${PREFIX} ${seat}: ${ids.length} unread message(s) in your factory inbox${reminder ? ' (reminder)' : ''}. Read them with the factory inbox tool and ack each.`;
+
+/** W-798: the text sitting unsent in a Claude pane's input box (between its two rules, after the ❯), or ''. Pure. */
+export function unsentInput(screen) {
+  const lines = String(screen).split('\n'), rules = lines.map((l, i) => /^\s*─{10,}/.test(l) ? i : -1).filter(i => i >= 0);
+  if (rules.length < 2) return '';
+  const [a, b] = rules.slice(-2);
+  return lines.slice(a + 1, b).join('\n').replace(/^\s*[❯>]/, '').trim();
+}
+
+/** W-798: whether a wake waits for Alex's unsent text: yes while it is there, until it has waited maxMs. Pure. */
+export const holdForInput = (screen, waitedMs, maxMs = 15 * 60000) => !!unsentInput(screen) && waitedMs < maxMs;

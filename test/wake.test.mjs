@@ -26,3 +26,20 @@ test('a seat restarted into a new session is woken again for messages its old se
   assert.deepEqual(wakePlan(s, woken, 60000, undefined, { sup: 'old' }), []);
   assert.deepEqual(wakePlan(s, woken, 60000, undefined, { sup: 'new' }), [{ seat: 'sup', ids: ['M-1'], reminder: false }]);
 });
+
+test("unsent text in a Claude pane's input box is read between its two rules, so a notice waits for Alex (W-798)", async () => {
+  const { unsentInput } = await import('../core/wake.mjs');
+  const top = `${'─'.repeat(60)} stream-supervisor ─`, rule = '─'.repeat(70);
+  const pane = box => `● Done.\n\n✻ Baked for 8s\n\n${top}\n${box}\n${rule}\n  Opus 5.5 · ctx 31%\n  ⏵⏵ auto mode on`;
+  assert.equal(unsentInput(pane('❯ ')), '', 'an empty box delivers at once');
+  assert.equal(unsentInput(pane('❯ also could we make the factory wait\n  to post')), 'also could we make the factory wait\n  to post');
+  assert.equal(unsentInput('a pane with no input box'), '');
+});
+
+test('a wake into a pane holding unsent text waits, and goes through once the box is empty or after 15 minutes (W-798)', async () => {
+  const { holdForInput } = await import('../core/wake.mjs');
+  const rule = '─'.repeat(70), pane = box => `${rule}\n${box}\n${rule}\n  status`;
+  assert.equal(holdForInput(pane('❯ half a sentence'), 30000), true);
+  assert.equal(holdForInput(pane('❯ '), 30000), false);
+  assert.equal(holdForInput(pane('❯ half a sentence'), 15 * 60000), false, 'a box stuck with text cannot hold notices forever');
+});
