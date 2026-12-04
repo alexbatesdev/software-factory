@@ -1,6 +1,6 @@
 // PR work units: once tasks are implemented in a PR, the PR's record is the unit that groups them, and follow-up
 // work hangs off it as children. Membership is derived from links, coverage and relations; nothing else stores it. Pure.
-import { TERMINAL, DEFAULT_REPO, LIVE_ASSIGNMENT, isFactoryWork } from './work.mjs';
+import { TERMINAL, DEFAULT_REPO, LIVE_ASSIGNMENT, isFactoryWork, hotfixRepo } from './work.mjs';
 
 /** `repo-n` for a GitHub PR URL, the key the board files PRs under. */
 export const prKey = url => { const m = String(url || '').match(/github\.com\/[\w.-]+\/([\w.-]+)\/pull\/(\d+)/); return m ? `${m[1]}-${m[2]}` : null; };
@@ -164,11 +164,13 @@ export function closedPrWithdrawals(works, prs) {
 
 /** W-800: merged support records whose production state is unread, or read off production more than everyMs ago (a release may carry it). */
 export function productionChecks(works, isSupport, nowMs, everyMs = 3600000) {
-  return Object.values(works).filter(w => w.phase === 'awaiting_confirmation' && w.completion?.kind === 'merged' && isSupport(w.id)
+  return Object.values(works).filter(w => w.phase === 'awaiting_confirmation' && w.completion?.kind === 'merged' && isSupport(w.id) && hotfixRepo(w)
     && (!w.production || (!w.production.on && nowMs - Date.parse(w.production.at) >= everyMs)))
     .map(w => {
       // Once its backport merged, that PR is what carries the fix to production.
-      const bp = Object.values(works).find(b => b.backportOf === w.id && b.completion?.kind === 'merged');
-      return { id: w.id, prs: (bp || w).completion.prs.map(p => p.url), backport: Object.values(works).some(b => b.backportOf === w.id && b.phase !== 'cancelled') };
+      // Backports are per PR: records sharing a PR (W-674, W-675 on #9176) share its one backport.
+      const own = w.completion.prs.map(p => p.url), carries = b => b.backportOf && own.includes(b.backportPr) && b.phase !== 'cancelled';
+      const bp = Object.values(works).find(b => carries(b) && b.completion?.kind === 'merged');
+      return { id: w.id, prs: (bp || w).completion.prs.map(p => p.url), backport: Object.values(works).some(carries) };
     });
 }

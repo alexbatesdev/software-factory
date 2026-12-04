@@ -1,7 +1,7 @@
 // Alex's support checkpoints (W-677): a support record moves past intake, root cause, ready and deploy only on his sign-off.
 // Each checkpoint is an ask on the record; prod data is an exception he sends on himself (a prod-read ask), never routine.
 import { createHash } from 'node:crypto';
-import { sameSha, targetsProduction } from './work.mjs';
+import { sameSha, targetsProduction, isHotfixBranch, hotfixRepo } from './work.mjs';
 
 const fail = msg => { throw new Error(msg); };
 
@@ -36,7 +36,7 @@ export function checkpointAsk(a, w, { base = null } = {}) {
   const missing = Object.keys(need).filter(k => !text(details[k]));
   if (missing.length) fail(`A ${a.checkpoint} checkpoint needs details: ${missing.map(k => `${k} (${need[k]})`).join('; ')}.`);
   if (a.checkpoint === 'ready' && !w.head) fail('A ready checkpoint is asked on a PR head; this record has none yet.');
-  if (a.checkpoint === 'ready' && hotfixBaseProblem(w.links?.pr, base)) fail(hotfixBaseProblem(w.links?.pr, base));
+  if (a.checkpoint === 'ready' && hotfixRepo(w) && hotfixBaseProblem(w.links?.pr, base)) fail(hotfixBaseProblem(w.links?.pr, base));
   if (a.checkpoint === 'confirmed' && w.production?.on === false) fail(`${w.id} merged but isn't on production (${w.production.prs.filter(p => !p.on).map(p => `${p.url} into ${p.base}`).join(', ')}): the customer can't have the fix yet. Get it onto production first (W-800).`);
   return { checkpoint: a.checkpoint, details: Object.fromEntries(Object.keys(need).map(k => [k, text(details[k]).slice(0, 4000)])), ...(a.checkpoint === 'ready' && { head: w.head }) };
 }
@@ -50,12 +50,12 @@ export const signedOff = (state, id, cp, { head } = {}) => Object.values(state.q
 /** W-800: the branch every support record builds on, set by the factory at dispatch. */
 export const hotfixBranch = w => `hotfix/${w.id.toLowerCase()}`;
 /** W-800: the update a support record's first dispatch carries, naming its hotfix branch; none once it has a hotfix branch or a PR. */
-export const hotfixStamp = (support, w) => support && !/^hotfix\//.test(w.links?.branch || '') && !w.links?.pr ? [{ kind: 'update', target: w.id, payload: { links: { branch: hotfixBranch(w) } } }] : [];
+export const hotfixStamp = (support, w) => support && hotfixRepo(w) && !isHotfixBranch(w.links?.branch) && !w.links?.pr ? [{ kind: 'update', target: w.id, payload: { links: { branch: hotfixBranch(w) } } }] : [];
 
 /** W-800: the record that carries a merged-off-production support fix to production. Pure. */
 export function backportCreate(w, pr) {
   const n = String(pr.url).split('/pull/')[1];
-  return { title: `Hotfix: backport ${w.id} (#${n}) to production`, kind: 'build', repo: w.repo || 'built-rails', parent: w.id, backportOf: w.id, phase: 'ready', priority: 1,
+  return { title: `Hotfix: backport ${w.id} (#${n}) to production`, kind: 'build', repo: w.repo || 'built-rails', parent: w.id, backportOf: w.id, backportPr: pr.url, phase: 'ready', priority: 1,
     links: { branch: `hotfix/${w.id.toLowerCase()}-backport` }, source: { type: 'agent', by: 'factory (production)' },
     objective: [`${w.id}'s fix ${pr.url} merged into ${pr.base}, so the customer does not have it: ${HOTFIX_RULE}.`,
       `Branch hotfix/${w.id.toLowerCase()}-backport off origin/production, cherry-pick the PR's own commits (${(pr.recentCommits || []).join(', ') || 'see the PR'}; skip merges from ${pr.base}), resolve conflicts against production's code, run the touched specs, and open the PR with base production and a "Hotfix:" title. No new main PR: production merges back into main.`,

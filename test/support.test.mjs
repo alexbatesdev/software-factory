@@ -335,7 +335,7 @@ test("a merged support fix that isn't on production says so, can't be confirmed 
     assert.equal(productionChecks(f.store.state.work, support, Date.parse(NOW) + 3600000).length, 1, 're-read an hour on');
     assert.equal(productionChecks(f.store.state.work, () => false, Date.parse(NOW)).length, 0, 'only support work');
     const row = boardView(f.store.state).find(r => r.id === 'W-1');
-    assert.match(JSON.stringify(row), /Merged, not on production/);
+    assert.equal(row.phaseLabel, 'Merged, not on production', 'the card says it, not just its detail');
     f.store.append({ kind: 'event', target: 'W-1', payload: { type: 'production', prs: [{ url: PR2, base: 'main', on: true }] } }, { now: NOW, by: 'poller' });
     assert.equal(checkpointAsk(ask('confirmed'), w()).checkpoint, 'confirmed', 'once a release carries it');
     assert.deepEqual(productionChecks(f.store.state.work, support, Date.parse(NOW) + 7200000), [], 'on production: never re-read');
@@ -356,7 +356,10 @@ test('a support fix merged off production gets a backport record that reuses its
     assert.match(c.objective, /cherry-pick .*aaa1111, bbb2222.*base production/);
     const { id } = f.store.append({ kind: 'create', payload: c }, { now: NOW, by: 'factory (production)' });
     const later = Date.parse(NOW) + 7200000;
-    assert.equal(productionChecks(f.store.state.work, () => true, later).find(x => x.id === 'W-1').backport, true, 'one backport per record');
+    assert.equal(productionChecks(f.store.state.work, () => true, later).find(x => x.id === 'W-1').backport, true, 'one backport per PR');
+    const partner = { id: 'W-9', phase: 'awaiting_confirmation', completion: { kind: 'merged', prs: [{ url: PR }] }, production: { on: false, at: NOW } };
+    assert.equal(productionChecks({ ...f.store.state.work, 'W-9': partner }, () => true, later).find(x => x.id === 'W-9').backport, true, 'a record sharing the PR files no second backport');
+    assert.equal(productionChecks({ 'W-3': { ...partner, id: 'W-3', repo: 'built-customer-implementations' } }, () => true, later).length, 0, 'a repo with no production branch is never read');
     assert.equal(signedOff(f.store.state, id, 'intake'), true);
     assert.equal(signedOff(f.store.state, id, 'root-cause'), true);
     assert.equal(signedOff(f.store.state, id, 'ready'), false, 'its own PR still needs its ready sign-off');
@@ -380,17 +383,21 @@ test("support work builds on a hotfix branch from its first dispatch, and a brie
   assert.deepEqual(hotfixStamp(true, { ...w, links: { pr: PR, branch: 'alex/x' } }), [], 'an existing PR is left alone');
   const f = await serve();
   try {
+    f.store.append({ kind: 'update', target: 'W-1', payload: { links: { pr: null } } }, { now: NOW, by: 'test' });
     const [code, body] = await f.act(S1, 'assign', { work: 'W-1', assignmentId: 'R1', kind: 'work', status: 'started', branch: 'alex/tw-1-fix' });
     assert.equal(code, 409);
     assert.match(body.error, /support work: every support PR is a hotfix/);
     const plain = await serve({ support: false });
     try { assert.notEqual((await plain.act(S1, 'assign', { work: 'W-1', assignmentId: 'R1', kind: 'work', status: 'started', branch: 'alex/tw-1-fix' }))[0], 409); } finally { plain.close(); }
+    const inFlight = await serve();
+    try { assert.notEqual((await inFlight.act(S1, 'progress', { work: 'W-1', text: 'note', branch: 'alex/tw-1-fix' }))[0], 409, 'support work already on a PR keeps its branch'); } finally { inFlight.close(); }
   } finally { f.close(); }
 });
 
 test('one place decides that a PR base is production: no other module compares a base to the literal (W-800)', async () => {
   const { readFileSync, readdirSync } = await import('node:fs');
   const files = ['core', 'bin', 'effects', 'views'].flatMap(d => readdirSync(new URL(`../${d}/`, import.meta.url)).filter(f => f.endsWith('.mjs')).map(f => `${d}/${f}`));
-  const copies = files.filter(f => f !== 'core/work.mjs' && /[!=]==\s*'production'|'production'\s*[!=]==/.test(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')));
-  assert.deepEqual(copies, [], 'use targetsProduction from core/work.mjs');
+  const copies = re => files.filter(f => f !== 'core/work.mjs' && re.test(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')));
+  assert.deepEqual(copies(/[!=]==\s*'production'|'production'\s*[!=]==/), [], 'use targetsProduction from core/work.mjs');
+  assert.deepEqual(copies(/\^hotfix\\\//), [], 'use isHotfixBranch from core/work.mjs');
 });

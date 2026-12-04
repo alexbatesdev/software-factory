@@ -187,7 +187,7 @@ function autoDispatchTick() {
     const cmds = [
       ...(p.owner ? [{ kind: 'update', target: p.id, payload: { stream: p.owner, ...(w.owner ? {} : { owner: p.owner }) } }] : []),
       // W-800: support work is a hotfix from its first round: the factory names its branch, so isHotfix holds before any PR.
-      ...(p.action === 'request' ? hotfixStamp(supportOf(s, p.id), w) : []),
+      ...hotfixStamp(supportOf(s, p.id), w),
       { kind: 'event', target: p.id, payload: p.action === 'queue' ? { type: 'transition', to: 'queued' } : { type: 'request', request: 'dispatch' } },
       { kind: 'event', target: p.id, payload: { type: 'note', text: `Auto-dispatched to ${p.to}: ${p.reason}.` } },
     ];
@@ -489,9 +489,12 @@ async function productionTick() {
     if (prs.length !== c.prs.length) continue;
     const read = await Promise.all(prs.map(async p => {
       const [, owner, repo] = /github\.com\/([^/]+)\/([^/]+)\/pull\//.exec(p.url) || [];
-      const on = targetsProduction(p.base) || (!!p.mergeCommit && ['behind', 'identical'].includes(await readCompare(owner, repo, PRODUCTION, p.mergeCommit).catch(() => '')));
-      return { url: p.url, base: p.base, on };
+      if (targetsProduction(p.base)) return { url: p.url, base: p.base, on: true };
+      // A compare GitHub couldn't answer is no reading: skip the record this tick rather than call the fix not live.
+      const status = p.mergeCommit ? await readCompare(owner, repo, PRODUCTION, p.mergeCommit).catch(() => null) : null;
+      return status ? { url: p.url, base: p.base, on: ['behind', 'identical'].includes(status) } : null;
     }));
+    if (read.includes(null)) { once(`production check ${c.id}: GitHub compare unread`); continue; }
     apply([{ kind: 'event', target: c.id, payload: { type: 'production', prs: read } }], 'poller (production)');
     const off = prs.filter((p, i) => !read[i].on);
     if (off.length && !c.backport) try { const { id } = store.append({ kind: 'create', payload: backportCreate(s.work[c.id], off[0]) }, by('factory (production)')); log(`backport ${id} for ${c.id}`); } catch (e) { once(`backport ${c.id}: ${e.message}`); }

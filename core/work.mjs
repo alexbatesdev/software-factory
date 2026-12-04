@@ -81,7 +81,10 @@ export const isFactoryWork = w => w.kind === 'factory' || w.repo === FACTORY_REP
 /** The one place that says a PR base is production: support PRs must target it (W-797, W-800), and it marks a hotfix. */
 export const PRODUCTION = 'production';
 export const targetsProduction = base => base === PRODUCTION;
-export const isHotfix = w => !!w.hotfix || /^hotfix\//.test(w.links?.branch || '');
+export const isHotfixBranch = branch => /^hotfix\//.test(branch || '');
+/** Built's production-hotfix flow is built-rails' (Alex 10-14); other repos' support work has no production branch to target. */
+export const hotfixRepo = w => (w.repo || DEFAULT_REPO) === DEFAULT_REPO;
+export const isHotfix = w => !!w.hotfix || isHotfixBranch(w.links?.branch);
 // Support goes ahead of every non-support job, Alex-prioritised ones included (Alex, 11-30, W-680); within a rank, priority then oldest.
 const rank = w => isHotfix(w) ? 0 : w.support ? 1 : (w.findings || []).some(isBlocker) ? 2 : 2 + (w.priority ?? 3);
 export const queueOrder = (a, b) => rank(a) - rank(b) || (a.priority ?? 3) - (b.priority ?? 3) || Number(a.id.slice(2)) - Number(b.id.slice(2));
@@ -119,7 +122,7 @@ export function createWork(f, ctx) {
   };
   checkTuning(f);
   for (const k of Object.keys(TUNING)) if (f[k]) w[k] = f[k];
-  if (f.backportOf) w.backportOf = f.backportOf;
+  if (f.backportOf) Object.assign(w, { backportOf: f.backportOf, backportPr: f.backportPr || null });
   if (String(f.alexAsked || '').trim()) w.alexAsked = String(f.alexAsked).trim().slice(0, 1000);
   note(w, ctx, phase === 'proposed' ? `Proposed${w.proposedFrom ? ` from ${w.proposedFrom}` : ''}.` : 'Created.');
   return w;
@@ -1296,7 +1299,7 @@ export function prReadyPreflight(w, remote, ctx = {}) {
   const r = [];
   if (w.phase !== 'ready_for_human') r.push(`${w.id} is ${w.phase}, not ready for review.`);
   if (w.mergeHold?.draft) r.push(`Kept draft: ${w.mergeHold.why}.`);
-  if (ctx.supportReady != null && remote?.base && !targetsProduction(remote.base)) r.push(`${w.links?.pr} targets ${remote.base}: a support PR is a hotfix and targets production (Alex, 10-14 and 12-04; W-797).`);
+  if (ctx.supportReady != null && hotfixRepo(w) && remote?.base && !targetsProduction(remote.base)) r.push(`${w.links?.pr} targets ${remote.base}: a support PR is a hotfix and targets production (Alex, 10-14 and 12-04; W-797).`);
   if (ctx.supportReady === false) r.push(`A support PR goes ready only after Alex signs off its intake, root-cause and ready checkpoints, ready at ${w.head} (W-677).`);
   const g = gate(w, ctx);
   if (!g.ok) r.push(...g.reasons);
