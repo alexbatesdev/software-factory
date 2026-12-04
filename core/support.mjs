@@ -20,7 +20,12 @@ export const checkpointOptions = cp => cp === 'prod-read'
   : [{ key: 'a', text: 'Signed off' }, { key: 'b', text: 'Send it back' }];
 
 /** The checkpoint part of an ask's payload, validated; null for an ordinary question. */
-export function checkpointAsk(a, w) {
+/** Alex 10-14 (memory hotfix-branch-off-production), 12-04 on #9176: every support PR is a hotfix. */
+export const HOTFIX_RULE = 'every support PR is a hotfix: branch off origin/production, PR base production, title starting "Hotfix:", and no matching main PR (Alex, 10-14 and 12-04)';
+/** W-797: why a support PR whose GitHub base isn't production can't go ready, or null. */
+export const hotfixBaseProblem = (pr, base) => base && base !== 'production' ? `${pr} targets ${base}, but ${HOTFIX_RULE}. Re-cut it before its ready checkpoint.` : null;
+
+export function checkpointAsk(a, w, { base = null } = {}) {
   if (!a.checkpoint) return null;
   const need = CHECKPOINTS[a.checkpoint] || fail(`checkpoint is one of ${Object.keys(CHECKPOINTS).join(', ')}.`);
   if (!w) fail('A checkpoint is asked on a support record: give work.');
@@ -31,6 +36,7 @@ export function checkpointAsk(a, w) {
   const missing = Object.keys(need).filter(k => !text(details[k]));
   if (missing.length) fail(`A ${a.checkpoint} checkpoint needs details: ${missing.map(k => `${k} (${need[k]})`).join('; ')}.`);
   if (a.checkpoint === 'ready' && !w.head) fail('A ready checkpoint is asked on a PR head; this record has none yet.');
+  if (a.checkpoint === 'ready' && hotfixBaseProblem(w.links?.pr, base)) fail(hotfixBaseProblem(w.links?.pr, base));
   return { checkpoint: a.checkpoint, details: Object.fromEntries(Object.keys(need).map(k => [k, text(details[k]).slice(0, 4000)])), ...(a.checkpoint === 'ready' && { head: w.head }) };
 }
 

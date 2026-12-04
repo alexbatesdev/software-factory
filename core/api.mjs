@@ -162,7 +162,7 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     // W-677: a support checkpoint goes to Alex alone, with the details he signs off and options only the factory sets.
     if (action === 'ask' && args.checkpoint) {
       if (!supportOf(s, args.work)) return [409, { error: `${args.work || 'A record'} is not a support record; checkpoints are for support work (W-677).` }];
-      try { args = { ...args, ...checkpointAsk(args, s.work[args.work]), options: checkpointOptions(args.checkpoint), recommend: null }; } catch (e) { return [400, { error: e.message }]; }
+      try { args = { ...args, ...checkpointAsk(args, s.work[args.work], { base: observed().prs?.get?.(s.work[args.work]?.links?.pr)?.base || null }), options: checkpointOptions(args.checkpoint), recommend: null }; } catch (e) { return [400, { error: e.message }]; }
       const { thread: th, hasTask } = supportThreadOf(s, args.work);
       // A support record with no Teamwork task anywhere on its chain has no thread to read; one with a task waits for the snapshot.
       if (args.checkpoint === 'intake' && !th && hasTask) return [409, { error: `${args.work}'s Teamwork thread snapshot isn't fetched yet: the factory reads the whole thread for every support record within 10 minutes (W-685). File the intake after it appears.` }];

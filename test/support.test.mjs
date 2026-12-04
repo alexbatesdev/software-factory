@@ -293,3 +293,26 @@ test('new Teamwork comments on a support record go to a seat that can judge them
   const running = { ...queued, assignments: [{ id: 'R1', status: 'started' }] };
   assert.equal(threadNews(running, t, { commentIds: ['6463112'] }, cfg).to, 'sup: stream-1', 'a running job: its stream judges');
 });
+
+test('a support PR that targets anything but production gets no ready checkpoint and is never marked ready (W-797: #9176, #9218 on main)', async () => {
+  const { checkpointAsk } = await import('../core/support.mjs');
+  const w = { id: 'W-1', head: 'abc1234', links: { pr: PR } };
+  assert.throws(() => checkpointAsk(ask('ready'), w, { base: 'main' }), /targets main.*hotfix.*origin\/production/);
+  assert.equal(checkpointAsk(ask('ready'), w, { base: 'production' }).checkpoint, 'ready');
+  assert.equal(checkpointAsk(ask('intake'), w, { base: 'main' }).checkpoint, 'intake', 'only the ready checkpoint is on the PR');
+  const ready = { ...w, phase: 'ready_for_human' }, onMain = { head: 'abc1234', base: 'main' }, why = r => r.some(x => /W-797/.test(x));
+  assert.equal(why(prReadyPreflight(ready, onMain, { supportReady: true })), true);
+  assert.equal(why(prReadyPreflight(ready, { ...onMain, base: 'production' }, { supportReady: true })), false);
+  assert.equal(why(prReadyPreflight(ready, onMain, { supportReady: null })), false, 'non-support work targets main as usual');
+});
+
+test("a support record's dispatch notice carries the hotfix rule for the worker's brief (W-797)", async () => {
+  const { inboxCommands } = await import('../core/inbox.mjs');
+  const f = await serve();
+  try {
+    const s = f.store.state, w = Object.values(s.work)[0];
+    const cmds = inboxCommands({ ...s, work: { ...s.work, [w.id]: { ...w, phase: 'queued', stream: S1, requests: [{ id: 'R1', type: 'dispatch', at: NOW, ack: null }] } } }, { supervisors: [S1], seats: [S1] });
+    const text = cmds.cmds.map(c => c.payload.text).find(t => /R1 dispatch/.test(t)) || '';
+    assert.match(text, /Support \(W-797\): every support PR is a hotfix: branch off origin\/production, PR base production, title starting "Hotfix:"/);
+  } finally { f.close(); }
+});

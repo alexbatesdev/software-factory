@@ -1283,6 +1283,7 @@ export function prReadyPreflight(w, remote, ctx = {}) {
   const r = [];
   if (w.phase !== 'ready_for_human') r.push(`${w.id} is ${w.phase}, not ready for review.`);
   if (w.mergeHold?.draft) r.push(`Kept draft: ${w.mergeHold.why}.`);
+  if (ctx.supportReady != null && remote?.base && remote.base !== 'production') r.push(`${w.links?.pr} targets ${remote.base}: a support PR is a hotfix and targets production (Alex, 10-14 and 12-04; W-797).`);
   if (ctx.supportReady === false) r.push(`A support PR goes ready only after Alex signs off its intake, root-cause and ready checkpoints, ready at ${w.head} (W-677).`);
   const g = gate(w, ctx);
   if (!g.ok) r.push(...g.reasons);
