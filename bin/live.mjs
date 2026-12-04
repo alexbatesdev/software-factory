@@ -919,8 +919,8 @@ every(3600000, async function outcomesTick() {
 // W-732: a pushed factory fix isn't live until the server restarts; say so instead of letting the record read done.
 every(300000, async function serverBehindTick() {
   if (DRY || !FACTORY_VERSION) return;
-  const out = await run('git', ['-C', ROOT, 'log', '--format=%h %ct %s', `${FACTORY_VERSION}..HEAD`]).then(r => r.stdout.trim(), () => '');
-  const commits = out ? out.split('\n').map(l => { const [sha, ct, ...s] = l.split(' '); return { sha, at: Number(ct) * 1000, subject: s.join(' ') }; }) : [];
+  const out = await run('git', ['-C', ROOT, 'log', '--format=%h %ct %(trailers:key=Restart,valueonly,separator=%x2C)%x1f%s', `${FACTORY_VERSION}..HEAD`]).then(r => r.stdout.trim(), () => '');
+  const commits = out ? out.split('\n').map(l => { const [head, subject] = l.split('\x1f'), [sha, ct, ...t] = head.split(' '); return { sha, at: Number(ct) * 1000, subject, urgent: /urgent/i.test(t.join(' ')) }; }) : [];
   const note = serverBehindNote({ boot: FACTORY_VERSION, commits, messages: store.state.messages, now: Date.now() });
   if (note) apply([{ kind: 'message', payload: note }], 'factory (version)');
 });

@@ -242,7 +242,7 @@ test('two host workers on one stream: each stop wakes the supervisor, naming the
 
 test('local-head hears once per head that pushed factory commits are not live until the server restarts (W-732)', async () => {
   const { serverBehindNote } = await import('../core/notifier.mjs');
-  const now = Date.parse('2026-12-02T09:00:00Z');
+  const now = Date.parse('2026-12-02T19:05:00Z'); // Wednesday 12:05 in Denver: the midday window (W-814)
   const commits = [{ sha: 'f27f630', at: Date.parse('2026-12-02T01:04:12Z'), subject: 'Heal leaves a record alone (W-728)' }, { sha: '57acef7', at: Date.parse('2026-12-01T22:18:53Z'), subject: 'Sandbox baseline (W-722)' }];
   const note = serverBehindNote({ boot: '157f4a2', commits, messages: {}, now });
   assert.equal(note.to, 'local-head');
@@ -250,4 +250,26 @@ test('local-head hears once per head that pushed factory commits are not live un
   assert.equal(serverBehindNote({ boot: '157f4a2', commits, messages: { m: { about: note.about } }, now }), null, 'once per head');
   assert.equal(serverBehindNote({ boot: '157f4a2', commits: [], messages: {}, now }), null, 'nothing newer');
   assert.equal(serverBehindNote({ boot: '157f4a2', commits: [{ ...commits[0], at: now - 60000 }], messages: {}, now }), null, 'waits for a burst of commits to settle');
+});
+
+test('restart asks are batched: a non-urgent commit waits for the midday or end-of-day window, an urgent one is told at once (W-814)', async () => {
+  const { serverBehindNote, restartWindow } = await import('../core/notifier.mjs');
+  const at = iso => Date.parse(iso), boot = '6b7eeb6';
+  const fix = { sha: 'aaa1111', at: at('2026-12-04T15:00:00Z'), subject: 'Tidy a log line (W-900)' };
+  const hot = { sha: 'bbb2222', at: at('2026-12-04T15:30:00Z'), subject: 'Stop a wrong dispatch (W-901)', urgent: true };
+  const note = (commits, now, messages = {}) => serverBehindNote({ boot, commits, messages, now: at(now) });
+  assert.equal(restartWindow(at('2026-12-04T19:30:00Z')), '2026-12-04@12', 'Friday 12:30 Denver');
+  assert.equal(restartWindow(at('2026-12-05T00:10:00Z')), '2026-12-04@17', 'Friday 17:10 Denver');
+  assert.equal(restartWindow(at('2026-12-04T21:00:00Z')), null, '14:00 Denver: between windows');
+  assert.equal(restartWindow(at('2026-12-05T19:30:00Z')), null, 'Saturday: no windows');
+  assert.equal(note([fix], '2026-12-04T16:00:00Z'), null, '09:00 Denver: a non-urgent fix waits');
+  const midday = note([fix], '2026-12-04T19:05:00Z');
+  assert.match(midday.text, /aaa1111 Tidy.*12:00 restart window/);
+  assert.equal(note([fix], '2026-12-04T19:40:00Z', { m: { about: midday.about } }), null, 'once per window');
+  const later = { ...fix, sha: 'ccc3333', at: at('2026-12-04T19:20:00Z') };
+  assert.equal(note([later, fix], '2026-12-04T19:45:00Z', { m: { about: midday.about } }), null, 'a fix landing after the midday ask waits for 17:00');
+  assert.match(note([later, fix], '2026-12-05T00:05:00Z', { m: { about: midday.about } }).text, /2 newer commit.*17:00 restart window/);
+  const now = note([hot, fix], '2026-12-04T16:00:00Z');
+  assert.match(now.text, /bbb2222 \(urgent\) Stop.*aaa1111 Tidy.*bbb2222 is urgent, so ask now/, 'urgent: at once, listing everything pending');
+  assert.equal(note([hot, fix], '2026-12-04T16:30:00Z', { m: { about: now.about } }), null, 'an urgent commit is told once');
 });

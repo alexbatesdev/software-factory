@@ -220,11 +220,31 @@ export function planIdleOwners({ seats, works, watch = {}, now, graceMs = 600000
   return { watch: next, due };
 }
 
-/** Commits on the factory's own repo newer than the running server: once the newest has settled, one note to local-head per head. */
+/** W-814 (Alex 12-04): restart asks are batched. The weekday windows, in Denver time, when every pending commit is asked for at once. */
+const RESTART_WINDOWS = [12, 17], RESTART_TZ = 'America/Denver', WINDOW_MS = 3600000;
+/** The window open at `now`, as a key (YYYY-MM-DD@H), or null: weekdays only, for an hour from each window's start. */
+export function restartWindow(now) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: RESTART_TZ, hourCycle: 'h23', weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+    .formatToParts(new Date(now)).map(x => [x.type, x.value]));
+  if (['Sat', 'Sun'].includes(p.weekday)) return null;
+  const mins = Number(p.hour) * 60 + Number(p.minute), h = RESTART_WINDOWS.find(w => mins >= w * 60 && mins < w * 60 + WINDOW_MS / 60000);
+  return h == null ? null : `${p.year}-${p.month}-${p.day}@${h}`;
+}
+
+/**
+ * Commits on the factory's own repo newer than the running server, as one note to local-head. An urgent commit (a `Restart: urgent`
+ * trailer: it stops wrong work being dispatched, a customer-visible mistake or a stuck stream) is told once it settles; the rest wait
+ * for the next restart window (W-814), and each note lists everything pending.
+ */
 export function serverBehindNote({ boot, commits, messages, now, graceMs = 600000 }) {
   const head = commits[0];
   if (!boot || !head || now - head.at < graceMs) return null;
-  if (Object.values(messages).some(m => m.about?.serverBehind === head.sha)) return null;
-  const list = commits.slice(0, 5).map(c => `${c.sha} ${c.subject}`).join('; ') + (commits.length > 5 ? `; and ${commits.length - 5} more` : '');
-  return { to: 'local-head', about: { serverBehind: head.sha }, text: `${PREFIX} The factory server is running ${boot}, but its repo has ${commits.length} newer commit(s) that aren't live until the server restarts: ${list}. Ask Alex to restart the factory server.` };
+  const told = Object.values(messages).map(m => m.about || {});
+  const urgent = commits.find(c => c.urgent && !told.some(a => a.serverBehind === c.sha || a.urgentSeen?.includes(c.sha)));
+  const window = restartWindow(now);
+  if (!urgent && (!window || told.some(a => a.restartWindow === window || a.serverBehind === head.sha))) return null;
+  const list = commits.slice(0, 5).map(c => `${c.sha}${c.urgent ? ' (urgent)' : ''} ${c.subject}`).join('; ') + (commits.length > 5 ? `; and ${commits.length - 5} more` : '');
+  const why = urgent ? `${urgent.sha} is urgent, so ask now` : `This is the ${window.split('@')[1]}:00 restart window`;
+  return { to: 'local-head', about: { serverBehind: head.sha, urgentSeen: commits.filter(c => c.urgent).map(c => c.sha), ...(window && !urgent ? { restartWindow: window } : {}) },
+    text: `${PREFIX} The factory server is running ${boot}, but its repo has ${commits.length} newer commit(s) that aren't live until the server restarts: ${list}. ${why} (W-814): ask Alex to restart the factory server.` };
 }
