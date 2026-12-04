@@ -18,7 +18,7 @@ function started(at = T) {
   const w = store.state.work['W-1'];
   Object.assign(w, { stream: SUP, head: 'b'.repeat(40) });
   w.assignments = [{ id: 'R1', kind: 'implementation', owner: 'sbx: stream-2', status: 'started', version: 1, brief: null,
-    evidence: 'Brief ~/Code/plans/w1-r1-brief.md (VM /tmp/brief/).', at, history: [{ status: 'queued', at }, { status: 'started', at }], startedFrom: { head: 'c'.repeat(40) } }];
+    evidence: 'Brief ~/Code/plans/w1-r1-brief.md (VM /tmp/brief/).', at, history: [{ status: 'queued', at }], startedFrom: { head: 'c'.repeat(40) } }];
   return store;
 }
 
@@ -93,7 +93,7 @@ test("a run's manifest records its spec resolution; the first attempt's stays th
   assert.deepEqual(store.state.manifests['W-1/R1/1'].spec, pin(1));
   // Parked, then resumed after the spec moved on: the resume records what it saw, the contract doesn't move.
   const a = store.state.work['W-1'].assignments[0];
-  a.history.push({ status: 'blocked', at: T }, { status: 'started', at: '2026-11-14T00:00:00.000Z' });
+  a.history.push({ status: 'started', at: T }, { status: 'blocked', at: '2026-11-14T00:00:00.000Z' });
   v = 2;
   await captureManifests(store, withSpec(tmpdir()));
   assert.equal(store.state.manifests['W-1/R1/2'].spec.commit, 'c2');

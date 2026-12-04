@@ -1,7 +1,7 @@
 // The review benchmark's fixed inputs (evolution phase 1 step 5), drawn from the board's history. Pure: the bench
 // script pins each case's base from GitHub and writes the corpus file.
 import { createHash } from 'node:crypto';
-import { escapes } from './work.mjs';
+import { escapes, timesEntered } from './work.mjs';
 
 const SHA = /\b(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/;
 // Feedback after a clean review counts as a miss only when a fix commit is named for it and it isn't marked nothing-to-do.
@@ -56,7 +56,7 @@ export function selectCorpus(cands, n = { miss: 4, defect: 3, clean: 3 }) {
 export function qualityReport(state, since) {
   const ws = Object.values(state.work), arts = Object.values(state.artifacts || {});
   const reviews = ws.flatMap(w => (w.reviews || []).filter(r => !r.forAlex && r.at >= since).map(r => ({ w, r })));
-  const started = ws.flatMap(w => (w.assignments || []).flatMap(a => (a.history || []).filter(h => h.status === 'started' && h.at >= since).map(() => `${w.id}/${a.id}`)));
+  const started = ws.flatMap(w => (w.assignments || []).flatMap(a => timesEntered(a, 'started').filter(at => at >= since).map(() => `${w.id}/${a.id}`)));
   return {
     since,
     reviews: { total: reviews.length, clean: reviews.filter(x => x.r.result === 'clean').length, findings: reviews.filter(x => x.r.result === 'findings').length,

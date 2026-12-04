@@ -2,6 +2,7 @@
 // start. Instruction files are kept by hash in the artifact store, so a later reader sees the text that was used.
 import { createHash } from 'node:crypto';
 import { looksSecret, parseLink, storeBytes } from './artifacts.mjs';
+import { timesEntered } from './work.mjs';
 
 export const MANIFEST_KINDS = ['manifest'];
 export const MANIFEST_FROM = '2026-11-13T16:00:00.000Z';
@@ -13,15 +14,14 @@ export function foldManifest(state, { payload: p, ctx }) {
   return p.key;
 }
 
-const attemptsOf = a => (a.history || []).filter(h => h.status === 'started');
 
 /** Started attempts since MANIFEST_FROM with no manifest yet. */
 export function manifestsDue(state) {
   const out = [];
   for (const w of Object.values(state.work))
-    for (const a of w.assignments || []) attemptsOf(a).forEach((h, i) => {
+    for (const a of w.assignments || []) timesEntered(a, 'started').forEach((at, i) => {
       const key = `${w.id}/${a.id}/${i + 1}`;
-      if (h.at >= MANIFEST_FROM && !state.manifests?.[key]) out.push({ w, a, attempt: i + 1, key });
+      if (at >= MANIFEST_FROM && !state.manifests?.[key]) out.push({ w, a, attempt: i + 1, key });
     });
   return out;
 }

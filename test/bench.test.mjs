@@ -52,11 +52,27 @@ test('the quality report counts reviews, retained evidence, manifests and unadju
   const s = { work: { 'W-1': state.work['W-1'], 'W-3': state.work['W-3'] },
     artifacts: { k: { work: 'W-3', head: H('c'), status: 'retained' } },
     manifests: { 'W-3/R1/1': { run: { work: 'W-3' } } } };
-  s.work['W-3'] = { ...s.work['W-3'], assignments: [{ id: 'R1', history: [{ status: 'started', at: '2026-11-03T00:00:00Z' }] }] };
+  s.work['W-3'] = { ...s.work['W-3'], assignments: [{ id: 'R1', status: 'started', history: [{ status: 'queued', at: '2026-11-03T00:00:00Z' }] }] };
   const r = qualityReport(s, '2026-11-01T00:00:00Z');
   assert.deepEqual(r.reviews, { total: 3, clean: 2, findings: 1, evidenceRetained: 1 });
   assert.deepEqual(r.runs, { started: 1, withManifest: 1 });
   assert.equal(r.escapesUnadjudicated, 1);
+});
+
+test("a job's progress notes are not new attempts: only each move into started is (W-807)", async () => {
+  const { qualityReport } = await import('../core/bench.mjs');
+  const { manifestsDue } = await import('../core/manifest.mjs');
+  const { applyEvent } = await import('../core/work.mjs');
+  let w = { id: 'W-9', title: 'x', phase: 'implementation', requests: [], updates: [], assignments: [{ id: 'R1', kind: 'implementation', owner: 'sbx: s', status: 'queued', version: 1, at: '2026-12-01T00:00:00Z', history: [] }] };
+  const step = (stage, now, extra = {}) => { w = applyEvent(w, { type: 'progress', assignmentId: 'R1', expectedVersion: w.assignments[0].version, stage, text: stage, ...extra }, { now, by: 'sup: s' }).work; };
+  step('started', '2026-12-01T01:00:00Z');
+  step('working', '2026-12-01T02:00:00Z');
+  step('working', '2026-12-01T03:00:00Z');
+  step('blocked', '2026-12-01T04:00:00Z', { waitingOn: 'TB-1' });
+  step('started', '2026-12-01T05:00:00Z');
+  const st = { work: { 'W-9': w }, manifests: {}, artifacts: {} };
+  assert.deepEqual(manifestsDue(st).map(d => d.key), ['W-9/R1/1', 'W-9/R1/2']);
+  assert.equal(qualityReport(st, '2026-11-30T00:00:00Z').runs.started, 2);
 });
 
 test('an 8-digit task id in a note is not a fix commit', () => {
