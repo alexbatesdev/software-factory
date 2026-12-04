@@ -116,6 +116,7 @@ export function createWork(f, ctx) {
   };
   checkTuning(f);
   for (const k of Object.keys(TUNING)) if (f[k]) w[k] = f[k];
+  if (f.backportOf) w.backportOf = f.backportOf;
   if (String(f.alexAsked || '').trim()) w.alexAsked = String(f.alexAsked).trim().slice(0, 1000);
   note(w, ctx, phase === 'proposed' ? `Proposed${w.proposedFrom ? ` from ${w.proposedFrom}` : ''}.` : 'Created.');
   return w;
@@ -459,7 +460,8 @@ export function applyEvent(work, e, ctx) {
       // The poller saw the PR(s) this work is implemented in merge, verified on GitHub just now. Teamwork closure stays human.
       if (!e.prs?.length || e.prs.some(p => p.state !== 'MERGED')) fail('Closing as merged needs every PR verified merged just now.');
       const mergedAt = e.prs.map(p => p.mergedAt).filter(Boolean).sort().at(-1) || ctx.now;
-      const confirms = (e.support ?? w.support) && mergedAt >= SUPPORT_CONFIRMS_FROM;
+      // A backport (W-800) is done on merge: the customer's confirmation lives on the record it carries to production.
+      const confirms = (e.support ?? w.support) && !w.backportOf && mergedAt >= SUPPORT_CONFIRMS_FROM;
       w.phase = confirms ? 'awaiting_confirmation' : 'done';
       w.completion = { kind: 'merged', prs: e.prs.map(p => ({ url: p.url, mergedAt: p.mergedAt || null })), at: ctx.now, by: ctx.by };
       note(w, ctx, `${confirms ? 'Merged' : 'Done'}: ${e.prs.map(p => `#${String(p.url).split('/pull/')[1]}`).join(', ')} merged. ${confirms ? "Open until the customer's case is confirmed fixed: ask checkpoint confirmed with who confirmed it and the link (W-677)." : 'Not closed in Teamwork.'}${e.outstanding?.length ? ` Alex merged past: ${e.outstanding.join('; ')}.` : ''}`);

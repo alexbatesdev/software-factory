@@ -166,5 +166,9 @@ export function closedPrWithdrawals(works, prs) {
 export function productionChecks(works, isSupport, nowMs, everyMs = 3600000) {
   return Object.values(works).filter(w => w.phase === 'awaiting_confirmation' && w.completion?.kind === 'merged' && isSupport(w.id)
     && (!w.production || (!w.production.on && nowMs - Date.parse(w.production.at) >= everyMs)))
-    .map(w => ({ id: w.id, prs: w.completion.prs.map(p => p.url) }));
+    .map(w => {
+      // Once its backport merged, that PR is what carries the fix to production.
+      const bp = Object.values(works).find(b => b.backportOf === w.id && b.completion?.kind === 'merged');
+      return { id: w.id, prs: (bp || w).completion.prs.map(p => p.url), backport: Object.values(works).some(b => b.backportOf === w.id && b.phase !== 'cancelled') };
+    });
 }

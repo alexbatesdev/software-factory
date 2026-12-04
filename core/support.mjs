@@ -43,7 +43,19 @@ export function checkpointAsk(a, w, { base = null } = {}) {
 
 /** True once Alex signed off this checkpoint on the record (a ready one at that head); a withdrawn, superseded or sent-back one never counts. */
 export const signedOff = (state, id, cp, { head } = {}) => Object.values(state.questions || {}).some(q =>
-  q.work === id && q.checkpoint === cp && q.status === 'answered' && q.answer?.choice === 'a' && (!head || sameSha(q.head, head)));
+  q.work === id && q.checkpoint === cp && q.status === 'answered' && q.answer?.choice === 'a' && (!head || sameSha(q.head, head)))
+  // W-800: a production backport carries an already diagnosed fix: its intake and root cause are the original's.
+  || (['intake', 'root-cause'].includes(cp) && !!state.work?.[id]?.backportOf && signedOff(state, state.work[id].backportOf, cp));
+
+/** W-800: the record that carries a merged-off-production support fix to production. Pure. */
+export function backportCreate(w, pr) {
+  const n = String(pr.url).split('/pull/')[1];
+  return { title: `Hotfix: backport ${w.id} (#${n}) to production`, kind: 'build', repo: w.repo || 'built-rails', parent: w.id, backportOf: w.id, phase: 'ready', priority: 1,
+    links: { branch: `hotfix/${w.id.toLowerCase()}-backport` }, source: { type: 'agent', by: 'factory (production)' },
+    objective: [`${w.id}'s fix ${pr.url} merged into ${pr.base}, so the customer does not have it: ${HOTFIX_RULE}.`,
+      `Branch hotfix/${w.id.toLowerCase()}-backport off origin/production, cherry-pick the PR's own commits (${(pr.recentCommits || []).join(', ') || 'see the PR'}; skip merges from ${pr.base}), resolve conflicts against production's code, run the touched specs, and open the PR with base production and a "Hotfix:" title. No new main PR: production merges back into main.`,
+      `Intake and root cause are ${w.id}'s, already signed off; only the ready checkpoint is asked here, at this PR's head.`].join('\n') };
+}
 
 /** The checkpoints Alex signs before this one, in his order: intake, root cause, then ready. */
 export const BEFORE = { 'root-cause': ['intake'], ready: ['intake', 'root-cause'] };

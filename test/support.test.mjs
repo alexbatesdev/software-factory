@@ -326,7 +326,7 @@ test("a merged support fix that isn't on production says so, can't be confirmed 
     f.store.append({ kind: 'event', target: 'W-1', payload: { type: 'merged', prs: [{ url: PR2, state: 'MERGED', mergedAt: NOW }], support: true } }, { now: NOW, by: 'poller' });
     const w = () => f.store.state.work['W-1'], support = () => true;
     assert.equal(w().phase, 'awaiting_confirmation');
-    assert.deepEqual(productionChecks(f.store.state.work, support, Date.parse(NOW)), [{ id: 'W-1', prs: [PR2] }], 'unread: check it');
+    assert.deepEqual(productionChecks(f.store.state.work, support, Date.parse(NOW)), [{ id: 'W-1', prs: [PR2], backport: false }], 'unread: check it');
     f.store.append({ kind: 'event', target: 'W-1', payload: { type: 'production', prs: [{ url: PR2, base: 'main', on: false }] } }, { now: NOW, by: 'poller' });
     assert.equal(w().production.on, false);
     assert.match(w().updates.at(-1).text, /Merged, not on production: .*pull\/1 merged into main/);
@@ -339,5 +339,31 @@ test("a merged support fix that isn't on production says so, can't be confirmed 
     f.store.append({ kind: 'event', target: 'W-1', payload: { type: 'production', prs: [{ url: PR2, base: 'main', on: true }] } }, { now: NOW, by: 'poller' });
     assert.equal(checkpointAsk(ask('confirmed'), w()).checkpoint, 'confirmed', 'once a release carries it');
     assert.deepEqual(productionChecks(f.store.state.work, support, Date.parse(NOW) + 7200000), [], 'on production: never re-read');
+  } finally { f.close(); }
+});
+
+test('a support fix merged off production gets a backport record that reuses its intake and root cause, and its merge into production marks the original live (W-800)', async () => {
+  const { productionChecks } = await import('../core/units.mjs');
+  const { backportCreate } = await import('../core/support.mjs');
+  const f = await serve();
+  try {
+    await f.sign('intake'); await f.sign('root-cause');
+    f.store.append({ kind: 'event', target: 'W-1', payload: { type: 'merged', prs: [{ url: PR, state: 'MERGED', mergedAt: NOW }], support: true } }, { now: NOW, by: 'poller' });
+    f.store.append({ kind: 'event', target: 'W-1', payload: { type: 'production', prs: [{ url: PR, base: 'main', on: false }] } }, { now: NOW, by: 'poller' });
+    const c = backportCreate(f.store.state.work['W-1'], { url: PR, base: 'main', recentCommits: ['aaa1111', 'bbb2222'] });
+    assert.match(c.title, /^Hotfix: backport W-1 \(#1\) to production$/);
+    assert.equal(c.links.branch, 'hotfix/w-1-backport', 'a hotfix branch from the first round');
+    assert.match(c.objective, /cherry-pick .*aaa1111, bbb2222.*base production/);
+    const { id } = f.store.append({ kind: 'create', payload: c }, { now: NOW, by: 'factory (production)' });
+    const later = Date.parse(NOW) + 7200000;
+    assert.equal(productionChecks(f.store.state.work, () => true, later).find(x => x.id === 'W-1').backport, true, 'one backport per record');
+    assert.equal(signedOff(f.store.state, id, 'intake'), true);
+    assert.equal(signedOff(f.store.state, id, 'root-cause'), true);
+    assert.equal(signedOff(f.store.state, id, 'ready'), false, 'its own PR still needs its ready sign-off');
+    const BP = 'https://github.com/builtforteams/built-rails/pull/2';
+    f.store.append({ kind: 'update', target: id, payload: { links: { pr: BP, branch: 'hotfix/w-1-backport' } } }, { now: NOW, by: 'test' });
+    f.store.append({ kind: 'event', target: id, payload: { type: 'merged', prs: [{ url: BP, state: 'MERGED', mergedAt: NOW }], support: true } }, { now: NOW, by: 'poller' });
+    assert.equal(f.store.state.work[id].phase, 'done', 'the backport closes on merge; confirmation stays on W-1');
+    assert.deepEqual(productionChecks(f.store.state.work, () => true, later).find(x => x.id === 'W-1').prs, [BP], 'W-1 is now read through its backport');
   } finally { f.close(); }
 });

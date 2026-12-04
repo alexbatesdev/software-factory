@@ -31,7 +31,7 @@ import { circleReady, readJobFailures } from '../sources/circleci.mjs';
 import { compareCheck, compareWarnings, withStaleness } from '../core/ci-compare.mjs';
 import { runBrakeman, AUDIT_CHECK } from '../sources/audit.mjs';
 import { buildProjects, inferRoots, projectNote, projectRoots, resolveSpec, specFollowUps, specView, triageCreates, taskOf } from '../core/projects.mjs';
-import { threadSnapshot, threadNews } from '../core/support.mjs';
+import { threadSnapshot, threadNews, backportCreate } from '../core/support.mjs';
 import { list as readFleet, herdrRaw } from '../fleet/herdr.mjs';
 import { seatsOf, planSeatRestarts, stopSeat, startSeat, seatRenames } from '../fleet/factory.mjs';
 import { toolsFor } from '../mcp/server.mjs';
@@ -491,8 +491,10 @@ async function productionTick() {
       return { url: p.url, base: p.base, on };
     }));
     apply([{ kind: 'event', target: c.id, payload: { type: 'production', prs: read } }], 'poller (production)');
+    const off = prs.filter((p, i) => !read[i].on);
+    if (off.length && !c.backport) try { const { id } = store.append({ kind: 'create', payload: backportCreate(s.work[c.id], off[0]) }, by('factory (production)')); log(`backport ${id} for ${c.id}`); } catch (e) { once(`backport ${c.id}: ${e.message}`); }
     if (!read.every(p => p.on) && !Object.values(store.state.messages).some(m => m.about?.offProduction === c.id))
-      apply([{ kind: 'message', payload: { to: 'local-head', work: c.id, about: { offProduction: c.id }, text: `[software factory] ${c.id} is support work whose PR merged into ${read.filter(p => !p.on).map(p => `${p.base} (${p.url})`).join(', ')}, not production: the customer does not have the fix, though it reads as merged. Tell Alex; it needs a production hotfix (W-800).` } }], 'factory');
+      apply([{ kind: 'message', payload: { to: 'local-head', work: c.id, about: { offProduction: c.id }, text: `[software factory] ${c.id} is support work whose PR merged into ${read.filter(p => !p.on).map(p => `${p.base} (${p.url})`).join(', ')}, not production: the customer does not have the fix, though it reads as merged. Tell Alex; the factory queued a production backport record for it (W-800).` } }], 'factory');
   }
 }
 
