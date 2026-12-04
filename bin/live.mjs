@@ -30,7 +30,7 @@ import { readPlanning } from '../sources/planning.mjs';
 import { circleReady, readJobFailures } from '../sources/circleci.mjs';
 import { compareCheck, compareWarnings, withStaleness } from '../core/ci-compare.mjs';
 import { runBrakeman, AUDIT_CHECK } from '../sources/audit.mjs';
-import { buildProjects, planBranches, inferRoots, projectNote, projectRoots, resolveSpec, specFollowUps, specView, triageCreates, taskOf } from '../core/projects.mjs';
+import { buildProjects, planBranches, planningMergeWaits, inferRoots, projectNote, projectRoots, resolveSpec, specFollowUps, specView, triageCreates, taskOf } from '../core/projects.mjs';
 import { threadSnapshot, threadNews, backportCreate, hotfixStamp } from '../core/support.mjs';
 import { list as readFleet, herdrRaw } from '../fleet/herdr.mjs';
 import { seatsOf, planSeatRestarts, stopSeat, startSeat, seatRenames } from '../fleet/factory.mjs';
@@ -264,6 +264,9 @@ async function projectsTick() {
   // Phase C: a planning job for each project the factory is about to work that has no plan on main yet.
   if (config.projects?.planningJobs) for (const c of triageCreates(buildProjects({ ...projectsRead, works: store.state.work, prs: ownPrs, me: config.githubLogin, meName: config.teamworkName }).projects, store.state.work, config.projects))
     try { const { id } = store.append({ kind: 'create', payload: c }, by('factory (projects)')); log(`planning job ${id}: ${c.title}`); } catch (e) { log(`planning job refused: ${e.message}`); }
+  // W-822: the planning PR's merge waits for code-complete, then it is Alex's.
+  for (const c of planningMergeWaits(buildProjects({ ...projectsRead, works: store.state.work, prs: ownPrs, me: config.githubLogin, meName: config.teamworkName }).projects, store.state.work))
+    try { store.append(c, by('factory (projects)')); } catch (e) { log(`planning merge wait ${c.target} refused: ${e.message}`); }
   writeFileSync(PROJECTS_CACHE, JSON.stringify(projectsRead));
   log(`projects: ${planning.length} read, ${Object.keys(trees).length} trees`);
   // Phase 2: a spec edit during a job on an enabled project becomes its follow-up; the job's brief and pin stand.

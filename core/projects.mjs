@@ -83,6 +83,26 @@ export function triageCreates(projects, works, cfg = {}) {
       source: { type: 'agent', by: 'factory (projects)', key: keyOf(p) } }));
 }
 
+/**
+ * W-822 (Alex 12-04): a project's planning PR merges at code-complete. Until every task's code PR is in review its record
+ * waits on that; then the merge is Alex's. Only the factory's own wait is replaced; one someone else set stands.
+ */
+const IN_REVIEW = ['in review', 'awaiting approval', 'done', 'cancelled'], BY = 'factory (projects)';
+export function planningMergeWaits(projects, works) {
+  const out = [];
+  for (const w of Object.values(works)) {
+    const slug = /^project:(.+)$/.exec(w.source?.key || '')?.[1], p = slug && projects.find(x => x.slug === slug);
+    if (!p || w.phase !== 'awaiting_human_approval' || !w.links?.pr || (w.waitingOn && w.waitingOn.by !== BY)) continue;
+    const ready = p.leaves.filter(l => IN_REVIEW.includes(l.state)).length, complete = p.leaves.length > 0 && ready === p.leaves.length;
+    const n = `#${w.links.pr.split('/pull/')[1]}`, who = complete ? 'Alex' : 'project code-complete';
+    if (w.waitingOn?.who === who) continue;
+    out.push({ kind: 'event', target: w.id, payload: { type: 'wait', who, evidence: `${ready} of ${p.leaves.length} task${p.leaves.length === 1 ? '' : 's'} have a code PR in review or are done`, ...(complete
+      ? { what: `merge the planning PR ${n}: every task's code PR is in review`, actor: 'alex' }
+      : { what: `the planning PR ${n} merges once every task's code PR is in review (Alex 12-04, W-822)`, actor: 'other' }) } });
+  }
+  return out;
+}
+
 /** The planning job's brief: the record's objective, so the supervisor briefs from it and nothing Built-specific lives in this repo. */
 export function triageObjective(p, { questionsTo = 'alex' } = {}) {
   const built = l => !!l.pr || ['done', 'cancelled', 'awaiting approval', 'in review'].includes(l.state);

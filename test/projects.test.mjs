@@ -179,3 +179,26 @@ test("a project whose README names no Teamwork root takes its records' top-level
   const twin = { 'W-7': { id: 'W-7', project: { id: '400', name: 'TeamTailor: switch to partner API' } } };
   assert.deepEqual(inferRoots([tt], { ...recs, ...twin }), [tt], 'two tasks with the title: no guess');
 });
+
+// W-822 (Alex 12-04): the factory's planning PR carries the project's decision log and merges at code-complete, not before.
+test("a project's planning PR waits for code-complete, then its merge goes to Alex; nobody else's wait is replaced", async () => {
+  const { planningMergeWaits } = await import('../core/projects.mjs');
+  const { openStore } = await import('../core/store.mjs');
+  const proj = states => [{ slug: 'tt', leaves: states.map((state, i) => ({ task: String(i), state })) }];
+  const s = openStore(':memory:'), c = { now: '2026-12-04T23:30:00.000Z', by: 'factory (projects)' };
+  const id = s.append({ kind: 'create', payload: { title: 'Plan project: TT', source: { type: 'agent', by: 'factory (projects)', key: 'project:tt' }, links: { pr: 'https://github.com/o/project-planning/pull/10' } } }, c).id;
+  // The fixture has no review history, so the fold would move it on; a real planning record stays awaiting approval.
+  const hold = () => { s.state.work[id].phase = 'awaiting_human_approval'; };
+  hold();
+  const step = states => { const cmds = planningMergeWaits(proj(states), s.state.work); for (const x of cmds) { s.append(x, c); hold(); } return cmds.length; };
+  assert.equal(step(['in review', 'building', 'not started']), 1);
+  assert.deepEqual([s.state.work[id].waitingOn.who, s.state.work[id].waitingOn.actor], ['project code-complete', 'other'], 'not on Alex before code-complete');
+  assert.equal(step(['in review', 'in review', 'building']), 0, 'one wait while it stays incomplete');
+  assert.equal(step(['in review', 'awaiting approval', 'done']), 1);
+  assert.deepEqual([s.state.work[id].waitingOn.who, s.state.work[id].waitingOn.actor], ['Alex', 'alex']);
+  assert.match(s.state.work[id].waitingOn.what, /^merge the planning PR #10: every task's code PR is in review$/);
+  assert.equal(step(['in review', 'awaiting approval', 'done']), 0);
+  s.append({ kind: 'event', target: id, payload: { type: 'wait', clear: true, evidence: 'x' } }, c); hold();
+  s.append({ kind: 'event', target: id, payload: { type: 'wait', who: 'QA', what: 'a check', evidence: 'y' } }, { ...c, by: 'sup: host' }); hold();
+  assert.equal(step(['building']), 0, "a wait someone else set stands");
+});
