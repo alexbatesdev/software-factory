@@ -154,7 +154,10 @@ export function boardView(state, { supervisors = [], units = [], prs = new Map()
     // The scheduler is the authority on queue place; only a record-level stated wait outranks it.
     const person = personWait(w, state, prs, stale);
     if (person && st.waiting?.who !== 'you') st.waiting = person;
-    else if (q && st.waiting?.who !== 'you' && !w.waitingOn) st.waiting = { who: 'factory', text: q.position ? `In queue, #${q.position}: the next free stream takes #1` : `Not dispatched: ${q.reason}` };
+    else if (q && st.waiting?.who !== 'you' && !w.waitingOn) st.waiting = { who: 'factory', text: q.position ? `In queue, #${q.position}: the next free stream takes #1` : `Gated: ${q.reason}` };
+    // W-822 (Alex 12-04): a ready record a dispatch gate holds reads "Gated", never "Ready", which reads as running.
+    const gated = q && !q.position && ['ready', 'queued'].includes(w.phase) && !w.waitingOn;
+    if (gated) st.label = 'Gated';
     // Held on Alex's open question: it waits on him, wherever its triage parked it.
     const pr = w.links?.pr, n = pr && `#${pr.split('/pull/')[1]}`;
     // W-375: a PR in Alex's own repo has no other reviewers; a closed PR is named; a PR another record is fixing waits on that fix.
@@ -169,7 +172,7 @@ export function boardView(state, { supervisors = [], units = [], prs = new Map()
     if (w.phase === 'ready_for_human' && supportOf(state, w.id) && !signedOff(state, w.id, 'ready', { head: w.head })) st.waiting = { who: 'factory', text: `Waiting on its ready checkpoint (W-677): its supervisor files it, then Alex signs it off` };
     const heldOn = (w.externalDeps || []).map(d => d.question).find(id => state.questions[id]?.status === 'open') || null;
     if (heldOn) st.waiting = { who: 'you', text: `Waiting on you: ${heldOn} (${state.questions[heldOn].title})` };
-    const c = { id: w.id, title: w.title, kind: w.kind, factory: W.isFactoryWork(w), running: started && !W.TERMINAL.includes(w.phase) ? { id: started.id, kind: started.kind, owner: started.owner } : null, queue: q || null, priority: w.priority === 1, phase: w.phase, phaseLabel: w.waitingOn && W.PRE_QUEUE.includes(w.phase) ? 'Waiting' : w.phase === 'awaiting_confirmation' && w.production?.on === false ? 'Merged, not on production' : PHASE_LABEL[w.phase], stream: w.stream || null, pr: w.links?.pr || null,
+    const c = { id: w.id, title: w.title, kind: w.kind, factory: W.isFactoryWork(w), running: started && !W.TERMINAL.includes(w.phase) ? { id: started.id, kind: started.kind, owner: started.owner } : null, queue: q || null, priority: w.priority === 1, phase: w.phase, phaseLabel: w.waitingOn && W.PRE_QUEUE.includes(w.phase) ? 'Waiting' : gated ? 'Gated' : w.phase === 'awaiting_confirmation' && w.production?.on === false ? 'Merged, not on production' : PHASE_LABEL[w.phase], stream: w.stream || null, pr: w.links?.pr || null,
       label: st.label, heldOn, approval: approvalNote(w, state, prApproval), waiting: st.waiting && { who: st.waiting.who, text: st.waiting.text }, mergeReady: !!st.waiting?.ready && st.category !== 'in-unit', category: st.category, needs: st.needs, unverified: unverifiedOf(w), updatedAt: w.updatedAt, project: w.project?.name || (W.isFactoryWork(w) ? 'Software factory' : null), support: supportOf(state, w.id), tuning: [w.model, w.effort && `effort ${w.effort}`].filter(Boolean).join(' · ') || null };
     return { ...c, section: sectionOf(c) };
   });

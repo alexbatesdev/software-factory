@@ -82,7 +82,22 @@ test("a ready record's waiting line and queue position come from the auto-dispat
   const queue = [{ id: ids[0], action: null, reason: 'every stream is busy; waits its turn' }, { id: ids[2], action: null, reason: 'Excluded in config.autoDispatch.exclude' }, { id: ids[1], action: null, reason: 'every stream is busy; waits its turn' }];
   const cards = Object.fromEntries(boardView(s.state, { queue }).map(c => [c.id, c]));
   assert.equal(cards[ids[1]].waiting.text, 'In queue, #2: the next free stream takes #1');
-  assert.equal(cards[ids[2]].waiting.text, 'Not dispatched: Excluded in config.autoDispatch.exclude');
+  assert.equal(cards[ids[2]].waiting.text, 'Gated: Excluded in config.autoDispatch.exclude');
+});
+
+// W-822 (Alex 12-04): the Teamtailor tasks read "Ready" while the project gate held them, so "ready" read as running.
+test('a ready record a dispatch gate holds shows as Gated with the gate\'s reason; one waiting its turn stays Ready', async () => {
+  const { openStore } = await import('../core/store.mjs');
+  const { boardView } = await import('../views/board.mjs');
+  const s = openStore(), ctx = { now: '2026-12-04T12:00:00.000Z', by: 'test' };
+  const ids = ['G', 'Q'].map(t => s.append({ kind: 'create', payload: { title: t } }, ctx).id);
+  for (const id of ids) s.append({ kind: 'event', target: id, payload: { type: 'transition', to: 'ready' } }, ctx);
+  const gate = "project tt isn't ready for it: no test plan for task 101 in projects/tt/test-plans/";
+  const queue = [{ id: ids[0], action: null, reason: gate }, { id: ids[1], action: null, reason: 'every stream is busy; waits its turn' }];
+  const cards = Object.fromEntries(boardView(s.state, { queue }).map(c => [c.id, c]));
+  assert.deepEqual([cards[ids[0]].label, cards[ids[0]].phaseLabel, cards[ids[0]].waiting.text], ['Gated', 'Gated', `Gated: ${gate}`]);
+  assert.equal(cards[ids[1]].phaseLabel, 'Ready to start');
+  assert.notEqual(cards[ids[1]].label, 'Gated');
 });
 
 test('a card shows what the exit report says is unverified, and nothing when it says nothing', () => {
