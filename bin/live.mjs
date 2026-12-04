@@ -43,7 +43,7 @@ import { createLogWake } from '../wake/log.mjs';
 import { syncResolvedThreads } from '../effects/threads.mjs';
 import { syncQuestionThreads, syncQuestionRoutes } from '../effects/question-threads.mjs';
 import { autoReadyTick } from '../effects/pr-ready.mjs';
-import { planRecycles, releaseFinished, blockKey, diskNote, hungWorkers, execDetail } from '../core/recycle.mjs';
+import { planRecycles, toollessWorkers, releaseFinished, blockKey, diskNote, hungWorkers, execDetail } from '../core/recycle.mjs';
 import { retainArtifacts, unretainedStreams, storeBytes, looksSecret } from '../core/artifacts.mjs';
 import { readReport, readUsage } from '../hosts/sbx.mjs';
 import { readFile } from 'node:fs/promises';
@@ -109,7 +109,7 @@ const RC = { enabled: false, threshold: 0.75, hardStop: 0.9, host: 'sbx', health
 const diskLogged = {};
 let hardStops = new Map();
 const host = RC.enabled ? await import(`../hosts/${RC.host}.mjs`) : null;
-let health = {}, recycling = {}, drain = new Map(), drainRead = false, restartFailedAt = {}, failing = {}, goneTwice = new Set();
+let health = {}, recycling = {}, drain = new Map(), drainRead = false, restartFailedAt = {}, failing = {}, goneTwice = new Set(), mcpInits = {};
 // Each sbx worker's model and effort (deep-model, Alex 11-11): what it was last started with, and restarts a record asked for.
 const TUNED = join(dirname(DB), 'worker-tuning.json');
 const tuned = (() => { try { return JSON.parse(readFileSync(TUNED, 'utf8')); } catch { return {}; } })();
@@ -641,9 +641,11 @@ http.createServer(async (req, res) => {
   // No OAuth here: a 404 on discovery (/.well-known/...) tells an MCP client the server needs none.
   if (req.method !== 'POST' || !req.url.startsWith('/mcp')) { res.writeHead(req.url.startsWith('/mcp') ? 405 : 404).end(); return; }
   let body = ''; for await (const c of req) body += c;
-  const seat = sandboxSeat(req.headers, SANDBOX_SECRET, workersOf()) || `unverified sandbox ${req.headers['x-sandbox'] || '?'}`;
+  const verified = sandboxSeat(req.headers, SANDBOX_SECRET, workersOf()), seat = verified || `unverified sandbox ${req.headers['x-sandbox'] || '?'}`;
   try {
-    const out = await createMcp({ config, seatOf: async () => seat, api: mcpApi })(JSON.parse(body));
+    const msg = JSON.parse(body);
+    if (verified && [msg].flat().some(m => m?.method === 'initialize')) mcpInits[req.headers['x-sandbox']] = Date.now();
+    const out = await createMcp({ config, seatOf: async () => seat, api: mcpApi })(msg);
     if (out == null) { res.writeHead(202).end(); return; }
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
   } catch (e) { res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: e.message } })); }
@@ -720,7 +722,16 @@ async function recycleTick() {
   }
   // When each worker's agent session started, read inside its sandbox with the disk check.
   const sessions = Object.fromEntries(Object.entries(health).filter(([, h]) => h?.agentSince).map(([k, h]) => [k, h.agentSince]));
-  const plan = planRecycles({ units: fleet.units, health, works: store.state.work, threshold: RC.threshold, hardStop: RC.hardStop, recycling, supervisors, sessions, restartStale: !!RC.restartStale, hold: RC.hold || {}, goneTwice });
+  const toolless = toollessWorkers({ units: fleet.units.filter(u => supervisors.includes(u.supervisor?.label)), health, inits: mcpInits, since: Date.parse(BOOT_AT), now: Date.now() });
+  for (const t of toolless) {
+    const u = fleet.units.find(x => x.id === t.unit), about = { toolless: u.worker.label, session: t.session, fyi: true };
+    // The session minute wobbles by one between readings.
+    if (Object.values(store.state.messages).some(m => m.about?.toolless === about.toolless && Math.abs(m.about.session - t.session) <= 2)) continue;
+    const text = `[software factory] ${u.worker.label}'s agent session started ${new Date(t.session * 60000).toISOString()} and never connected to the factory's MCP server, so it has no factory tools (inbox, read, progress). The factory restarts it at the next gap between jobs.`;
+    apply([{ kind: 'message', payload: { to: u.supervisor.label, about, text: `${text} Until then, relay its reports on the record yourself.` } },
+      { kind: 'message', payload: { to: LEAD, about, text } }], 'factory');
+  }
+  const plan = planRecycles({ units: fleet.units, health, works: store.state.work, threshold: RC.threshold, hardStop: RC.hardStop, recycling, supervisors, sessions, restartStale: !!RC.restartStale, hold: RC.hold || {}, goneTwice, toolless: new Set(toolless.map(t => t.unit)) });
   drain = plan.drain; hardStops = plan.stop; drainRead = true;
   // A record's model or effort: restart its stream's free worker with them, then the next dispatch tick sends it.
   for (const [to, p] of retune) {

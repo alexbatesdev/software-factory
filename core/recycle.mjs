@@ -16,7 +16,7 @@ import { parked, TERMINAL, workIdOf } from './work.mjs';
 const QUIET_MS = 180000;
 /** A job is started or blocked on the stream and not parked (a parked job's handoff is written; the stream is free). */
 export const streamBusy = (works, stream) => Object.values(works).some(r => r.stream === stream && (r.assignments || []).some(a => ['started', 'blocked'].includes(a.status) && !parked(a)));
-export function planRecycles({ units, health = {}, works, threshold = 0.75, hardStop = 0.9, recycling = {}, supervisors = [], sessions = {}, now = Date.now(), restartStale = false, hold = {}, goneTwice = new Set() }) {
+export function planRecycles({ units, health = {}, works, threshold = 0.75, hardStop = 0.9, recycling = {}, supervisors = [], sessions = {}, now = Date.now(), restartStale = false, hold = {}, goneTwice = new Set(), toolless = new Set() }) {
   const drain = new Map(), due = [], stop = new Map();
   for (const u of units) {
     const to = u.supervisor?.label, h = health[u.id];
@@ -25,6 +25,8 @@ export function planRecycles({ units, health = {}, works, threshold = 0.75, hard
     // No agent in the sandbox (an exit that finished after a restart gave up, W-240): start one, job or not.
     // Mid-job only when two readings in a row found no agent and herdr doesn't show it working: one missed reading isn't an exit (W-718: W-674 R3).
     if (restartStale && h && h.agentSince === null && u.worker.status !== 'working' && (!streamBusy(works, to) || goneTwice.has(u.id))) { due.push({ unit: u.id, to, worker: u.worker, restart: true }); continue; }
+    // A session with no factory tools (W-804) can't report: start a fresh one at the next gap.
+    if (restartStale && toolless.has(u.id) && !streamBusy(works, to) && ['idle', 'done'].includes(u.worker.status)) { due.push({ unit: u.id, to, worker: u.worker, restart: true }); continue; }
     if (!h || h.diskPct < threshold) {
       // Stale session: it finished a job (or someone wrote on its stream) after it started, and the stream is quiet now.
       const mine = Object.values(works).filter(r => r.stream === to);
@@ -44,6 +46,17 @@ export function planRecycles({ units, health = {}, works, threshold = 0.75, hard
   }
   return { drain, due, stop };
 }
+
+/**
+ * Sandbox workers whose agent session never made the factory MCP handshake (W-804: Codex relaunched while the factory's loop
+ * was stalled starts with no factory tools and never retries). Only sessions begun after `since` (this factory's boot) are judged.
+ * @param inits {sandbox name: epoch ms of its last MCP initialize} @returns [{unit, session}] session: minute the agent started
+ */
+export const toollessWorkers = ({ units, health, inits, since, now, graceMs = 300000 }) => units.filter(u => {
+  const at = health[u.id]?.agentSince, box = u.worker?.sandbox;
+  // agentSince comes from the agent's elapsed seconds, so a handshake a little before it still counts.
+  return box && at && at >= since && now - at >= graceMs && !((inits[box] || 0) >= at - 60000);
+}).map(u => ({ unit: u.id, session: Math.round(health[u.id].agentSince / 60000) }));
 
 /** What blocks a recycle, as a dedupe key: a new blocker at the same count is told again (W-543). */
 export const blockKey = (sandbox, problems) => `${sandbox}/${createHash('sha1').update(problems.map(p => `${p.path}: ${p.problem}`).sort().join('\n')).digest('hex').slice(0, 12)}`;

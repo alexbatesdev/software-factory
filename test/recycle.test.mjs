@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planRecycles } from '../core/recycle.mjs';
+import { planRecycles, toollessWorkers } from '../core/recycle.mjs';
 import { autoDispatchPlan } from '../core/dispatch.mjs';
 
 const S = 'sup: s', unit = status => ({ id: 'u', supervisor: { label: S, status: 'idle' }, worker: { label: 'sbx: s', status, sandbox: 'box-1' } });
@@ -370,4 +370,20 @@ test("a recycled Codex sandbox keeps the old one's model and answered model prom
   assert.match(out, /model_reasoning_effort = "medium"[\s\S]*\[tui\]/, 'the rest of the fresh config stays');
   assert.doesNotMatch(out, /mcp_servers\.x/, 'only the model and its notices carry over');
   assert.equal(withModelChoice(fresh, ''), fresh, 'no old config: unchanged');
+});
+
+test('a sandbox agent session with no factory MCP handshake since it started is named, and restarted at the next gap (W-804)', () => {
+  const boot = 1_000_000, now = boot + 3_600_000, started = boot + 600_000;
+  const units = [{ id: 'u', supervisor: { label: S }, worker: { label: 'sbx: s', sandbox: 'box', status: 'idle' } }];
+  const health = { u: { diskPct: 0.3, agentSince: started } };
+  const at = inits => toollessWorkers({ units, health, inits, since: boot, now });
+  assert.deepEqual(at({}).map(t => t.unit), ['u'], 'never initialized');
+  assert.deepEqual(at({ box: started - 3_000_000 }).map(t => t.unit), ['u'], 'only an earlier session initialized');
+  assert.deepEqual(at({ box: started + 2000 }), [], 'initialized after it started');
+  assert.deepEqual(at({ box: started - 20_000 }), [], 'agentSince is approximate: a handshake just before it counts');
+  assert.deepEqual(toollessWorkers({ units, health: { u: { agentSince: boot - 1 } }, inits: {}, since: boot, now }), [], 'a session older than this factory is not judged');
+  assert.deepEqual(toollessWorkers({ units, health, inits: {}, since: boot, now: started + 60_000 }), [], 'a just-started session gets time to connect');
+  const plan = (status, works) => planRecycles({ units: [{ ...units[0], worker: { ...units[0].worker, status } }], health, works, supervisors: [S], restartStale: true, toolless: new Set(['u']), sessions: {}, now });
+  assert.equal(plan('idle', free).due[0]?.restart, true, 'restarted between jobs');
+  assert.equal(plan('working', busy).due.length, 0, 'never mid-job');
 });
