@@ -7,10 +7,11 @@ import { rerequestPlan } from '../core/rerequest.mjs';
 const PR = 'https://github.com/acme-org/app/pull/8700';
 const rec = (extra = {}) => ({ 'W-1': { id: 'W-1', phase: 'awaiting_human_approval', links: { pr: PR }, rerequests: [], ...extra } });
 const review = (by, state, at, commit = 'aaa') => ({ by, state, at, commit, bot: /\[bot\]$|-bot$|^chatgpt-codex-connector$/.test(by) });
-const pr = (over = {}) => ({ url: PR, head: 'bbb', isDraft: false, reviews: [], threads: [], requested: [], ...over });
+const FIX = 'bbbbbbb0c0ffee', FIXED = 'Fixed in bbbbbbb.';
+const pr = (over = {}) => ({ url: PR, head: 'bbb', isDraft: false, reviews: [], threads: [], requested: [], commits: [{ sha: FIX, at: '2026-12-31T00:00:00Z' }], ...over });
 
 test('a reviewer who asked for changes is re-requested once the author answered their threads and the head moved', () => {
-  const p = pr({ author: 'alex', reviews: [review('reviewer-sam', 'CHANGES_REQUESTED', '2026-11-11T10:00:00Z')], threads: [{ by: 'reviewer-sam', resolved: false, lastBy: 'alex' }, { by: 'reviewer-cb', resolved: false, lastBy: 'reviewer-cb' }] });
+  const p = pr({ author: 'alex', reviews: [review('reviewer-sam', 'CHANGES_REQUESTED', '2026-11-11T10:00:00Z')], threads: [{ by: 'reviewer-sam', resolved: false, lastBy: 'alex', lastBody: FIXED }, { by: 'reviewer-cb', resolved: false, lastBy: 'reviewer-cb' }] });
   assert.deepEqual(rerequestPlan(rec(), [p]), [{ work: 'W-1', pr: PR, reviewer: 'reviewer-sam', head: 'bbb', reviewAt: '2026-11-11T10:00:00Z', state: 'CHANGES_REQUESTED' }]);
 });
 
@@ -66,14 +67,14 @@ test('never over an unanswered review body: the author must have commented on th
   const r = [{ ...review('reviewer-bc', 'COMMENTED', '2026-11-16T20:00:00Z'), body: 'A couple of concerns about the sync order.' }];
   assert.deepEqual(rerequestPlan(rec(), [pr({ author: 'alex', reviews: r, comments: [] })]), []);
   assert.deepEqual(rerequestPlan(rec(), [pr({ author: 'alex', reviews: r, comments: [{ by: 'alex', at: '2026-11-16T19:00:00Z' }] })]), [], 'a comment from before the review is no answer');
-  assert.equal(rerequestPlan(rec(), [pr({ author: 'alex', reviews: r, comments: [{ by: 'alex', at: '2026-11-16T21:00:00Z' }] })]).length, 1);
+  assert.equal(rerequestPlan(rec(), [pr({ author: 'alex', reviews: r, comments: [{ by: 'alex', at: '2026-11-16T21:00:00Z', body: FIXED }] })]).length, 1);
 });
 
 test("never while the reviewer has a PR comment newer than the author's last one, or a thread whose last word is theirs, resolved or not", () => {
   const r = [review('reviewer-bc', 'COMMENTED', '2026-11-16T20:00:00Z')];
   assert.deepEqual(rerequestPlan(rec(), [pr({ author: 'alex', reviews: r, comments: [{ by: 'alex', at: '2026-11-16T21:00:00Z' }, { by: 'reviewer-bc', at: '2026-11-16T22:00:00Z' }] })]), []);
   assert.deepEqual(rerequestPlan(rec(), [pr({ author: 'alex', reviews: r, threads: [{ by: 'reviewer-bc', resolved: true, lastBy: 'reviewer-bc' }] })]), [], 'resolved without a reply is not answered');
-  assert.equal(rerequestPlan(rec(), [pr({ author: 'alex', reviews: r, threads: [{ by: 'reviewer-bc', resolved: true, lastBy: 'alex' }] })]).length, 1);
+  assert.equal(rerequestPlan(rec(), [pr({ author: 'alex', reviews: r, threads: [{ by: 'reviewer-bc', resolved: true, lastBy: 'alex', lastBody: FIXED }] })]).length, 1);
 });
 
 // W-816 (Alex, 12-04): Benny's complaints on #8283 and #8876 followed re-requests 9 and 31 minutes after his review.
@@ -86,7 +87,7 @@ test('not until 2 hours after their latest review', () => {
 });
 
 test('an open thread the author answered no longer blocks: open threads never block merges (Alex, 12-04)', () => {
-  const p = pr({ author: 'alex', reviews: [review('reviewer-bc', 'CHANGES_REQUESTED', '2026-12-04T10:00:00Z')], threads: [{ by: 'reviewer-bc', resolved: false, lastBy: 'alex' }] });
+  const p = pr({ author: 'alex', reviews: [review('reviewer-bc', 'CHANGES_REQUESTED', '2026-12-04T10:00:00Z')], threads: [{ by: 'reviewer-bc', resolved: false, lastBy: 'alex', lastBody: FIXED }] });
   assert.equal(rerequestPlan(rec(), [p]).length, 1);
 });
 
@@ -94,4 +95,30 @@ test('at most the limit per tick, oldest review first; the rest wait', () => {
   const ppl = ['a', 'b', 'c', 'd', 'e'], hours = [14, 10, 12, 11, 13];
   const p = pr({ reviews: ppl.map((by, i) => review(`reviewer-${by}`, 'COMMENTED', `2026-12-04T${hours[i]}:00:00Z`)) });
   assert.deepEqual(rerequestPlan(rec(), [p], { limit: 3 }).map(r => r.reviewer), ['reviewer-b', 'reviewer-d', 'reviewer-c']);
+});
+
+// W-816 (Alex, 12-04): re-request only when their concerns were fixed, never over a "no change" answer.
+const bc = (threads, extra = {}) => pr({ author: 'alex', reviews: [review('reviewer-bc', 'CHANGES_REQUESTED', '2026-12-04T10:00:00Z')], threads, ...extra });
+test('a thread answered without a fixing commit (declined, explained, a question back) keeps them off the list', () => {
+  assert.deepEqual(rerequestPlan(rec(), [bc([{ by: 'reviewer-bc', resolved: false, lastBy: 'alex', lastBody: 'Out of scope here; leaving as is.' }])]), []);
+  assert.deepEqual(rerequestPlan(rec(), [bc([{ by: 'reviewer-bc', resolved: true, lastBy: 'alex', lastBody: 'Did you mean the export path?' }])]), []);
+});
+
+test('a cited commit only counts when it is on the PR and newer than their review', () => {
+  const t = [{ by: 'reviewer-bc', resolved: false, lastBy: 'alex', lastBody: 'Fixed in aaaaaaa.' }];
+  assert.deepEqual(rerequestPlan(rec(), [bc(t, { commits: [{ sha: 'aaaaaaa111', at: '2026-12-04T09:00:00Z' }] })]), [], 'a commit from before their review');
+  assert.deepEqual(rerequestPlan(rec(), [bc(t)]), [], 'a sha not on the PR');
+  assert.equal(rerequestPlan(rec(), [bc(t, { commits: [{ sha: 'aaaaaaa111', at: '2026-12-04T11:00:00Z' }] })]).length, 1);
+});
+
+test('a reviewer with one fixed thread and one "no change" thread is skipped: that one needs a person', () => {
+  const t = [{ by: 'reviewer-bc', resolved: false, lastBy: 'alex', lastBody: FIXED }, { by: 'reviewer-bc', resolved: false, lastBy: 'alex', lastBody: 'Intentional, see the spec.' }];
+  assert.deepEqual(rerequestPlan(rec(), [bc(t)]), []);
+});
+
+test('a review body counts as answered only when the reply after it cites a fixing commit', () => {
+  const body = [{ ...review('reviewer-bc', 'COMMENTED', '2026-12-04T10:00:00Z'), body: 'Concerns about the sync order.' }];
+  const at = '2026-12-04T13:00:00Z';
+  assert.deepEqual(rerequestPlan(rec(), [pr({ author: 'alex', reviews: body, comments: [{ by: 'alex', at, body: 'We keep the order; it matches the import.' }] })]), []);
+  assert.equal(rerequestPlan(rec(), [pr({ author: 'alex', reviews: body, comments: [{ by: 'alex', at, body: FIXED }] })]).length, 1);
 });

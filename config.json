@@ -221,7 +221,7 @@
     "profile": "Observer-Alex"
   },
   "rerequest": {
-    "_doc": "W-426 (Alex, 11-11): re-request a non-approving human reviewer once the author answered everything they said and the head moved, once per round; approvers, bots and the author never. Only rounds from the last maxAgeDays (Alex, 11-11: recent reviews only). W-816 (Alex, 12-04): not before cooldownHours after their latest review, open threads don't block, at most perTick per tick, oldest first. With enabled false it only logs \"re-request (off): would re-request\".",
+    "_doc": "W-426 (Alex, 11-11): re-request a non-approving human reviewer once the author answered everything they said and the head moved, once per round; approvers, bots and the author never. Only rounds from the last maxAgeDays (Alex, 11-11: recent reviews only). W-816 (Alex, 12-04): not before cooldownHours after their latest review, open threads don't block, only fixed concerns count (every answer cites a commit made after their review), at most perTick per tick, oldest first. With enabled false it only logs \"re-request (off): would re-request\".",
     "enabled": false,
     "maxAgeDays": 7,
     "cooldownHours": 2,
