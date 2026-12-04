@@ -105,7 +105,8 @@ const SHA_IN = /\b[0-9a-f]{7,40}\b/g;
 export function staleRestartParks(works, { boot, known, live }) {
   return Object.values(works).filter(w => !TERMINAL.includes(w.phase) && w.waitingOn?.who).flatMap(w => {
     const who = String(w.waitingOn.who);
-    if (!/restart/i.test(who) || !/\b(factory|server)\b/i.test(who) || /\b(and|then|runs?|run|lifts?|decide|Alex:)\b/i.test(who.replace(/\(loads? [^)]*\)/gi, ''))) return [];
+    // The factory server's own restart, never another seat's (W-791: "the next fresh restart of a stream supervisor by the factory").
+    if (!/\b(factory|server)( server)? restart|\brestart(s|ing)? (of |onto |on )?(the )?(factory|server)\b|\bfactory down\/up/i.test(who) || /\b(and|then|runs?|run|lifts?|decide|Alex:)\b/i.test(who.replace(/\(loads? [^)]*\)/gi, ''))) return [];
     const shas = [...new Set([...`${who} ${w.waitingOn.what || ''}`.matchAll(SHA_IN)].map(m => m[0]))].filter(known);
     const ok = shas.length ? shas.every(live) : !(who.match(SHA_IN)) && !!w.waitingOn.at && w.waitingOn.at < boot;
     return ok ? [{ id: w.id, shas, who }] : [];

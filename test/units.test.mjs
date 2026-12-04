@@ -247,3 +247,11 @@ test('an active record whose PR closed unmerged gets one close-or-keep question 
   assert.deepEqual(closedPrAsks({ [w.id]: { ...w, phase: 'awaiting_human_approval' } }, new Map([[pr, { state: 'CLOSED' }]])), [], 'the approval wait withdraws instead (W-571)');
   assert.deepEqual(closedPrAsks({ [w.id]: w }, new Map([[pr, { state: 'MERGED' }]])), []);
 });
+
+test("a park on another seat's restart is not a factory restart park, even when it names the factory (W-791: cleared at 16:40Z)", async () => {
+  const { staleRestartParks } = await import('../core/units.mjs');
+  const parked = who => staleRestartParks({ a: { id: 'W-1', phase: 'ready', waitingOn: { who, at: '2026-12-04T10:00:00Z' } } }, { boot: '2026-12-04T16:40:00Z', known: () => false, live: () => true }).length;
+  assert.equal(parked('the next fresh restart of a stream supervisor by the factory'), 0);
+  assert.equal(parked('next factory restart'), 1);
+  assert.equal(parked('restart of the factory server'), 1);
+});
