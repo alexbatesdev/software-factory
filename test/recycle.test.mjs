@@ -387,3 +387,16 @@ test('a sandbox agent session with no factory MCP handshake since it started is 
   assert.equal(plan('idle', free).due[0]?.restart, true, 'restarted between jobs');
   assert.equal(plan('working', busy).due.length, 0, 'never mid-job');
 });
+
+// W-824: sup: stream-2 parked W-758 R1 and W-634 R9 "on fresh task-boundary session"; each park and each new dispatch
+// wrote on the stream, so the quiet spell the stale-session restart waits for never came, and the stream sat idle.
+test('a job parked waiting on a fresh session restarts the idle worker at once and names the jobs to resume, once', () => {
+  const park = '2026-12-04T23:46:00.000Z', now = Date.parse('2026-12-04T23:47:00.000Z');
+  const parkedOn = (id, waitingOn) => ({ id, kind: 'implementation', status: 'blocked', waitingOn, waitingActor: 'other', at: park, history: [{ status: 'queued', at: '2026-12-04T23:40:00.000Z' }, { status: 'started', at: park }] });
+  const works = { 'W-758': { id: 'W-758', stream: S, assignments: [parkedOn('R1', 'Factory fleet: fresh task-boundary session after W-748 implementation')], updates: [{ by: S, at: '2026-12-04T23:46:50.000Z' }] },
+    'W-753': { id: 'W-753', stream: S, assignments: [parkedOn('R1', 'W-758')] } };
+  const run = (session, status = 'done') => planRecycles({ units: [unit(status)], health: { u: { diskPct: 0.5, agentSince: session } }, works, supervisors: [S], sessions: { u: session }, now, restartStale: true }).due;
+  assert.deepEqual(run(Date.parse('2026-12-04T23:08:00.000Z')), [{ unit: 'u', to: S, worker: unit('done').worker, restart: true, resume: ['W-758 R1'] }], 'within the quiet spell, still due');
+  assert.deepEqual(run(Date.parse('2026-12-04T23:46:30.000Z')), [], 'a session begun after the park is already fresh: no second restart');
+  assert.deepEqual(run(Date.parse('2026-12-04T23:08:00.000Z'), 'working'), [], 'never while its agent is working');
+});
