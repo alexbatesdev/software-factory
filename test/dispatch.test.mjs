@@ -203,6 +203,15 @@ test('a scout dropped or expired before any stream started it starts no gap: the
   assert.equal(none([{ ...dropped, assignments: [{ id: 'R1', status: 'done' }] }]), undefined, 'a scout that ran still spaces the next');
 });
 
+test("the scout re-checks held scout proposals whose review is due, posting Sentry counts on each (W-787: 16 held proposals, no Sentry at the factory lead's seat)", () => {
+  const held = (id, by, over = {}) => loose(id, { owner: null, phase: 'intake', proposedFrom: 'W-1', triage: { bucket: 'intake' }, externalDeps: [{ review: { by, reviewer: 'factory lead' } }], ...over });
+  const works = [scout('W-1'), held('W-2', '2026-11-09', { links: { sentry: 'https://acmeapp.sentry.io/issues/6012345678/' } }), held('W-3', '2026-11-20'), held('W-4', '2026-11-01', { phase: 'cancelled' })];
+  const brief = scoutPlan(works, autoDispatchPlan(works, scfg), scfg, NOW).create.objective;
+  assert.match(brief, /6\. Re-check these held scout proposals .*W-2 \(6012345678\)/);
+  assert.doesNotMatch(brief, /W-3 \(|W-4 \(/, 'not before its date, and not once closed');
+  assert.doesNotMatch(scoutPlan([scout('W-1')], autoDispatchPlan([scout('W-1')], scfg), scfg, NOW).create.objective, /Re-check/);
+});
+
 test('a host stream never scouts: scout work is app', () => {
   const H = 'sup: host';
   const hcfg = { ...scfg, supervisors: { [H]: { repos: { x: '~/x' } }, [S1]: {} } };

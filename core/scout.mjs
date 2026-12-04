@@ -26,7 +26,7 @@ export function sentryTracked(works, projects, text) {
 }
 
 /** The scout's brief, one template. */
-export function scoutBrief({ projects, maxProposals }, skip) {
+export function scoutBrief({ projects, maxProposals }, skip, recheck = []) {
   return [
     `Sentry scout: find up to ${maxProposals} production errors worth a small, safe fix in built-rails. No code, no branch, no PR.`,
     `1. List unresolved issues seen in the last 14 days in the Sentry projects ${projects.join(', ')} (no other project), ranked by users affected, then event count.`,
@@ -35,7 +35,16 @@ export function scoutBrief({ projects, maxProposals }, skip) {
     `Read and reproduce in a fresh worktree off origin/main, never the clone's base checkout (it may be on production, with different gems); run any spec there, after bundle install if Bundler asks.`,
     `4. File each as a progress discovery on this record. discovery: one line naming the error and its file:line. text: the Sentry link, events and users affected, first and last seen, the failing frame file:line, the root cause labelled "reproduced" or "not reproduced", and the proposed fix scope.`,
     `5. Finish with a progress note: how many you filed and why each other candidate was skipped.`,
+    // W-787: only a sandbox reads Sentry, so the scout refreshes held proposals whose review came due.
+    ...(recheck.length ? [`6. Re-check these held scout proposals (their hold waits on Sentry reach): ${recheck.join('; ')}. For each, read its issue's users and events over the last 14 days and its last seen, and post a progress note on that W-n (not this record) saying the counts and whether they grew since the last count in its notes.`] : []),
   ].join('\n');
+}
+
+/** W-787: open scout proposals whose review hold is due by today, each as "W-n (Sentry ids)". */
+export function recheckDue(works, scoutIds, now, projects) {
+  const today = String(now).slice(0, 10);
+  return works.filter(w => scoutIds.has(w.proposedFrom) && !TERMINAL.includes(w.phase) && (w.externalDeps || []).some(d => d.review?.by && d.review.by <= today))
+    .map(w => `${w.id} (${[...new Set(sentryIds(textOf(w), projects))].join(', ') || 'Sentry link on the record'})`);
 }
 
 /**
@@ -63,6 +72,6 @@ export function scoutPlan(works, plan, cfg, now) {
   // canTake with no repo: a built-rails job, so host streams never scout.
   const busy = busyStreams(works, cfg), to = Object.keys(cfg.supervisors).find(l => !busy.has(l) && canTake({}, l, cfg.supervisors));
   if (!to) return { reason: 'no free sbx stream' };
-  return { to, create: { title: `Sentry scout ${now.slice(0, 10)} ${now.slice(11, 16)}Z`, objective: scoutBrief(sc, sentryCited(works, sc.projects)),
+  return { to, create: { title: `Sentry scout ${now.slice(0, 10)} ${now.slice(11, 16)}Z`, objective: scoutBrief(sc, sentryCited(works, sc.projects), recheckDue(works, ids, now, sc.projects)),
     kind: 'scout', repo: DEFAULT_REPO, owner: to, phase: 'ready', priority: 4, source: { type: 'agent', by: 'factory (scout)' } } };
 }
