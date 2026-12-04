@@ -30,7 +30,8 @@ test('a seat proposes a Teamwork task with what create_task needs; it waits on t
     assert.equal((await f.act('propose_task', { ...proposal, why: '' }))[0], 400);
     assert.equal((await f.act('propose_task', proposal))[0], 400, 'the same task proposed twice');
     const b = await f.board();
-    assert.deepEqual(b.taskRequests.map(t => [t.id, t.work, t.name, t.status]), [['NT-1', 'W-1', proposal.name, 'requested']]);
+    assert.deepEqual(b.taskRequests.map(t => [t.id, t.work, t.name, t.status, t.waitsOnAlex]), [['NT-1', 'W-1', proposal.name, 'requested', true]]);
+    assert.equal(b.taskRequests[0].title, undefined, "the source record's title isn't sent as the request's (W-823: NT-1 read as its source record's task)");
     assert.equal(b.questions.length, 0);
   } finally { f.close(); }
 });
@@ -63,6 +64,7 @@ test('a failed create shows on the panel with the reason and can be retried; no 
     await f.decide({ ids: ['NT-1'], decision: 'approve' });
     const [t] = (await f.board()).taskRequests;
     assert.deepEqual([t.status, /no createTask/.test(t.detail)], ['failed', true]);
+    assert.equal(t.waitsOnAlex, false, 'a failed request is shown as failed, not as waiting on Alex (W-823)');
   } finally { f.close(); }
 });
 

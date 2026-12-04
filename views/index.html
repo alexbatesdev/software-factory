@@ -227,7 +227,7 @@ async function render() {
   document.getElementById('awsN').textContent = (b.awsRequests || []).length;
   document.getElementById('twN').textContent = (b.taskRequests || []).length;
   document.getElementById('prN').textContent = (b.newPrs || []).length; document.getElementById('thrN').textContent = (b.threads || []).length;
-  const pending = (b.newPrs || []).length + (b.threads || []).filter(t => t.status !== 'approved').length + (b.taskRequests || []).filter(t => t.status !== 'approved').length + (b.awsRequests || []).filter(r => r.status !== 'approved').length, ab = document.getElementById('approvalsBtn');
+  const pending = (b.newPrs || []).length + (b.threads || []).filter(t => t.status !== 'approved').length + (b.taskRequests || []).filter(t => t.waitsOnAlex).length + (b.awsRequests || []).filter(r => r.status !== 'approved').length, ab = document.getElementById('approvalsBtn');
   const sb = document.getElementById('supportBtn'), sp = b.supportPause;
   sb.textContent = sp ? `Support paused since ${sp.at.slice(11, 16)}Z: resume` : 'Pause support'; sb.classList.toggle('on', !!sp); sb.dataset.paused = sp ? '1' : '';
   ab.textContent = `Approvals (${pending})`; ab.classList.toggle('has', pending > 0);
@@ -346,7 +346,7 @@ function tasksPanel(list) {
   for (const t of list) {
     const row = el('div', 'thread pr'), left = el('div'), acts = el('div', 'acts');
     if (t.support) { row.classList.add('support'); left.append(el('span', 'stag', 'Support')); }
-    left.append(el('div', 'ask', `${t.id} · ${t.name}`), el('div', 'res', `${t.work}${t.title ? ` · ${t.title}` : ''} · from ${t.from}`));
+    left.append(el('div', 'ask', `${t.status === 'failed' ? 'Failed · ' : ''}${t.id} · ${t.name}`), el('div', 'res', `from ${t.work} · proposed by ${t.from}`));
     const dl = el('dl', 'bd');
     for (const [label, v] of [['Why', t.why], ['Where', t.tasklistId ? `tasklist ${t.tasklistId}` : `subtask of task ${t.parentTaskId}`], ['Assignee', t.assigneeUserId ? `user ${t.assigneeUserId}` : 'none'], ['Description', t.description]])
       if (v) dl.append(el('dt', null, label), el('dd', null, v));
