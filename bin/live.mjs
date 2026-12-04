@@ -21,7 +21,7 @@ import { wakePlan } from '../core/wake.mjs';
 import { serverBehindNote, routeOf, openRounds } from '../core/notifier.mjs';
 import { autoDispatchPlan, busyStreams, workersDown } from '../core/dispatch.mjs';
 import { scoutPlan } from '../core/scout.mjs';
-import { mergeCloses, holdReleases, closedPrWithdrawals, closedPrAsks, staleRestartParks, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
+import { mergeCloses, holdReleases, closedPrWithdrawals, closedPrAsks, staleRestartParks, productionChecks, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
 import { TERMINAL, trackOf, stranded, heldReviewed, waitsOnQuestion, observeHealth, skipNotes, REVIEW_CAP_FROM } from '../core/work.mjs';
 import { readPrLines, readPrHealth, readPrs, readMain, readCompare, readGrowth, readOpenPrFiles, readTeamPrs } from '../sources/github.mjs';
 import { duplicateCommands, unbuiltProposals, repoOf } from '../core/duplicates.mjs';
@@ -423,6 +423,7 @@ async function githubTick() {
     try { const n = syncStandards(); if (n.length) log(`standards mirrored: ${n.join(', ')}`); } catch (e) { log(`standards: ${e.message}`); }
     apply(skipNotes(store.state.work, skipped()), 'factory (skip)');
     await mergeTick();
+    await productionTick().catch(e => once(`production check: ${e.message}`));
     holdTick();
     // After merge-close, so a merge it just closed is not reported. Once per (kind, record), to the factory lead (W-317).
     if (contradictionsDue) {
@@ -475,6 +476,23 @@ async function mergeTick() {
     const open = Object.entries(s.questions).filter(([, q]) => q.status === 'open' && q.work === c.id).map(([id]) => id);
     apply([{ kind: 'event', target: c.id, payload: { type: 'merged', prs, support: supportOf(s, c.id), ...(c.outstanding.length && { outstanding: c.outstanding }) } },
       ...open.map(id => ({ kind: 'question_close', target: id, payload: { note: `${c.id}'s PR merged, which settles it` } }))], 'poller (merged)');
+  }
+}
+
+// W-800 (Alex 12-04: "They might think it's live because it got merged, but it isn't"): a merged support fix is live only on production.
+async function productionTick() {
+  const s = store.state;
+  for (const c of productionChecks(s.work, id => supportOf(s, id), Date.now())) {
+    const prs = await readPrs(c.prs).catch(() => []);
+    if (prs.length !== c.prs.length) continue;
+    const read = await Promise.all(prs.map(async p => {
+      const [, owner, repo] = /github\.com\/([^/]+)\/([^/]+)\/pull\//.exec(p.url) || [];
+      const on = p.base === 'production' || (!!p.mergeCommit && ['behind', 'identical'].includes(await readCompare(owner, repo, 'production', p.mergeCommit).catch(() => '')));
+      return { url: p.url, base: p.base, on };
+    }));
+    apply([{ kind: 'event', target: c.id, payload: { type: 'production', prs: read } }], 'poller (production)');
+    if (!read.every(p => p.on) && !Object.values(store.state.messages).some(m => m.about?.offProduction === c.id))
+      apply([{ kind: 'message', payload: { to: 'local-head', work: c.id, about: { offProduction: c.id }, text: `[software factory] ${c.id} is support work whose PR merged into ${read.filter(p => !p.on).map(p => `${p.base} (${p.url})`).join(', ')}, not production: the customer does not have the fix, though it reads as merged. Tell Alex; it needs a production hotfix (W-800).` } }], 'factory');
   }
 }
 

@@ -447,6 +447,14 @@ export function applyEvent(work, e, ctx) {
       note(w, ctx, `Trusted review at ${e.head}: ${e.result}${e.findings?.length ? ` (${e.findings.length} item(s) for Alex)` : ''}. Result: ${e.artifact}.${w.phase === 'awaiting_alex_review' ? ' Alex to read it and submit his own review.' : ` The PR is now at ${w.head}; that needs a new review.`}`);
       break;
     }
+    case 'production': {
+      // W-800: whether a merged support PR is on origin/production, read live (merged into production, or carried there by a release).
+      if (!Array.isArray(e.prs) || !e.prs.length) fail('A production check needs the PRs it read.');
+      const on = e.prs.every(p => p.on), was = w.production?.on;
+      w.production = { on, prs: e.prs.map(p => ({ url: p.url, base: p.base || null, on: !!p.on })), at: ctx.now };
+      if (was !== on) note(w, ctx, on ? `On production: ${e.prs.map(p => p.url).join(', ')}.` : `Merged, not on production: ${e.prs.filter(p => !p.on).map(p => `${p.url} merged into ${p.base}`).join(', ')}. A support fix is live only on production (Alex, 12-04).`);
+      break;
+    }
     case 'merged': {
       // The poller saw the PR(s) this work is implemented in merge, verified on GitHub just now. Teamwork closure stays human.
       if (!e.prs?.length || e.prs.some(p => p.state !== 'MERGED')) fail('Closing as merged needs every PR verified merged just now.');

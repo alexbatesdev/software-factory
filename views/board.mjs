@@ -163,7 +163,9 @@ export function boardView(state, { supervisors = [], units = [], prs = new Map()
     const fixing = pr && !W.BUILDING.includes(w.phase) && Object.values(state.work).find(o => o.id !== w.id && o.links?.pr === pr && W.BUILDING.includes(o.phase));
     if (fixing && w.phase === 'awaiting_human_approval') st.waiting = { who: 'factory', text: `${n} is being fixed under ${fixing.id}` };
     // W-677: support work waits on Alex's checkpoints; name the one it needs.
-    if (w.phase === 'awaiting_confirmation') st.waiting = { who: 'factory', text: `Merged; waiting on confirmation the customer's case is fixed (checkpoint confirmed)` };
+    if (w.phase === 'awaiting_confirmation') st.waiting = w.production?.on === false
+      ? { who: 'factory', text: 'Merged, not on production: the fix is not live for the customer' }
+      : { who: 'factory', text: `Merged; waiting on confirmation the customer's case is fixed (checkpoint confirmed)` };
     if (w.phase === 'ready_for_human' && supportOf(state, w.id) && !signedOff(state, w.id, 'ready', { head: w.head })) st.waiting = { who: 'factory', text: `Waiting on its ready checkpoint (W-677): its supervisor files it, then Alex signs it off` };
     const heldOn = (w.externalDeps || []).map(d => d.question).find(id => state.questions[id]?.status === 'open') || null;
     if (heldOn) st.waiting = { who: 'you', text: `Waiting on you: ${heldOn} (${state.questions[heldOn].title})` };

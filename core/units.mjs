@@ -161,3 +161,10 @@ export function closedPrWithdrawals(works, prs) {
     .map(w => ({ work: w.id, pr: w.links.pr, cmd: { kind: 'event', target: w.id, payload: { type: 'withdraw',
       note: `its PR #${w.links.pr.split('/pull/')[1]} was closed on GitHub without merging, so it left the approval wait (W-571). If the work still matters, reopen the PR and the record.` } } }));
 }
+
+/** W-800: merged support records whose production state is unread, or read off production more than everyMs ago (a release may carry it). */
+export function productionChecks(works, isSupport, nowMs, everyMs = 3600000) {
+  return Object.values(works).filter(w => w.phase === 'awaiting_confirmation' && w.completion?.kind === 'merged' && isSupport(w.id)
+    && (!w.production || (!w.production.on && nowMs - Date.parse(w.production.at) >= everyMs)))
+    .map(w => ({ id: w.id, prs: w.completion.prs.map(p => p.url) }));
+}

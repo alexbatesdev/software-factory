@@ -316,3 +316,28 @@ test("a support record's dispatch notice carries the hotfix rule for the worker'
     assert.match(text, /Support \(W-797\): every support PR is a hotfix: branch off origin\/production, PR base production, title starting "Hotfix:"/);
   } finally { f.close(); }
 });
+
+test("a merged support fix that isn't on production says so, can't be confirmed fixed, and is re-read hourly until a release carries it (W-800: #9277 merged to main)", async () => {
+  const { productionChecks } = await import('../core/units.mjs');
+  const { checkpointAsk } = await import('../core/support.mjs');
+  const f = await serve();
+  try {
+    const PR2 = PR;
+    f.store.append({ kind: 'event', target: 'W-1', payload: { type: 'merged', prs: [{ url: PR2, state: 'MERGED', mergedAt: NOW }], support: true } }, { now: NOW, by: 'poller' });
+    const w = () => f.store.state.work['W-1'], support = () => true;
+    assert.equal(w().phase, 'awaiting_confirmation');
+    assert.deepEqual(productionChecks(f.store.state.work, support, Date.parse(NOW)), [{ id: 'W-1', prs: [PR2] }], 'unread: check it');
+    f.store.append({ kind: 'event', target: 'W-1', payload: { type: 'production', prs: [{ url: PR2, base: 'main', on: false }] } }, { now: NOW, by: 'poller' });
+    assert.equal(w().production.on, false);
+    assert.match(w().updates.at(-1).text, /Merged, not on production: .*pull\/1 merged into main/);
+    assert.throws(() => checkpointAsk(ask('confirmed'), w()), /isn't on production.*W-800/);
+    assert.deepEqual(productionChecks(f.store.state.work, support, Date.parse(NOW) + 60000), [], 'not again within the hour');
+    assert.equal(productionChecks(f.store.state.work, support, Date.parse(NOW) + 3600000).length, 1, 're-read an hour on');
+    assert.equal(productionChecks(f.store.state.work, () => false, Date.parse(NOW)).length, 0, 'only support work');
+    const row = boardView(f.store.state).find(r => r.id === 'W-1');
+    assert.match(JSON.stringify(row), /Merged, not on production/);
+    f.store.append({ kind: 'event', target: 'W-1', payload: { type: 'production', prs: [{ url: PR2, base: 'main', on: true }] } }, { now: NOW, by: 'poller' });
+    assert.equal(checkpointAsk(ask('confirmed'), w()).checkpoint, 'confirmed', 'once a release carries it');
+    assert.deepEqual(productionChecks(f.store.state.work, support, Date.parse(NOW) + 7200000), [], 'on production: never re-read');
+  } finally { f.close(); }
+});

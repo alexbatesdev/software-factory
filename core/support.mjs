@@ -37,6 +37,7 @@ export function checkpointAsk(a, w, { base = null } = {}) {
   if (missing.length) fail(`A ${a.checkpoint} checkpoint needs details: ${missing.map(k => `${k} (${need[k]})`).join('; ')}.`);
   if (a.checkpoint === 'ready' && !w.head) fail('A ready checkpoint is asked on a PR head; this record has none yet.');
   if (a.checkpoint === 'ready' && hotfixBaseProblem(w.links?.pr, base)) fail(hotfixBaseProblem(w.links?.pr, base));
+  if (a.checkpoint === 'confirmed' && w.production?.on === false) fail(`${w.id} merged but isn't on production (${w.production.prs.filter(p => !p.on).map(p => `${p.url} into ${p.base}`).join(', ')}): the customer can't have the fix yet. Get it onto production first (W-800).`);
   return { checkpoint: a.checkpoint, details: Object.fromEntries(Object.keys(need).map(k => [k, text(details[k]).slice(0, 4000)])), ...(a.checkpoint === 'ready' && { head: w.head }) };
 }
 
