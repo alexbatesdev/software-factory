@@ -925,8 +925,8 @@ export function applyEvent(work, e, ctx) {
       const a = (w.assignments || []).find(x => x.id === e.assignmentId);
       const run = { work: w.id, assignment: e.assignmentId || null, version: e.version ?? a?.version ?? null, attempt: a ? timesEntered(a, 'started').length || 1 : null };
       const f = k => String(e[k] ?? '').trim();
-      w.reports = [...(w.reports || []), { run, changed: f('changed'), proven: f('proven'), unverified: f('unverified'), risk: f('risk'), head: e.head || null, at: ctx.now, by: ctx.by }];
-      note(w, ctx, `Exit report. Changed: ${f('changed')} Proven: ${f('proven')} Unverified: ${f('unverified')} Risk: ${f('risk')}`);
+      w.reports = [...(w.reports || []), { run, changed: f('changed'), proven: f('proven'), unverified: f('unverified'), risk: f('risk'), ...(f('sameClass') ? { sameClass: f('sameClass') } : {}), head: e.head || null, at: ctx.now, by: ctx.by }];
+      note(w, ctx, `Exit report. Changed: ${f('changed')} Proven: ${f('proven')} Unverified: ${f('unverified')} Risk: ${f('risk')}${f('sameClass') ? ` Same class: ${f('sameClass')}` : ''}`);
       break;
     }
     case 'reviewer_rerequested': {
@@ -1337,14 +1337,3 @@ export function prReadyPreflight(w, remote, ctx = {}) {
   return r;
 }
 
-// W-596 (Alex 11-19): a fixes round fixes the whole class of each reviewer finding, not the one call site named.
-const REVIEWER_FINDING = f => !!f.reviewHead || ['changes_requested', 'threads', 'comments'].includes(f.source?.type);
-/** The reviewer findings a fixes round's done must name with a "F-n … same class: …" line: open now, or settled since it began. */
-export function sameClassMissing(w, assignmentId, report = {}) {
-  const a = (w.assignments || []).find(x => x.id === assignmentId);
-  if (a?.kind !== 'fixes') return [];
-  const began = a.history?.[0]?.at || a.at || '';
-  const lines = String(report.sameClass || '').split('\n');
-  return (w.findings || []).filter(f => REVIEWER_FINDING(f) && (f.status === 'open' || (f.at && f.at >= began)))
-    .map(f => f.id).filter(id => !lines.some(l => new RegExp(`\\b${id}\\b.*same class:`, 'i').test(l)));
-}

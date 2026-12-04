@@ -989,25 +989,22 @@ test("a record with a reviewer's open blocker goes ahead of ordinary work, after
 });
 
 // W-596 (#8245): "an Ability or lookup per row" came back 5 times because each round patched only the named call site.
-test("a fixes round's done names the same class for each reviewer finding it was handed (W-596)", async () => {
-  const { sameClassMissing } = await import('../core/work.mjs');
-  const at = '2026-11-20T01:00:00.000Z';
-  const w = { assignments: [{ id: 'A2', kind: 'fixes', status: 'started', history: [{ status: 'queued', at }], at }],
-    findings: [
-      { id: 'F1', status: 'open', reviewHead: 'aaa1111', text: 'Ability per row' },
-      { id: 'F2', status: 'resolved', at: '2026-11-20T02:00:00.000Z', source: { type: 'threads', human: true } },
-      { id: 'F3', status: 'resolved', at: '2026-11-19T00:00:00.000Z', reviewHead: 'old' },
-      { id: 'F4', status: 'open', source: { type: 'ci' } },
-      { id: 'F5', status: 'open', source: { type: 'merge_main' } },
-    ] };
-  assert.deepEqual(sameClassMissing(w, 'A2', {}), ['F1', 'F2'], 'reviewer findings open now or settled during the round; not CI, merge-main, or older rounds');
-  assert.deepEqual(sameClassMissing(w, 'A2', { sameClass: 'F1 same class: 4 instances, fixed 4, left 0\nF2 same class: 1 instance, fixed 1, left 0' }), []);
-  assert.deepEqual(sameClassMissing(w, 'A2', { sameClass: 'F1 same class: 4 instances, fixed 4' }), ['F2']);
-  assert.deepEqual(sameClassMissing({ ...w, assignments: [{ ...w.assignments[0], kind: 'implementation' }] }, 'A2', {}), [], 'only fixes rounds');
+// W-817 (12-04): briefed in every fixes request, no longer a gate on done.
+test("every fixes request asks for a same-shape sweep, with no required report format (W-596, W-817)", async () => {
   const { inboxCommands } = await import('../core/inbox.mjs');
   const rec = { id: 'W-1', title: 'T', phase: 'fixes', head: 'h1', stream: 'sup: x', requests: [{ id: 'R1', type: 'fixes', head: 'h1', ack: null }], assignments: [], findings: [] };
   const [m] = inboxCommands({ work: { 'W-1': rec }, questions: {}, messages: {}, notifications: {} }, { supervisors: ['sup: x'], seats: [] }, null).cmds;
-  assert.match(m.payload.text, /Same class \(W-596\).*report\.sameClass/, 'the fixes request says so');
+  assert.match(m.payload.text, /Same class \(W-596\): for each item .* same shape .* or say why leaving them is the better call\./);
+  assert.doesNotMatch(m.payload.text, /done needs|report\.sameClass/);
+});
+
+test('a same-class report, when given, is kept on the exit report and shown in its note (W-817)', async () => {
+  const { openStore } = await import('../core/store.mjs');
+  const s = openStore(':memory:'), c = { now: '2026-12-04T21:00:00.000Z', by: 'sup: x' };
+  const id = s.append({ kind: 'create', payload: { title: 'x' } }, c).id;
+  s.append({ kind: 'event', target: id, payload: { type: 'exit_report', changed: 'a', proven: 'b', unverified: 'nothing', risk: 'low', sameClass: 'F1: 3 more per-row lookups, fixed all 3.' } }, c);
+  assert.equal(s.state.work[id].reports[0].sameClass, 'F1: 3 more per-row lookups, fixed all 3.');
+  assert.match(s.state.work[id].updates.at(-1).text, /Risk: low Same class: F1: 3 more per-row lookups, fixed all 3\.$/);
 });
 
 // W-598: sup: stream-2 (Codex) has no CircleCI tools, so W-77 R25 parked on F42 it couldn't read.

@@ -17,7 +17,7 @@ import { HOTFIX_RULE, checkpointAsk, checkpointOptions, signedOff, BEFORE, unrea
 import { priorDecisions } from './decisions.mjs';
 import { decideTaskRequests, STUCK_MS } from './task-requests.mjs';
 import { decideAwsRequests } from './aws-access.mjs';
-import { sameClassMissing, escapes, needsPrApproval, awaitsPrApproval, wouldAwaitPrApproval, DEFAULT_REPO, TERMINAL, LIVE_ASSIGNMENT, isHotfixBranch, hotfixRepo } from './work.mjs';
+import { escapes, needsPrApproval, awaitsPrApproval, wouldAwaitPrApproval, DEFAULT_REPO, TERMINAL, LIVE_ASSIGNMENT, isHotfixBranch, hotfixRepo } from './work.mjs';
 import { resolveThreads } from '../effects/threads.mjs';
 import { toolsFor, readTool, READ_TOOLS, CHECKPOINTS_NAME, DECISIONS_NAME } from '../mcp/server.mjs';
 import { DECISION_ID } from './questions.mjs';
@@ -111,9 +111,6 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     const dw = action === 'done' && !args.noChange && s.work[args.work];
     if (dw?.designCheck && dw.assignments?.find(x => x.id === args.assignmentId)?.kind === 'implementation' && !Object.values(s.deliverables || {}).some(d => d.work === args.work && !d.archived && /^design note/i.test(d.title)))
       return [400, { error: `${args.work} is design-checked (W-594): deliver its design note first (deliver, title starting "Design note": the surfaces the restricted field reaches, where masking and the read/write rule live, where ability checks run, what non-readers see).` }];
-    // W-596: each reviewer finding a fixes round was handed gets its same-class line before done.
-    const missingClass = action === 'done' && !args.noChange && s.work[args.work] ? sameClassMissing(s.work[args.work], args.assignmentId, args.report) : [];
-    if (missingClass.length) return [400, { error: `A fixes round fixes the whole class of each finding (W-596). Pass report.sameClass with one line per finding: "<F-n> same class: <pattern>; N instances (found with <grep or query>), fixed X, left Y (why)". Missing: ${missingClass.join(', ')}. If the worker's report lacks them, brief it to search for the other instances first.` }];
     if (action === 'triage' && args.carriesOut && s.questions[args.carriesOut]?.answer?.supersededBy) return [409, { error: `${args.carriesOut}'s answer is superseded by ${s.questions[args.carriesOut].answer.supersededBy}: carry out that one.` }];
     if (action === 'triage' && args.carriesOut && !['answered', 'settled'].includes(s.questions[args.carriesOut]?.status)) return [409, { error: `carriesOut names a question Alex has answered; ${args.carriesOut} is ${s.questions[args.carriesOut]?.status || 'not a question'}.` }];
     // Alex's decision already has a question: a second, prose wait on him never clears when he answers (W-365: W-271).
@@ -219,7 +216,7 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     // What local-head did beyond its own grant shows Alex's words on the record (W-503).
     const word = role === 'local-head' && onAlexWord(args) && refusal(role, action, { ...args, alexAsked: undefined }, { seat, questions: s.questions });
     if (word && s.work[args.work]) cmds = [...cmds, { kind: 'event', target: args.work, payload: { type: 'note', text: `On Alex's word: "${onAlexWord(args)}"` } }];
-    if (exitReport) { const r = args.report; cmds = [...cmds, { kind: 'event', target: args.work, payload: { type: 'exit_report', assignmentId: args.assignmentId, version: args.expectedVersion, head: args.head, changed: r.changed, proven: r.proven, unverified: r.unverified, risk: r.risk } }]; }
+    if (exitReport) { const r = args.report; cmds = [...cmds, { kind: 'event', target: args.work, payload: { type: 'exit_report', assignmentId: args.assignmentId, version: args.expectedVersion, head: args.head, changed: r.changed, proven: r.proven, unverified: r.unverified, risk: r.risk, ...(r.sameClass ? { sameClass: r.sameClass } : {}) } }]; }
     return [200, { ok: true, results: store.appendAll(cmds, ctx) }];
   }
 

@@ -391,6 +391,18 @@ test('a review discovery claimed as pre-existing on main must show the faulty co
   } finally { server.close(); }
 });
 
+test('a fixes round is recorded done without a same-class line per reviewer finding (W-817 softens W-596)', async () => {
+  const f = await serveWith({ readPr: async url => ({ url, head: 'bbb2222', state: 'OPEN', isDraft: true }) });
+  try {
+    started(f);
+    const w = f.store.state.work['W-1'], a = w.assignments.find(x => x.status === 'started');
+    a.kind = 'fixes';
+    w.findings = [{ id: 'F1', status: 'open', reviewHead: 'aaa1111', text: 'Ability per row' }];
+    const report = { changed: 'c', proven: 'p', unverified: 'nothing', risk: 'low' };
+    assert.equal((await f.act(S1, 'done', { work: 'W-1', assignmentId: a.id, expectedVersion: a.version, head: 'bbb2222', report }))[0], 200);
+  } finally { f.close(); }
+});
+
 test('an exit report is kept as a structured record of its run, and still reads as the same note (evolution phase 1, step 1)', async () => {
   const f = await serveWith({ readPr: async url => ({ url, head: 'bbb2222', state: 'OPEN', isDraft: true }) });
   try {
