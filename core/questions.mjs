@@ -1,7 +1,11 @@
 // Questions for Alex: asked by a seat, answered by Alex through local-head, routed by the questions router, acked by whoever acts.
 const fail = msg => { throw new Error(msg); };
-/** Every id a question to Alex can carry: TB-n decisions, and SO-n sign-offs (support checkpoints, W-682). */
-export const QUESTION_ID = /^(TB|SO)-\d+$/;
+/** Every id a question to Alex can carry: DQ-n decisions (TB-n before W-683), and SO-n sign-offs (support checkpoints, W-682). */
+export const QUESTION_ID = /^(TB|DQ|SO)-\d+$/;
+/** A decision's id, either series (W-683). */
+export const DECISION_ID = /^(TB|DQ)-\d+$/;
+// From here a new decision is DQ-n (Alex 11-30, W-683); the number continues TB-n's, so no number names two questions.
+const DQ_FROM = '2026-12-04T20:15:00.000Z';
 
 /** Apply an ask / answer / route / question_ack / question_amend row to state.questions in place; returns the question id. */
 export function foldQuestion(state, { kind, target, payload: p, ctx }) {
@@ -17,7 +21,7 @@ export function foldQuestion(state, { kind, target, payload: p, ctx }) {
       thread = { id: p.threadId, pr: w.links.pr, url: null, postedAt: null };
     }
     // The ask row records its series, so a replay numbers it exactly as it was first filed.
-    const id = p.series === 'SO' ? `SO-${(state.nextCheckpoint = (state.nextCheckpoint || 1) + 1) - 1}` : `TB-${state.nextQuestion++}`;
+    const id = p.series === 'SO' ? `SO-${(state.nextCheckpoint = (state.nextCheckpoint || 1) + 1) - 1}` : `${ctx.now >= DQ_FROM ? 'DQ' : 'TB'}-${state.nextQuestion++}`;
     // Origin fields carry where the question came from (Alex, 10-22: every decision names what prompted it).
     const origin = Object.fromEntries(['promptedBy', 'why', 'ac', 'recommendWhy', 'item', 'wwbd'].map(k => [k, p[k] ?? null]));
     state.questions[id] = { title: p.title, options: p.options || [], recommend: p.recommend || null, work: p.work || null, ...origin, from: ctx.by, source: 'inbox', verification: 'verified', status: 'open', at: ctx.now, ...(thread && { thread }), ...(p.audience && { audience: p.audience }), ...(p.checkpoint && { checkpoint: p.checkpoint, details: p.details || {}, ...(p.head && { head: p.head }) }) };

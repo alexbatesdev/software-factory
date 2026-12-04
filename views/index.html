@@ -108,7 +108,7 @@ button:disabled { opacity: .5; cursor: default; }
 <body>
 <header><h1>Software Factory</h1><span class="mute" id="meta">loading…</span><button id="supportBtn" title="Pause: the factory leaves every support task alone (no dispatch, notices, auto-ready or reviewer re-requests) so you can work them with your own agent.">Pause support</button><button id="deliverablesBtn">Deliverables</button> <button id="approvalsBtn">Approvals</button><a href="/projects">Projects</a> <a href="/queue">Queue</a> <a href="/megamap/" id="megamapLink" target="_blank" hidden>Megamap</a></header>
 <section class="you" id="you" hidden>
-  <div class="head"><span class="big" id="youCount"></span><h2>waiting on you</h2><span class="mute" style="margin-left:10px">Ask local-head "what's waiting on me" to answer them.</span></div>
+  <div class="head"><span class="big" id="youCount"></span><h2><span id="dqName"></span> waiting on you</h2><span class="mute" style="margin-left:10px">Ask local-head "what's waiting on me" to answer them.</span></div>
   <div class="groups" id="youGroups"></div>
 </section>
 <section class="you cps" id="cps" hidden>
@@ -202,6 +202,7 @@ async function render() {
   if (extra.length) groups.set('Cards without a question', extra.map(c => c.id));
   const total = b.questions.length + extra.length;
   document.getElementById('youCount').textContent = total;
+  document.getElementById('dqName').textContent = b.decisionsName || 'Decisions';
   const g = document.getElementById('youGroups'); g.replaceChildren();
   for (const [name, ids] of [...groups].sort((x, y) => (y[0] === 'Support') - (x[0] === 'Support') || y[1].length - x[1].length)) {
     const box = el('div', name === 'Support' ? 'group support' : 'group'); box.append(el('b', null, ids.length), el('span', null, name + ' '), el('span', 'ids', ids.join(', ')));

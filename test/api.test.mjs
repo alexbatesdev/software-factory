@@ -141,10 +141,10 @@ test('only the seat an answer was routed to acknowledges it', async () => {
   const S2 = 'sup: stream-2';
   const f = await serveWith({});
   try {
-    f.store.appendAll([{ kind: 'ask', payload: { title: 'Q', options: [{ key: 'a', text: 'a' }] } }, { kind: 'answer', target: 'TB-1', payload: { choice: 'a' } }, { kind: 'route', target: 'TB-1', payload: { to: S1 } }], { now: 'n', by: 'test' });
+    f.store.appendAll([{ kind: 'ask', payload: { title: 'Q', options: [{ key: 'a', text: 'a' }] } }, { kind: 'answer', target: 'DQ-1', payload: { choice: 'a' } }, { kind: 'route', target: 'DQ-1', payload: { to: S1 } }], { now: 'n', by: 'test' });
     config.routing.supervisors[S2] = {};
-    assert.match((await f.act(S2, 'ack', { ref: 'TB-1', outcome: 'done' }))[1].error, /routed to sup: stream-1/);
-    assert.equal((await f.act(S1, 'ack', { ref: 'TB-1', outcome: 'done' }))[0], 200);
+    assert.match((await f.act(S2, 'ack', { ref: 'DQ-1', outcome: 'done' }))[1].error, /routed to sup: stream-1/);
+    assert.equal((await f.act(S1, 'ack', { ref: 'DQ-1', outcome: 'done' }))[0], 200);
   } finally { delete config.routing.supervisors[S2]; f.close(); }
 });
 

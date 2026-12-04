@@ -3,7 +3,7 @@ import { QUESTION_ID } from './questions.mjs';
 // so a role granted `progress` can't send an `await_approval` by naming it.
 import { DEFAULT_REPO } from './work.mjs';
 const fail = msg => { throw new Error(msg); };
-const TYPED_WAIT = /^((?:TB|SO)-\d+|W-\d+|#\d+|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+)$/, ACTORS = ['alex', 'other'];
+const TYPED_WAIT = /^((?:TB|DQ|SO)-\d+|W-\d+|#\d+|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+)$/, ACTORS = ['alex', 'other'];
 export const PROPOSAL_FIELDS = ['prompted', 'addresses', 'whyThisFix', 'since', 'customerImpact', 'duplicateSearch'];
 // Alex 12-03 (W-782): "the entire category of 'Who will do X' is a category of decision you agents just dont need to think about."
 // Who performs a task is never his question; who may see or use something (a product rule) still is.
@@ -28,7 +28,7 @@ const BUILD = {
     // A Teamwork task proposal is a receipt for the work, not permission to do it (Alex, 11-11): nothing waits on one.
     if (/\bNT-\d+\b/.test(String(a.waitingOn || ''))) fail(`A task proposal (${String(a.waitingOn).match(/NT-\d+/)[0]}) is a receipt for the work, not a blocker: keep working and don't wait on it.`);
     const freeText = a.waitingOn && a.waitingOn !== 'clear' && !TYPED_WAIT.test(String(a.waitingOn).trim());
-    if ((a.actor !== undefined && !ACTORS.includes(a.actor)) || (freeText && !a.actor)) fail(`A wait on "${a.waitingOn}" needs actor: "alex" or "other" (or wait on a TB-n, W-n or PR instead).`);
+    if ((a.actor !== undefined && !ACTORS.includes(a.actor)) || (freeText && !a.actor)) fail(`A wait on "${a.waitingOn}" needs actor: "alex" or "other" (or wait on a DQ-n, W-n or PR instead).`);
     const actor = a.actor ? { actor: a.actor } : {};
     return [...branchLink(a.work, a.branch), ev(a.work, a.assignmentId ? { type: 'progress', assignmentId: a.assignmentId, expectedVersion: a.expectedVersion, stage: a.stage, waitingOn: a.waitingOn, text: a.text, ...(a.owner && { owner: a.owner }), ...actor } : a.discovery ? (a.inScope ? { type: 'discovery', inScope: true, text: a.text ? `${a.discovery}: ${a.text}` : a.discovery } : { type: 'discovery', text: a.discovery, objective: a.text }) : a.waitingOn === 'clear' ? { type: 'wait', clear: true, evidence: a.text } : a.waitingOn ? { type: 'wait', who: a.waitingOn, what: a.text || 'parked', evidence: a.text || a.waitingOn, ...actor } : { type: 'note', text: a.text })];
   },
@@ -84,7 +84,7 @@ const BUILD = {
     const proposal = a.proposal ? [ev(a.work, { type: 'proposal', ...Object.fromEntries(PROPOSAL_FIELDS.map(k => [k, String(a.proposal[k]).trim()])) })] : [];
     // A hold on a question (Alex, 11-09) shows on his list and releases when he answers.
     const questions = a.untilAnswered ? String(a.untilAnswered).split(/[\s,]+/).filter(Boolean) : [];
-    if (questions.some(q => !QUESTION_ID.test(q))) fail('untilAnswered takes questions as TB-n or SO-n.');
+    if (questions.some(q => !QUESTION_ID.test(q))) fail('untilAnswered takes questions as DQ-n (or an older TB-n) or SO-n.');
     // A hold with no release condition has a review date and a reviewer, or names who it is deferred to (W-317).
     if (a.reviewBy && !/^\d{4}-\d{2}-\d{2}$/.test(a.reviewBy)) fail('reviewBy takes a date, YYYY-MM-DD.');
     if (a.reviewBy && !a.reviewer) fail('reviewBy needs a reviewer: the seat that reviews the hold on that date.');

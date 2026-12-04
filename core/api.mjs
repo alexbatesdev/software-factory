@@ -19,7 +19,8 @@ import { decideTaskRequests, STUCK_MS } from './task-requests.mjs';
 import { decideAwsRequests } from './aws-access.mjs';
 import { sameClassMissing, escapes, needsPrApproval, awaitsPrApproval, wouldAwaitPrApproval, DEFAULT_REPO, TERMINAL, LIVE_ASSIGNMENT, isHotfixBranch, hotfixRepo } from './work.mjs';
 import { resolveThreads } from '../effects/threads.mjs';
-import { toolsFor, readTool, READ_TOOLS, CHECKPOINTS_NAME } from '../mcp/server.mjs';
+import { toolsFor, readTool, READ_TOOLS, CHECKPOINTS_NAME, DECISIONS_NAME } from '../mcp/server.mjs';
+import { DECISION_ID } from './questions.mjs';
 
 const PAGE = new URL('../views/index.html', import.meta.url), PROJECTS_PAGE = new URL('../views/projects.html', import.meta.url), QUEUE_PAGE = new URL('../views/queue.html', import.meta.url);
 const VENDOR = ['marked-12.0.2.min.js', 'purify-3.1.6.min.js'];
@@ -66,7 +67,7 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     // A deliverable is work delivered to Alex, never his own answer handed back (Alex 11-20, W-614).
     if (action === 'deliver') {
       const flat = t => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
-      const restated = [...`${args.title} ${args.text}`.matchAll(/\bTB-?(\d+)\b/gi)].map(m => ({ id: `TB-${m[1]}`, ...s.questions[`TB-${m[1]}`] })).find(q => q.answer
+      const restated = [...`${args.title} ${args.text}`.matchAll(/\b(TB|DQ)-?(\d+)\b/gi)].map(m => `${m[1].toUpperCase()}-${m[2]}`).map(id => ({ id, ...s.questions[id] })).find(q => q.answer
         && (/\b(decision|answer|ruling)\b/i.test(args.title) || (flat(q.answer.note).length >= 20 && flat(args.text).includes(flat(q.answer.note)))));
       if (restated) return [409, { error: `This restates Alex's answer to ${restated.id}, and a deliverable is work delivered to him (a report, findings, an artifact). Put the decision's rationale in a progress note on the record, or in the PR, docs or code it changes.` }];
     }
@@ -124,7 +125,7 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     if (action === 'triage' && args.reviewBy && !seats.includes(args.reviewer)) return [409, { error: `reviewer must be a seat that reads its inbox: ${seats.join(', ')}.` }];
     const kept = parking && (parking.externalDeps || []).filter(d => (d.text || d.ref) !== args.releaseHold);
     if (parking && !kept.length && !parking.waitingOn && !['untilMerged', 'untilAnswered', 'reviewBy', 'deferredTo'].some(k => args[k]))
-      return [409, { error: `Parking ${args.work} in intake needs what releases it: untilMerged (#N), untilAnswered (TB-n), reviewBy (YYYY-MM-DD) with reviewer (the seat that looks again), or deferredTo (who decides, e.g. product).` }];
+      return [409, { error: `Parking ${args.work} in intake needs what releases it: untilMerged (#N), untilAnswered (DQ-n), reviewBy (YYYY-MM-DD) with reviewer (the seat that looks again), or deferredTo (who decides, e.g. product).` }];
     // A hold on a PR that already merged would only release on the next poll, after the triage that set it (W-621).
     if (action === 'triage' && args.untilMerged && s.work[args.work]) for (const ref of String(args.untilMerged).split(/[\s,]+/).filter(Boolean)) {
       const pr = PR_REF.test(ref) ? await readPr(prRefUrl({ repo: args.repo || s.work[args.work].repo }, ref, config.githubOwner)).catch(() => null) : null;
@@ -147,8 +148,8 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
       if (args.contradicts === undefined && (listed.length || prior.unchecked))
         return [409, { error: `Before recording ${args.id}, check Alex's answer against the earlier decisions on the same behaviour (W-678).${listed.length ? ` Earlier decisions:\n- ${listed.join('\n- ')}` : ''}${prior.unchecked ? `\nNot checked: ${prior.unchecked}; look at the project's decisions.md yourself.` : ''}\nA product decision (D-n) wins over a TB answer: follow it and note the conflict. A newer TB answer overrides an older one it contradicts. If his answer contradicts one, first ask him: "This decision contradicts <TB-n / D-n: one-line summary>, are you sure?" Then re-send answer with contradicts: [the ids] and quote: his confirming words, verbatim. If it contradicts none, re-send with contradicts: [].`, prior }];
       if (args.contradicts !== undefined) {
-        if (!Array.isArray(args.contradicts) || args.contradicts.some(r => !/^(TB|D)-\d+$/.test(r))) return [400, { error: 'contradicts is a list of TB-n and D-n ids, [] for none.' }];
-        const bad = args.contradicts.filter(r => /^TB-/.test(r) && (s.questions[r]?.status !== 'answered' || s.questions[r].checkpoint));
+        if (!Array.isArray(args.contradicts) || args.contradicts.some(r => !/^(TB|DQ|D)-\d+$/.test(r))) return [400, { error: 'contradicts is a list of DQ-n (or older TB-n) and D-n ids, [] for none.' }];
+        const bad = args.contradicts.filter(r => DECISION_ID.test(r) && (s.questions[r]?.status !== 'answered' || s.questions[r].checkpoint));
         if (bad.length) return [409, { error: `${bad.join(', ')}: only an answered question that isn't a checkpoint can be superseded.` }];
         if (args.contradicts.length && !String(args.quote || '').trim()) return [400, { error: `Contradicting ${args.contradicts.join(', ')} needs quote: Alex's own words confirming it, after "This decision contradicts ..., are you sure?".` }];
         args = { ...args, priorShown: { tbs: prior.tbs.map(t => t.id), decisions: prior.decisions.map(d => d.id), unchecked: prior.unchecked } };
@@ -176,7 +177,7 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     if (['ack', 'create'].includes(action)) args = { ...args, by: seat };
     let cmds = commandsFor(action, args);
     // W-678: whoever was acting on a superseded answer hears once, on that question's own record, to follow the newer one.
-    if (answering) for (const r of (args.contradicts || []).filter(x => /^TB-/.test(x))) {
+    if (answering) for (const r of (args.contradicts || []).filter(x => DECISION_ID.test(x))) {
       const old = s.questions[r], to = old.answer?.routeTo || s.work[old.work]?.stream || s.work[old.work]?.owner;
       if (to && ROLES[roleOf(config, to)]?.includes('ack')) cmds.push({ kind: 'message', payload: { to, work: old.work, about: { superseded: r }, text: `[software factory, automated, not Alex] Alex's answer to ${r} ("${old.title}") is superseded by his answer to ${args.id}: follow ${args.id}, not ${r}.` } });
     }
@@ -246,7 +247,7 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
         for (const m of Object.values(s.messages)) if (!m.ackedAt) inbox[m.to] = (inbox[m.to] || 0) + 1;
         const questions = Object.entries(s.questions).map(([id, q]) => ({ id, ...q })).filter(q => reachesAlex(q) && !q.checkpoint).map(({ id, title, work, recommend, amendments }) => ({ id, title, work, recommend, amendments: amendments || [], support: supportOf(s, work) }));
         const o = observed(), disk = Object.fromEntries((o.units || []).filter(u => o.health?.[u.id]).map(u => [u.supervisor?.label, o.health[u.id].diskPct]));
-        return send(res, 200, { mode: readOnly ? 'shadow (read-only)' : 'live', seq: s.seq, buckets: config.buckets, questions, checkpoints: readTool(s, 'checkpoints'), checkpointsName: config.checkpoints?.name || CHECKPOINTS_NAME, inbox,
+        return send(res, 200, { mode: readOnly ? 'shadow (read-only)' : 'live', seq: s.seq, buckets: config.buckets, questions, checkpoints: readTool(s, 'checkpoints'), checkpointsName: config.checkpoints?.name || CHECKPOINTS_NAME, decisionsName: config.decisions?.name || DECISIONS_NAME, inbox,
           newPrs: Object.values(s.work).filter(w => awaitsPrApproval(prGateView(s, w), config.prApproval)).map(w => ({ id: w.id, title: w.title, objective: w.objective || null, from: w.proposedFrom || w.source?.by || w.source?.type || null, repo: w.repo || null, support: supportOf(s, w.id), proposal: w.proposal || null, duplicateHits: w.duplicateHits || null })),
           awsRequests: Object.values(s.awsRequests || {}).filter(r => ['requested', 'approved', 'failed'].includes(r.status)).map(r => ({ ...r, title: s.work[r.work]?.title || null, support: supportOf(s, r.work) })),
           taskRequests: Object.values(s.taskRequests || {}).filter(t => ['requested', 'approved', 'failed'].includes(t.status)).map(t => ({ ...t, stuck: t.status === 'approved' && Date.parse(now()) - Date.parse(t.approvedAt) > STUCK_MS, title: s.work[t.work]?.title || null, support: supportOf(s, t.work) })),
