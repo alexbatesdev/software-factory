@@ -221,7 +221,7 @@ test('the server serves each seat its current tool table', async () => {
   const f = await serveWith({});
   try {
     const tools = await (await fetch(`${f.base}/api/tools`, { headers: { 'x-seat': 'questions router' } })).json();
-    assert.deepEqual(tools.map(t => t.name).sort(), ['ack', 'checkpoints', 'create', 'deliverables', 'inbox', 'questions', 'read', 'route', 'set_owner']);
+    assert.deepEqual(tools.map(t => t.name).sort(), ['ack', 'checkpoints', 'create', 'deliverables', 'inbox', 'message', 'questions', 'read', 'route', 'set_owner']);
     assert.ok(tools.every(t => t.inputSchema?.type === 'object'));
   } finally { f.close(); }
 });
@@ -364,7 +364,7 @@ test("a message goes only to a seat that can read and ack it; the agent unblocke
     assert.equal(code, 409, JSON.stringify(body));
     assert.match(body.error, /can't read or ack/);
     const { ROLES } = await import('../core/capabilities.mjs');
-    assert.deepEqual(ROLES['agent-unblocker'], ['read', 'ack']);
+    assert.deepEqual(ROLES['agent-unblocker'], ['read', 'ack', 'message']);
     const live = JSON.parse((await import('node:fs')).readFileSync(new URL('../config.json', import.meta.url), 'utf8'));
     assert.equal(live.roles['agent-unblocker'], 'agent-unblocker');
     assert.equal((await f.act('board lead', 'message', { to: S1, text: 'hi' }))[0], 200);
