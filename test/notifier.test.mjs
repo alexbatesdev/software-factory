@@ -147,7 +147,7 @@ test('a priority record queued on a free stream starts before older queued work'
 
 test('a worker stop names the most recently started assignment, not the newest record', async () => {
   const { planWorkerStops } = await import('../core/notifier.mjs');
-  const S = 'sup: s', started = at => ({ status: 'started', at });
+  const S = 'sup: s', started = at => ({ status: 'queued', at }); // the reducer records the status left
   const works = {
     'W-1': { id: 'W-1', stream: S, assignments: [{ id: 'R2', kind: 'review', owner: 'sbx: s', status: 'started', history: [started('2026-11-03T00:02:38Z')] }] },
     'W-2': { id: 'W-2', stream: S, assignments: [{ id: 'R1', kind: 'implementation', status: 'started', history: [started('2026-11-02T23:43:35Z')] }] },

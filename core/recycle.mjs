@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 // Cycling a worker's host when its disk fills (Alex, 11-04: at 75%, between tasks). Pure: the host adapter does the cycling.
-import { parked, TERMINAL, workIdOf } from './work.mjs';
+import { parked, TERMINAL, workIdOf, timesEntered } from './work.mjs';
 
 /**
  * Which streams drain (take no new work) and which workers are ready to cycle now.
@@ -30,7 +30,7 @@ export function planRecycles({ units, health = {}, works, threshold = 0.75, hard
     if (!h || h.diskPct < threshold) {
       // Stale session: it finished a job (or someone wrote on its stream) after it started, and the stream is quiet now.
       const mine = Object.values(works).filter(r => r.stream === to);
-      const last = Math.max(0, ...mine.flatMap(r => [...(r.assignments || []).flatMap(a => (a.history || []).filter(x => x.status === 'done').map(x => Date.parse(x.at))),
+      const last = Math.max(0, ...mine.flatMap(r => [...(r.assignments || []).flatMap(a => timesEntered(a, 'done').map(Date.parse)),
         ...(r.updates || []).filter(x => [to, u.worker.label].includes(x.by)).map(x => Date.parse(x.at))]));
       if (restartStale && sessions[u.id] && sessions[u.id] < last && now - last >= QUIET_MS && !streamBusy(works, to) && ['idle', 'done'].includes(u.worker.status))
         due.push({ unit: u.id, to, worker: u.worker, restart: true });

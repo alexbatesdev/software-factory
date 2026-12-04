@@ -214,7 +214,7 @@ test("a record owned by the board developer reaches its pane when it's filed, an
 test("a worker job with no note from the worker 10 minutes after it started tells the supervisor once (W-218: no board tools in the session)", async () => {
   const { inboxCommands } = await import('../core/inbox.mjs');
   const job = (id, extra = {}) => ({ id, title: id, phase: 'implementation', stream: 'sup: s1', requests: [], updates: [{ at: '2026-11-06T18:00:00Z', by: 'sup: s1', text: 'Briefed.' }],
-    assignments: [{ id: 'R1', kind: 'implementation', status: 'started', owner: 'sup: s1', history: [{ status: 'started', at: '2026-11-06T18:00:00Z' }] }], ...extra });
+    assignments: [{ id: 'R1', kind: 'implementation', status: 'started', owner: 'sup: s1', history: [{ status: 'queued', at: '2026-11-06T18:00:00Z' }] }], ...extra });
   const state = { work: { 'W-1': job('W-1'), 'W-2': job('W-2') }, questions: {}, messages: {}, notifications: {} };
   state.work['W-2'].updates.push({ at: '2026-11-06T18:03:00Z', by: 'sbx: s1', text: 'Started on branch b.' });
   const cfg = { supervisors: ['sup: s1'], seats: [], workers: { 'sbx: s1': 'sup: s1' }, workerSilentSince: '2026-11-06T17:00:00Z' };
@@ -325,12 +325,27 @@ test('an assignment restarted after it was blocked gets the same five minutes fr
   const { inboxCommands } = await import('../core/inbox.mjs');
   const restart = Date.parse('2026-11-16T17:36:47.656Z');
   const work = { id: 'W-376', title: 'Mutation tester', phase: 'review', requests: [], assignments: [{ id: 'R2', kind: 'review', owner: 'w376-review', status: 'started', version: 3, at: '2026-11-13T23:02:19.412Z',
-    history: [{ status: 'queued', at: '2026-11-13T23:02:19.412Z' }, { status: 'blocked', at: '2026-11-13T23:02:24.704Z' }, { status: 'started', at: '2026-11-16T16:50:00.000Z' }, { status: 'blocked', at: '2026-11-16T16:57:54.000Z' }, { status: 'started', at: '2026-11-16T17:36:47.656Z' }, { status: 'started', at: '2026-11-16T17:38:00.000Z' }] }] };
+    history: [{ status: 'queued', at: '2026-11-13T23:02:24.704Z' }, { status: 'blocked', at: '2026-11-16T16:50:00.000Z' }, { status: 'started', at: '2026-11-16T16:57:54.000Z' }, { status: 'blocked', at: '2026-11-16T17:36:47.656Z' }, { status: 'started', at: '2026-11-16T17:38:00.000Z' }] }] };
   const state = { work: { 'W-376': work }, questions: {}, messages: {}, notifications: {} };
   const cfg = { supervisors: [], seats: ['board lead'], triage: { seat: 'board lead' } };
   const ghosts = now => inboxCommands(state, cfg, { units: [], others: [{ label: 'board lead', status: 'working' }], now, watches: {} }).cmds.filter(c => c.payload.about?.ghost).length;
   assert.equal(ghosts(restart + 4758), 0, 'M-3057 fired 4.8s after the restart');
   assert.equal(ghosts(restart + 5 * 60000), 1, 'a later progress note keeps the restart time');
+});
+
+test('a queued assignment a supervisor starts gets its five minutes from the start, not from when it was queued (W-805: W-725 R4 flagged 2s after start)', async () => {
+  const { applyEvent } = await import('../core/work.mjs');
+  const { inboxCommands } = await import('../core/inbox.mjs');
+  const a = { id: 'R4', kind: 'fixes', owner: 'w725-r4-hotfix', status: 'queued', version: 1, at: '2026-12-04T17:11:44.019Z', history: [] };
+  const work = { id: 'W-725', title: 'Chain of command', phase: 'implementation', requests: [], assignments: [a], updates: [] };
+  const started = '2026-12-04T17:37:03.778Z';
+  const after = applyEvent(work, { type: 'progress', assignmentId: 'R4', expectedVersion: 1, stage: 'started', text: 'spawned' }, { now: started, by: 'sup: host' }).work;
+  assert.equal(after.assignments[0].status, 'started');
+  const state = { work: { 'W-725': after }, questions: {}, messages: {}, notifications: {} };
+  const cfg = { supervisors: [], seats: ['factory lead'], triage: { seat: 'factory lead' } };
+  const ghosts = ms => inboxCommands(state, cfg, { units: [], others: [{ label: 'factory lead', status: 'working' }], now: Date.parse(started) + ms, watches: {} }).cmds.filter(c => c.payload.about?.ghost).length;
+  assert.equal(ghosts(1931), 0, 'M-6524 fired 2s after the start');
+  assert.equal(ghosts(5 * 60000), 1, 'still missing after the grace');
 });
 
 test('a fixes round the dispatch plan holds in the factory queue is not told to any stream until one is free for it (W-505)', async () => {

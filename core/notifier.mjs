@@ -1,4 +1,4 @@
-import { TERMINAL as TERMINAL_PHASES, REVIEWING, queueOrder, workIdOf } from './work.mjs';
+import { TERMINAL as TERMINAL_PHASES, REVIEWING, queueOrder, workIdOf, enteredAt } from './work.mjs';
 // Automatic request pickup: decide which board requests each stream supervisor should hear about, and when.
 // Pure functions; the server persists notification records and owns the transport.
 
@@ -68,7 +68,7 @@ export function eligibleRequests(works, cutoff = null, supervisors = []) {
  * @param watch per-unit {armed, stoppedAt}; `working` arms it, a notice disarms it, blocked/unknown leave it alone
  * @returns {{watch, due: [{unit, to, work, assignment, worker, workerRef, stoppedAt}]}}
  */
-const startedAt = a => [...(a.history || [])].reverse().find(h => h.status === 'started')?.at || a.at || '';
+const startedAt = a => enteredAt(a, 'started') || a.at || '';
 /**
  * The assignment a stream's worker is on: its most recently started work assignment, or an internal review it runs itself
  * (reviews in a reviewer pane aren't the worker's). [record, assignment] or undefined.

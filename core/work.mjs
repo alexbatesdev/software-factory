@@ -327,6 +327,15 @@ function expandHead(w, from, to) {
 // Reports often carry an abbreviated SHA; one that abbreviates the current head is that head.
 export const sameSha = (a, b) => !!a && !!b && a.length >= 7 && b.length >= 7 && (a.startsWith(b) || b.startsWith(a));
 
+/** Each time an assignment entered `status`, oldest first (W-805): a history entry is the status it left, at that time. */
+export const timesEntered = (a, status) => {
+  const h = a.history || [], out = (h[0]?.status ?? a.status) === status && a.at ? [a.at] : [];
+  h.forEach((x, i) => { if (x.status !== status && (h[i + 1]?.status ?? a.status) === status) out.push(x.at); });
+  return out;
+};
+/** When an assignment last entered `status`, or null. */
+export const enteredAt = (a, status) => timesEntered(a, status).at(-1) ?? null;
+
 export function applyEvent(work, e, ctx) {
   const w = structuredClone(work);
   if (w.head) for (const k of ['head', 'sha']) if (sameSha(e[k], w.head)) e = { ...e, [k]: w.head };

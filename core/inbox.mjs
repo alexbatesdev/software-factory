@@ -1,7 +1,7 @@
 // What each seat should find in its inbox: board requests, worker stops, idle queues and answers, as message commands.
 // Pure. A message is created once per subject; waking the seat is the Wake port's job, not this one's.
 import { isTrustedReviewSeat } from './capabilities.mjs';
-import { BUILDING, LIVE_ASSIGNMENT, TERMINAL, isFactoryWork } from './work.mjs';
+import { BUILDING, LIVE_ASSIGNMENT, TERMINAL, isFactoryWork, enteredAt } from './work.mjs';
 import { supportOf } from './store.mjs';
 import { HOTFIX_RULE } from './support.mjs';
 import { eligibleRequests, planWorkerStops, planBlockedWorkers, planIdleQueues, planIdleOwners, routeOf, workerJob, PREFIX } from './notifier.mjs';
@@ -134,9 +134,8 @@ export function inboxCommands(state, cfg, fleet = null) {
     for (const w of Object.values(state.work).filter(x => !['done', 'cancelled'].includes(x.phase))) for (const a of w.assignments || []) {
       const key = `${w.id}/${a.id}/v${a.version ?? 1}`;
       // A supervisor may record the worker before spawning its pane (host streams, W-417): give the pane time to appear.
-      // Timed from when it last became started, so a restart after a block gets the same grace (W-497).
-      const h = a.history || [], k = h.findLastIndex((x, i) => x.status === 'started' && h[i - 1]?.status !== 'started');
-      if (fleet.now - Date.parse(h[k]?.at || a.at) < GHOST_GRACE_MS) continue;
+      // Timed from when it last became started, so a restart after a block gets the same grace (W-497, W-805).
+      if (fleet.now - Date.parse(enteredAt(a, 'started') || a.at) < GHOST_GRACE_MS) continue;
       if (a.status !== 'started' || !a.owner || live.has(a.owner) || (cfg.seats || []).includes(a.owner) || /^sbx: /.test(a.owner) || told.has(`ghost:${key}`)) continue;
       cmds.push(msg(lead, w.id, { ghost: key }, `${w.id} ${a.id} (${a.kind}) is started by ${a.owner}, but no pane has that label, so it will never report. Re-dispatch it or have it cancelled (factory developer: cancel).`));
     }
@@ -162,7 +161,7 @@ export function inboxCommands(state, cfg, fleet = null) {
     const worker = workerOf[w.stream];
     if (!worker || !cfg.now) continue;
     for (const a of w.assignments || []) {
-      const since = (a.history || []).filter(h => h.status === 'started').at(-1)?.at;
+      const since = enteredAt(a, 'started');
       const key = `${w.id}/${a.id}`;
       if (a.status !== 'started' || ![w.stream, worker].includes(a.owner) || !since || since < (cfg.workerSilentSince || '')
         || Date.parse(cfg.now) - Date.parse(since) < (cfg.workerSilentMs ?? 600000) || told.has(`workerSilent:${key}`)
