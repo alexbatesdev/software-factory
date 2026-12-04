@@ -387,3 +387,10 @@ test("support work builds on a hotfix branch from its first dispatch, and a brie
     try { assert.notEqual((await plain.act(S1, 'assign', { work: 'W-1', assignmentId: 'R1', kind: 'work', status: 'started', branch: 'alex/tw-1-fix' }))[0], 409); } finally { plain.close(); }
   } finally { f.close(); }
 });
+
+test('one place decides that a PR base is production: no other module compares a base to the literal (W-800)', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const files = ['core', 'bin', 'effects', 'views'].flatMap(d => readdirSync(new URL(`../${d}/`, import.meta.url)).filter(f => f.endsWith('.mjs')).map(f => `${d}/${f}`));
+  const copies = files.filter(f => f !== 'core/work.mjs' && /[!=]==\s*'production'|'production'\s*[!=]==/.test(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')));
+  assert.deepEqual(copies, [], 'use targetsProduction from core/work.mjs');
+});

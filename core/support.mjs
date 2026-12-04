@@ -1,7 +1,7 @@
 // Alex's support checkpoints (W-677): a support record moves past intake, root cause, ready and deploy only on his sign-off.
 // Each checkpoint is an ask on the record; prod data is an exception he sends on himself (a prod-read ask), never routine.
 import { createHash } from 'node:crypto';
-import { sameSha } from './work.mjs';
+import { sameSha, targetsProduction } from './work.mjs';
 
 const fail = msg => { throw new Error(msg); };
 
@@ -23,7 +23,7 @@ export const checkpointOptions = cp => cp === 'prod-read'
 /** Alex 10-14 (memory hotfix-branch-off-production), 12-04 on #9176: every support PR is a hotfix. */
 export const HOTFIX_RULE = 'every support PR is a hotfix: branch off origin/production, PR base production, title starting "Hotfix:", and no matching main PR (Alex, 10-14 and 12-04)';
 /** W-797: why a support PR whose GitHub base isn't production can't go ready, or null. */
-export const hotfixBaseProblem = (pr, base) => base && base !== 'production' ? `${pr} targets ${base}, but ${HOTFIX_RULE}. Re-cut it before its ready checkpoint.` : null;
+export const hotfixBaseProblem = (pr, base) => base && !targetsProduction(base) ? `${pr} targets ${base}, but ${HOTFIX_RULE}. Re-cut it before its ready checkpoint.` : null;
 
 export function checkpointAsk(a, w, { base = null } = {}) {
   if (!a.checkpoint) return null;

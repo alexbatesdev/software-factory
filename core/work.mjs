@@ -78,6 +78,9 @@ export const isBlocker = f => f.status === 'open' && f.source?.at >= BLOCKER_FRO
 /** The factory's own source is the factory developer's (Alex 10-28, 10-30): its records never go to a stream, whatever their kind (W-717). */
 export const FACTORY_REPO = 'software-factory';
 export const isFactoryWork = w => w.kind === 'factory' || w.repo === FACTORY_REPO;
+/** The one place that says a PR base is production: support PRs must target it (W-797, W-800), and it marks a hotfix. */
+export const PRODUCTION = 'production';
+export const targetsProduction = base => base === PRODUCTION;
 export const isHotfix = w => !!w.hotfix || /^hotfix\//.test(w.links?.branch || '');
 // Support goes ahead of every non-support job, Alex-prioritised ones included (Alex, 11-30, W-680); within a rank, priority then oldest.
 const rank = w => isHotfix(w) ? 0 : w.support ? 1 : (w.findings || []).some(isBlocker) ? 2 : 2 + (w.priority ?? 3);
@@ -1293,7 +1296,7 @@ export function prReadyPreflight(w, remote, ctx = {}) {
   const r = [];
   if (w.phase !== 'ready_for_human') r.push(`${w.id} is ${w.phase}, not ready for review.`);
   if (w.mergeHold?.draft) r.push(`Kept draft: ${w.mergeHold.why}.`);
-  if (ctx.supportReady != null && remote?.base && remote.base !== 'production') r.push(`${w.links?.pr} targets ${remote.base}: a support PR is a hotfix and targets production (Alex, 10-14 and 12-04; W-797).`);
+  if (ctx.supportReady != null && remote?.base && !targetsProduction(remote.base)) r.push(`${w.links?.pr} targets ${remote.base}: a support PR is a hotfix and targets production (Alex, 10-14 and 12-04; W-797).`);
   if (ctx.supportReady === false) r.push(`A support PR goes ready only after Alex signs off its intake, root-cause and ready checkpoints, ready at ${w.head} (W-677).`);
   const g = gate(w, ctx);
   if (!g.ok) r.push(...g.reasons);

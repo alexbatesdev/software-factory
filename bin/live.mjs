@@ -22,7 +22,7 @@ import { serverBehindNote, routeOf, openRounds } from '../core/notifier.mjs';
 import { autoDispatchPlan, busyStreams, workersDown } from '../core/dispatch.mjs';
 import { scoutPlan } from '../core/scout.mjs';
 import { mergeCloses, holdReleases, closedPrWithdrawals, closedPrAsks, staleRestartParks, productionChecks, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
-import { TERMINAL, trackOf, stranded, heldReviewed, waitsOnQuestion, observeHealth, skipNotes, REVIEW_CAP_FROM } from '../core/work.mjs';
+import { TERMINAL, PRODUCTION, targetsProduction, trackOf, stranded, heldReviewed, waitsOnQuestion, observeHealth, skipNotes, REVIEW_CAP_FROM } from '../core/work.mjs';
 import { readPrLines, readPrHealth, readPrs, readMain, readCompare, readGrowth, readOpenPrFiles, readTeamPrs } from '../sources/github.mjs';
 import { duplicateCommands, unbuiltProposals, repoOf } from '../core/duplicates.mjs';
 import { readTasks, readTopParents, readTaskFeedback, createTask, getTask, findTask, readTree, postTaskComment, taskComments, taskThread } from '../sources/teamwork.mjs';
@@ -145,7 +145,7 @@ function autoDispatchTick() {
   const gates = new Map(built.flatMap(p => p.leaves.filter(l => l.work).map(l => [l.work, { slug: p.slug, ...l.gate }])));
   // Phase C: a project task's notices point its supervisor at the plan the worker follows and the task's test plan.
   projectNotes = Object.fromEntries(built.flatMap(p => p.leaves.filter(l => l.work && p.factoryPlan).map(l => [l.work, projectNote(p, l, resolveSpec(s.work[l.work], specRead()))])));
-  const views = Object.values(s.work).map(w => ({ ...prGateView(s, w), ...derivedCtx(s, w.id, prs), ...(gates.has(w.id) ? { projectGate: gates.get(w.id) } : {}), hotfix: openPrs.get(w.links?.pr)?.base === 'production' }));
+  const views = Object.values(s.work).map(w => ({ ...prGateView(s, w), ...derivedCtx(s, w.id, prs), ...(gates.has(w.id) ? { projectGate: gates.get(w.id) } : {}), hotfix: targetsProduction(openPrs.get(w.links?.pr)?.base) }));
   const terminals = [...(fleet?.others || []), ...(fleet?.units || []).flatMap(u => [u.supervisor, u.worker].filter(Boolean))].filter(a => a.workspace === 'Terminals').map(a => a.label);
   const toldRequests = new Set(Object.values(s.messages).flatMap(m => [m.about?.requests].flat().filter(Boolean)));
   // A stream whose worker isn't running takes no new work either (W-698); only a fresh fleet read says so.
@@ -489,7 +489,7 @@ async function productionTick() {
     if (prs.length !== c.prs.length) continue;
     const read = await Promise.all(prs.map(async p => {
       const [, owner, repo] = /github\.com\/([^/]+)\/([^/]+)\/pull\//.exec(p.url) || [];
-      const on = p.base === 'production' || (!!p.mergeCommit && ['behind', 'identical'].includes(await readCompare(owner, repo, 'production', p.mergeCommit).catch(() => '')));
+      const on = targetsProduction(p.base) || (!!p.mergeCommit && ['behind', 'identical'].includes(await readCompare(owner, repo, PRODUCTION, p.mergeCommit).catch(() => '')));
       return { url: p.url, base: p.base, on };
     }));
     apply([{ kind: 'event', target: c.id, payload: { type: 'production', prs: read } }], 'poller (production)');
