@@ -118,11 +118,12 @@ export const projectRoots = p => [...new Set([p.readme?.teamworkTask, p.spec?.te
 
 /**
  * Phase 2: the spec and requirements a record is built against (architecture decision 11). Observation only so far.
- * @param read {planning: [readPlanning row] | null, trees: {root: [{id, parent}]}}
+ * @param read {planning: [readPlanning row] | null, trees: {root: [{id, parent}]}, prTasks?: record → Teamwork task ids its PR body links}
  * @returns {status: resolved | no spec | ambiguous | unavailable, reason?, slug?, commit?, specBlob?, tasks?, reqs?}
  */
-export function resolveSpec(w, { planning, trees }) {
-  const tasks = [...ownTasks(w)];
+export function resolveSpec(w, { planning, trees, prTasks }) {
+  // W-815: a record with no Teamwork task of its own is placed by the tasks its PR body links.
+  const own = [...ownTasks(w)], tasks = own.length ? own : [...new Set(prTasks?.(w) || [])];
   if (!tasks.length) return { status: 'no spec', reason: 'no Teamwork task' };
   if (!planning) return { status: 'unavailable', reason: 'project-planning not read yet' };
   // The factory's recorded top-level parent (observe_project) places the record without reading every tree.

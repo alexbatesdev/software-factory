@@ -170,3 +170,11 @@ test("a project task's dispatch note names the plan, its test plan and the requi
   assert.match(n, /Requirements: REQ-001 \(projects\/p\/spec\.md at abcdef1\)\. REQ-003 was removed from the spec: don't build it\./);
   assert.match(projectNote({ slug: 'p' }, {}, { status: 'ambiguous', reason: 'two projects' }), /Spec: ambiguous \(two projects\): build from the task and ask your supervisor/);
 });
+
+test('a record with no Teamwork task of its own is placed by the tasks its PR body links (W-815)', () => {
+  const agent = { id: 'W-708', source: { type: 'agent', by: 'factory lead' }, links: { pr: 'https://github.com/o/app/pull/9' } };
+  const r = resolveSpec(agent, { ...read(), prTasks: w => w.id === 'W-708' ? ['111', '112'] : [] });
+  assert.deepEqual([r.status, r.slug, r.tasks], ['resolved', 'p-end-date', ['111', '112']]);
+  assert.equal(resolveSpec(agent, read()).status, 'no spec', 'no PR body read: still no spec');
+  assert.deepEqual(resolveSpec(W('111'), { ...read(), prTasks: () => ['201'] }).tasks, ['111'], 'a record\'s own task wins over its PR body');
+});

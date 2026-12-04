@@ -102,7 +102,8 @@ let fleet = null, watches = {}, woken = {}, openPrs = new Map(), prsReadAt = nul
 // Projects (Alex, 11-16): the planning repo and each active project's Teamwork tree, read every 30 min and kept for a restart.
 const PROJECTS_CACHE = join(ROOT, 'data/projects-cache.json');
 // What spec resolution reads: the last planning read (null until there is one) and the project trees.
-const specRead = () => ({ planning: projectsRead.readAt ? projectsRead.planning : null, trees: projectsRead.trees });
+const specRead = () => ({ planning: projectsRead.readAt ? projectsRead.planning : null, trees: projectsRead.trees, prTasks: w => prBodyTasks.get(recordPrKey(w, config.githubOwner)) || [] });
+let prBodyTasks = new Map();
 let projectsRead = (() => { try { return JSON.parse(readFileSync(PROJECTS_CACHE, 'utf8')); } catch { return { planning: [], trees: {}, readAt: null }; } })();
 // Worker hosts (Alex, 11-04): disk readings, cycles under way or failed, and the streams draining for one.
 const RC = { enabled: false, threshold: 0.75, hardStop: 0.9, host: 'sbx', healthMs: 300000, ...config.recycle };
@@ -385,6 +386,7 @@ async function githubTick() {
     const { prs, heads } = projectPrs(lines, own);
     ownPrs = prs;
     const health = await readPrHealth([...own], owner, undefined, config.githubLogin, COMMENTS_FROM);
+    prBodyTasks = new Map([...health].filter(([, h]) => h.bodyTasks).map(([k, h]) => [k, h.bodyTasks]));
     const main = await readMain([...new Set([...own].map(k => k.split(':')[0]))], owner).catch(e => { once(`main CI read: ${e.message}`); return new Map(); });
     const mainGreen = new Map([...main].map(([r, m]) => [r, m.green])), mainFailing = new Map([...main].map(([r, m]) => [r, m.failing])), mainPassing = new Map([...main].map(([r, m]) => [r, m.passing]));
     const ciCompare = await compareCi(health, mainFailing, prs, owner), ciTests = await readCiTests(health, prs, owner);
