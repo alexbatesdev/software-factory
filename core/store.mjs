@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import * as W from './work.mjs';
 import { parseAcs } from './derive.mjs';
 import { inferStream } from './notifier.mjs';
-import { sourceIndex, ownerOf, claimPr, refresh, isRecut } from './correlate.mjs';
+import { sourceIndex, ownerOf, claimPr, refresh, isRecut, sameWorkPartners } from './correlate.mjs';
 import { foldQuestion , QUESTION_ID } from './questions.mjs';
 import { PR_REF, prRefUrl, prKey } from './units.mjs';
 import { foldThread, THREAD_KINDS } from './threads.mjs';
@@ -250,9 +250,7 @@ function finish(state, row, observed, touched, supervisors) {
 const SHARED_REVIEW_FROM = '2026-11-12T02:30:00.000Z';
 function settlePartners(state, id, ctx) {
   const w = state.work[id], heads = w.reviews.map(r => r.head);
-  const sameWork = x => (x.related || []).filter(r => r.kind === 'same-work').map(r => r.to);
-  const partners = new Set([...sameWork(w), ...Object.values(state.work).filter(x => sameWork(x).includes(id)).map(x => x.id)]);
-  for (const pid of partners) {
+  for (const pid of sameWorkPartners(state.work, id)) {
     const p = state.work[pid];
     if (!p || W.TERMINAL.includes(p.phase) || !p.links?.pr || prKey(p.links.pr) !== prKey(w.links?.pr)) continue;
     const open = p.findings.filter(f => f.status === 'open' && heads.some(h => W.sameSha(h, f.reviewHead)));

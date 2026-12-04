@@ -249,3 +249,16 @@ test("a re-cut PR whose key the record already absorbed still becomes its PR (W-
   assert.equal(s.state.work[w671].links.pr, PR(9297));
   assert.match(s.state.work[w671].updates.at(-1).text, /re-cut on .*replacing .*9218 \(W-802\)/);
 });
+
+test("a record may take a PR its same-work partner holds, whichever side recorded the link (W-812: W-675 and #9302)", async () => {
+  const { claimPr, sameWorkPartners } = await import('../core/correlate.mjs');
+  const PR = 'https://github.com/o/r/pull/9302';
+  const state = { work: {
+    'W-674': { id: 'W-674', related: [{ to: 'W-675', kind: 'same-work' }], links: { pr: PR } },
+    'W-675': { id: 'W-675', related: [], links: {} },
+    'W-9': { id: 'W-9', related: [], links: {} } } };
+  const idx = new Map([['r-9302', 'W-674']]);
+  assert.deepEqual(sameWorkPartners(state.work, 'W-675'), ['W-674']);
+  assert.equal(claimPr(state, 'W-675', PR, idx), null);
+  assert.throws(() => claimPr(state, 'W-9', PR, idx), /already belongs to W-674/);
+});

@@ -67,6 +67,12 @@ export function ownerOf(state, item, idx = sourceIndex(state), now = null) {
   return null;
 }
 
+/** A record's same-work partners, whichever side recorded the link (W-812: W-674 named W-675; W-675 named no one). */
+export const sameWorkPartners = (works, id) => {
+  const named = x => (x?.related || []).filter(r => r.kind === 'same-work').map(r => r.to);
+  return [...new Set([...named(works[id]), ...Object.values(works).filter(x => named(x).includes(id)).map(x => x.id)])];
+};
+
 /**
  * Who holds a PR link a record is about to take: null when free or already its own, a placeholder to absorb,
  * or a refusal naming the record that already carries it.
@@ -74,7 +80,7 @@ export function ownerOf(state, item, idx = sourceIndex(state), now = null) {
 export function claimPr(state, id, url, idx = sourceIndex(state)) {
   const key = prKey(url), holder = key && idx.get(key);
   if (!holder || holder === id) return null;
-  const partners = new Set([...(state.work[id].related || []).filter(r => r.kind === 'same-work').map(r => r.to), state.work[id].parent]);
+  const partners = new Set([...sameWorkPartners(state.work, id), state.work[id].parent]);
   if (partners.has(holder)) return null;
   if (isPlaceholder(state.work[holder])) return { absorb: holder, key };
   throw new Error(`${key} already belongs to ${holder}.`);
