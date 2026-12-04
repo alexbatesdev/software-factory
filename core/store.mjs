@@ -298,6 +298,12 @@ function observeSource(state, item, ctx) {
     }
     return o.id;
   }
+  if (o.recut) {
+    const was = w.links.pr, unlinked = W.updateWork(w, { links: { ...w.links, pr: null } }, ctx);
+    state.work[o.id] = W.updateWork(unlinked, { aliases: [...new Set([...(w.aliases || []), prKey(was), item.id].filter(Boolean))], links: { ...unlinked.links, pr: item.url, branch: item.branch } }, ctx);
+    state.work[o.id].updates.at(-1).text += ` ${item.ref} joined: ${o.why} (W-802).`;
+    return o.id;
+  }
   // Joining a record (e.g. a task's own PR, by branch): the key becomes an alias; the record keeps its title and an existing PR link.
   state.work[o.id] = W.updateWork(w, { aliases: [...(w.aliases || []), item.id], ...(item.kind === 'pr' && !w.links?.pr ? { links: { pr: item.url, branch: item.branch } } : {}), ...(linked && item.support ? { support: true } : {}) }, ctx);
   state.work[o.id].updates.at(-1).text += ` ${item.ref} joined: ${o.why}.`;

@@ -25,6 +25,8 @@ const LIVE = ['queued', 'started', 'blocked'];
 
 // W-712: from this moment a PR on a branch several live records carry (one coordinated job) joins all of them.
 export const SHARED_BRANCH_FROM = '2026-12-01T19:00:00.000Z';
+// W-802: from this moment a new PR on a live record's own branch replaces the PR the record carried.
+export const RECUT_FROM = '2026-12-04T18:00:00.000Z';
 /** The live, PR-less records with a live assignment whose branch link, notes or assignment text name this exact branch. */
 function namedBranchOwners(state, branch) {
   if (!branch || branch.length < 8) return [];
@@ -50,6 +52,10 @@ export function ownerOf(state, item, idx = sourceIndex(state), now = null) {
     if (other && other !== item.id) return null;
     return { id: task, why: `branch names ${taskOfBranch(item.branch)}` };
   }
+  // W-802: a re-cut (a support PR moved to production on a new branch) is a new PR on the exact branch a live job's record names.
+  const recut = item.kind === 'pr' && now && now >= RECUT_FROM && item.branch && Object.values(state.work).filter(w => !TERMINAL.includes(w.phase)
+    && w.links?.branch === item.branch && w.links?.pr && prKey(w.links.pr) !== item.id && (w.assignments || []).some(a => LIVE.includes(a.status)));
+  if (recut?.length === 1) return { id: recut[0].id, recut: true, why: `it is a re-cut on ${item.branch}, replacing ${recut[0].links.pr}` };
   const named = item.kind === 'pr' && now && now >= BRANCH_IN_NOTES_FROM ? namedBranchOwners(state, item.branch) : [];
   if (named.length === 1) return { id: named[0], why: `its notes name branch ${item.branch}` };
   if (named.length > 1 && now >= SHARED_BRANCH_FROM) {

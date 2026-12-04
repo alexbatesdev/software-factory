@@ -213,3 +213,24 @@ test('a PR on a branch two live records share joins both, keyed to the task the 
   assert.deepEqual(s.state.work[w674].related.map(r => [r.to, r.kind]), [[w675, 'same-work']]);
   assert.equal(Object.keys(run('2026-12-01T18:20:45.000Z').s.state.work).length, 3, 'rows from before the rule replay as they were decided');
 });
+
+test("a re-cut PR on the branch a live record names replaces the PR it carried, instead of opening a record (W-802: #9297 for W-671)", async () => {
+  const { commandsFor } = await import('../core/actions.mjs');
+  const branch = 'hotfix/republic-finance-ignored-email-domains';
+  const run = now => {
+    const s = open(), at = { now, by: 'sup: stream-2' };
+    poll(s, [task(41625638, 'Republic Finance Okta duplicates')], 'teamwork');
+    const [w671] = Object.keys(s.state.work);
+    s.appendAll(commandsFor('assign', { work: w671, assignmentId: 'R1', kind: 'implementation', status: 'started', owner: 'sbx: stream-2', evidence: 'first cut', branch: 'alex/republic-finance-41625638' }), at);
+    for (const c of sourceCommands(s.state, new Map([['app-9218', pr(9218, 'alex/republic-finance-41625638')]]), 'pr', parseAcs)) s.append(c, { ...at, by: 'poller' });
+    s.appendAll(commandsFor('progress', { work: w671, text: 're-cut on production', branch }), at);
+    for (const c of sourceCommands(s.state, new Map([['app-9218', pr(9218, 'alex/republic-finance-41625638')], ['app-9297', pr(9297, branch)]]), 'pr', parseAcs)) s.append(c, { ...at, by: 'poller' });
+    return { s, w671 };
+  };
+  const { s, w671 } = run('2026-12-04T18:30:00.000Z');
+  assert.deepEqual(Object.keys(s.state.work), [w671], 'no pr-feedback record for the re-cut');
+  assert.equal(s.state.work[w671].links.pr, PR(9297));
+  assert.match(s.state.work[w671].updates.map(u => u.text).join('\n'), /re-cut on hotfix\/republic-finance-ignored-email-domains, replacing .*9218/);
+  assert.equal(sourceIndex(s.state).get('app-9218'), w671, 'the old PR still maps to the record');
+  assert.equal(Object.keys(run('2026-12-04T17:21:00.000Z').s.state.work).length, 2, 'rows from before the rule replay as they were decided');
+});
