@@ -367,3 +367,23 @@ test('a support fix merged off production gets a backport record that reuses its
     assert.deepEqual(productionChecks(f.store.state.work, () => true, later).find(x => x.id === 'W-1').prs, [BP], 'W-1 is now read through its backport');
   } finally { f.close(); }
 });
+
+test("support work builds on a hotfix branch from its first dispatch, and a brief can't move it off one (W-800)", async () => {
+  const { hotfixStamp } = await import('../core/support.mjs');
+  const { isHotfix } = await import('../core/work.mjs');
+  const w = { id: 'W-725', links: {} };
+  const [stamp] = hotfixStamp(true, w);
+  assert.deepEqual(stamp.payload.links, { branch: 'hotfix/w-725' });
+  assert.equal(isHotfix({ ...w, links: stamp.payload.links }), true, 'isHotfix holds before any PR');
+  assert.deepEqual(hotfixStamp(false, w), [], 'other work keeps its branch');
+  assert.deepEqual(hotfixStamp(true, { ...w, links: { branch: 'hotfix/x' } }), []);
+  assert.deepEqual(hotfixStamp(true, { ...w, links: { pr: PR, branch: 'alex/x' } }), [], 'an existing PR is left alone');
+  const f = await serve();
+  try {
+    const [code, body] = await f.act(S1, 'assign', { work: 'W-1', assignmentId: 'R1', kind: 'work', status: 'started', branch: 'alex/tw-1-fix' });
+    assert.equal(code, 409);
+    assert.match(body.error, /support work: every support PR is a hotfix/);
+    const plain = await serve({ support: false });
+    try { assert.notEqual((await plain.act(S1, 'assign', { work: 'W-1', assignmentId: 'R1', kind: 'work', status: 'started', branch: 'alex/tw-1-fix' }))[0], 409); } finally { plain.close(); }
+  } finally { f.close(); }
+});

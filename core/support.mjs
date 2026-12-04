@@ -47,6 +47,11 @@ export const signedOff = (state, id, cp, { head } = {}) => Object.values(state.q
   // W-800: a production backport carries an already diagnosed fix: its intake and root cause are the original's.
   || (['intake', 'root-cause'].includes(cp) && !!state.work?.[id]?.backportOf && signedOff(state, state.work[id].backportOf, cp));
 
+/** W-800: the branch every support record builds on, set by the factory at dispatch. */
+export const hotfixBranch = w => `hotfix/${w.id.toLowerCase()}`;
+/** W-800: the update a support record's first dispatch carries, naming its hotfix branch; none once it has a hotfix branch or a PR. */
+export const hotfixStamp = (support, w) => support && !/^hotfix\//.test(w.links?.branch || '') && !w.links?.pr ? [{ kind: 'update', target: w.id, payload: { links: { branch: hotfixBranch(w) } } }] : [];
+
 /** W-800: the record that carries a merged-off-production support fix to production. Pure. */
 export function backportCreate(w, pr) {
   const n = String(pr.url).split('/pull/')[1];

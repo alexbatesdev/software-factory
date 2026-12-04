@@ -31,7 +31,7 @@ import { circleReady, readJobFailures } from '../sources/circleci.mjs';
 import { compareCheck, compareWarnings, withStaleness } from '../core/ci-compare.mjs';
 import { runBrakeman, AUDIT_CHECK } from '../sources/audit.mjs';
 import { buildProjects, inferRoots, projectNote, projectRoots, resolveSpec, specFollowUps, specView, triageCreates, taskOf } from '../core/projects.mjs';
-import { threadSnapshot, threadNews, backportCreate } from '../core/support.mjs';
+import { threadSnapshot, threadNews, backportCreate, hotfixStamp } from '../core/support.mjs';
 import { list as readFleet, herdrRaw } from '../fleet/herdr.mjs';
 import { seatsOf, planSeatRestarts, stopSeat, startSeat, seatRenames } from '../fleet/factory.mjs';
 import { toolsFor } from '../mcp/server.mjs';
@@ -186,6 +186,8 @@ function autoDispatchTick() {
     const w = s.work[p.id], who = 'factory (auto-dispatch)';
     const cmds = [
       ...(p.owner ? [{ kind: 'update', target: p.id, payload: { stream: p.owner, ...(w.owner ? {} : { owner: p.owner }) } }] : []),
+      // W-800: support work is a hotfix from its first round: the factory names its branch, so isHotfix holds before any PR.
+      ...(p.action === 'request' ? hotfixStamp(supportOf(s, p.id), w) : []),
       { kind: 'event', target: p.id, payload: p.action === 'queue' ? { type: 'transition', to: 'queued' } : { type: 'request', request: 'dispatch' } },
       { kind: 'event', target: p.id, payload: { type: 'note', text: `Auto-dispatched to ${p.to}: ${p.reason}.` } },
     ];

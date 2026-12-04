@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { boardView } from '../views/board.mjs';
 import { reachesAlex } from './derive.mjs';
 import { supportOf, prGateView, supportThreadOf, derivedCtx } from './store.mjs';
-import { checkpointAsk, checkpointOptions, signedOff, BEFORE, unreadComments } from './support.mjs';
+import { HOTFIX_RULE, checkpointAsk, checkpointOptions, signedOff, BEFORE, unreadComments } from './support.mjs';
 import { priorDecisions } from './decisions.mjs';
 import { decideTaskRequests, STUCK_MS } from './task-requests.mjs';
 import { decideAwsRequests } from './aws-access.mjs';
@@ -189,6 +189,9 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     if (tw && !args.reviewBy) cmds = [...cmds, ...(tw.externalDeps || []).filter(d => d.review && d.text !== args.releaseHold).map(d => ({ kind: 'event', target: args.work, payload: { type: 'hold_released', text: d.text } }))];
     // Acking a request also closes the seat's inbox message about it.
     if (action === 'ack' && /^W-\d+\/R\d+$/.test(args.ref)) cmds = [...cmds, ...Object.values(s.messages).filter(m => m.to === seat && !m.ackedAt && [m.about?.requests].flat().includes(args.ref)).map(m => ({ kind: 'ack_message', target: m.id, payload: { outcome: args.outcome } }))];
+    // W-800: a support record builds on a hotfix/ branch, so no brief can put it on main.
+    const branchNamed = ['assign', 'progress'].includes(action) && args.branch && String(args.branch).trim();
+    if (branchNamed && !/^hotfix\//.test(branchNamed) && supportOf(s, args.work)) return [409, { error: `${args.work} is support work: ${HOTFIX_RULE}. Use a hotfix/ branch (the factory set ${s.work[args.work]?.links?.branch || 'none yet'}).` }];
     const ctx = { now: now(), by: seat };
     // Done and approval waits are checked against GitHub as it is now, not as last polled.
     // One fixes round per PR (W-377): a second one on a PR another record is already fixing is refused.
