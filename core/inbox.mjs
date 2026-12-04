@@ -117,7 +117,7 @@ export function inboxCommands(state, cfg, fleet = null) {
     }
     const idle = planIdleQueues({ units: fleet.units.filter(u => !drain.has(u.supervisor?.label)), works: state.work, watch: watches.idleQueues, sent, now: fleet.now, supervisors: cfg.supervisors });
     for (const d of idle.due) cmds.push(msg(d.to, d.work, { idleQueue: d.key }, d.acked
-      ? `You acked ${d.work}'s dispatch (${d.assignment}) as received, but no assignment is recorded and your stream is free: brief your worker and record \`assign … --status started\` now.`
+      ? `You acked ${d.work}'s ${d.kind} (${d.assignment}) as received, but no assignment is recorded and your stream is free: brief your worker and record \`assign … --status started\` now.`
       : d.unacked ? `Your stream is free and ${d.work}'s dispatch (${d.assignment}) was never acked: read it, ack it and start it now.`
       : `Your stream is free and ${d.work} ${d.assignment} (${d.kind}) is queued on it: start it.`));
     // A seat with unread messages is the wake loop's to remind; this nudges only a seat with nothing new to read.

@@ -163,6 +163,21 @@ export function streamHold(u, works) {
   return busy ? `${busy.label} is ${busy.status}` : null;
 }
 
+// W-651, W-791: a round acked `received` that no assignment recorded since: nobody briefed it. Review and fixes rounds count
+// only while still current (phase and head), so a superseded one never revives.
+const ackedUnstarted = (r, q) => ['dispatch', 'review', 'fixes'].includes(q.type) && q.ack?.outcome === 'received'
+  && (q.type === 'dispatch' || (REVIEWING.includes(r.phase) && q.type === 'review' && q.head === r.head) || (q.type === 'fixes' && r.phase === 'fixes' && q.head === r.head))
+  && !(r.assignments || []).some(a => (a.at || '') >= (q.at || ''));
+
+/** W-791: the rounds on a stream nobody has started: queued assignments, requests acked but unbriefed, and current unacked requests. */
+export function openRounds(works, to) {
+  return Object.values(works).filter(r => r.stream === to && !TERMINAL_PHASES.includes(r.phase)).flatMap(r => [
+    ...(r.assignments || []).filter(a => a.status === 'queued').map(a => `${r.id} ${a.id} (${a.kind || 'work'}, queued)`),
+    ...(r.requests || []).filter(q => ackedUnstarted(r, q)).map(q => `${r.id} ${q.id} (${q.type}, acked, never started)`),
+    ...(r.requests || []).filter(q => ['dispatch', 'review', 'fixes'].includes(q.type) && current(r, q)).map(q => `${r.id} ${q.id} (${q.type}, not acked)`),
+  ]);
+}
+
 export function planIdleQueues({ units, works, watch = {}, sent = {}, now, graceMs = 300000, supervisors }) {
   const next = {}, due = [];
   for (const u of units) {
@@ -172,8 +187,8 @@ export function planIdleQueues({ units, works, watch = {}, sent = {}, now, grace
     const queued = mine.filter(([, a]) => a.status === 'queued').map(([r, a]) => [r, { to, work: r.id, assignment: a.id, kind: a.kind, key: `${r.id}/${a.id}/v${a.version ?? 1}` }]);
     // W-651: a dispatch acked `received` with no assignment recorded since is a job nobody briefed.
     const acked = Object.values(works).filter(r => r.stream === to && !TERMINAL_PHASES.includes(r.phase)).flatMap(r => (r.requests || [])
-      .filter(q => q.type === 'dispatch' && q.ack?.outcome === 'received' && !(r.assignments || []).some(a => (a.at || '') >= (q.at || '')))
-      .map(q => [r, { to, work: r.id, assignment: q.id, kind: 'dispatch', acked: true, key: `${r.id}/${q.id}/acked` }]))
+      .filter(q => ackedUnstarted(r, q))
+      .map(q => [r, { to, work: r.id, assignment: q.id, kind: q.type, acked: true, key: `${r.id}/${q.id}/acked` }]))
       // W-786: a dispatch nobody acked (typed into a pane at a dialog) is sent once more when the stream is idle.
       .concat(Object.values(works).filter(r => r.stream === to && r.phase === 'queued').flatMap(r => (r.requests || [])
         .filter(q => q.type === 'dispatch' && !q.ack).map(q => [r, { to, work: r.id, assignment: q.id, kind: 'dispatch', unacked: true, key: `${r.id}/${q.id}/unacked` }])));

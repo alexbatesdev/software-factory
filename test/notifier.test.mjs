@@ -98,6 +98,27 @@ test('a dispatch acked received with no assignment since wakes its idle supervis
   assert.deepEqual(plan(rec([{ id: 'R1', status: 'started', at: '2026-11-21T10:35:00Z' }])).due, [], 'an assignment recorded after the request settles it');
 });
 
+test('a review or fixes round acked received with no assignment since wakes its idle stream once; a superseded one does not (W-791: W-708 R20, W-643 R4)', () => {
+  const units = [{ id: 'u2', supervisor: { label: SUP, status: 'idle' }, worker: { label: 'sbx: stream-1', status: 'idle' } }];
+  const req = { id: 'R20', type: 'review', at: '2026-12-04T02:43:43Z', head: 'abc', ack: { outcome: 'received', at: '2026-12-04T02:43:50Z' } };
+  const rec = (over = {}) => ({ 'W-708': { id: 'W-708', phase: 'rereview', head: 'abc', stream: SUP, requests: [req], assignments: [], ...over } });
+  const plan = works => planIdleQueues({ units, works, watch: { u2: 0 }, sent: {}, now: 600000, supervisors: [SUP] });
+  assert.deepEqual(plan(rec()).due.map(d => [d.work, d.assignment, d.kind, d.acked]), [['W-708', 'R20', 'review', true]]);
+  assert.deepEqual(plan(rec({ head: 'def' })).due, [], 'a review of an older head is stale');
+  assert.deepEqual(plan(rec({ assignments: [{ id: 'R9', kind: 'review', status: 'started', at: '2026-12-04T03:06:00Z' }] })).due, [], 'started since');
+});
+
+test("a supervisor restarted fresh is told every round on its stream nobody started: queued, acked but unbriefed, and unacked (W-791: sup: stream-1, 12-04 02:57Z)", async () => {
+  const { openRounds } = await import('../core/notifier.mjs');
+  const works = {
+    'W-699': { id: 'W-699', phase: 'rereview', head: 'h1', stream: SUP, requests: [], assignments: [{ id: 'R10', kind: 'review', status: 'queued' }] },
+    'W-708': { id: 'W-708', phase: 'rereview', head: 'h2', stream: SUP, requests: [{ id: 'R20', type: 'review', at: '2026-12-04T02:43:43Z', head: 'h2', ack: { outcome: 'received' } }], assignments: [] },
+    'W-447': { id: 'W-447', phase: 'fixes', head: 'h3', stream: SUP, requests: [{ id: 'R3', type: 'fixes', at: '2026-12-04T02:57:00Z', head: 'h3', ack: null }], assignments: [] },
+    'W-9': { id: 'W-9', phase: 'fixes', head: 'h4', stream: 'sup: other', requests: [{ id: 'R1', type: 'fixes', head: 'h4', ack: null }], assignments: [] },
+  };
+  assert.deepEqual(openRounds(works, SUP), ['W-699 R10 (review, queued)', 'W-708 R20 (review, acked, never started)', 'W-447 R3 (fixes, not acked)']);
+});
+
 test('a dispatch nobody acked wakes its idle stream once more, since acking the notice alone leaves it stranded (W-786: W-664 R1, 11 days)', () => {
   const units = [{ id: 'u2', supervisor: { label: SUP, status: 'idle' }, worker: { label: 'sbx: stream-1', status: 'idle' } }];
   const rec = (over = {}) => ({ 'W-664': { id: 'W-664', kind: 'scout', phase: 'queued', stream: SUP, requests: [{ id: 'R1', type: 'dispatch', at: '2026-11-22T14:35:31Z', ack: null }], assignments: [], ...over } });

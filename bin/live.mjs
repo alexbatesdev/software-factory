@@ -18,7 +18,7 @@ import { sourceCommands, sourceIndex } from '../core/correlate.mjs';
 import { parseAcs } from '../core/derive.mjs';
 import { inboxCommands, expiredMessages, restartCommands } from '../core/inbox.mjs';
 import { wakePlan } from '../core/wake.mjs';
-import { serverBehindNote, routeOf } from '../core/notifier.mjs';
+import { serverBehindNote, routeOf, openRounds } from '../core/notifier.mjs';
 import { autoDispatchPlan, busyStreams, workersDown } from '../core/dispatch.mjs';
 import { scoutPlan } from '../core/scout.mjs';
 import { mergeCloses, holdReleases, closedPrWithdrawals, closedPrAsks, staleRestartParks, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
@@ -764,6 +764,9 @@ async function seatRestartTick() {
     const stopped = await stopSeat(seat, pane, herdrRaw).catch(e => { log(`seat restart ${seat.label}: ${e.message}`); return false; });
     const started = stopped && await startSeat(seat, pane, herdrRaw).then(() => true, e => { log(`seat restart ${seat.label}: start failed: ${e.message}`); return false; });
     log(`seat restart ${seat.label} (${why}): ${started ? 'fresh session' : stopped ? 'STOPPED, NOT STARTED: run factory.mjs up' : 'did not exit; left running'}`);
+    // W-791: a fresh supervisor forgets what its last session acked; tell it what's still its to start.
+    const open = started && supervisors.includes(seat.label) ? openRounds(store.state.work, seat.label) : [];
+    if (open.length) apply([{ kind: 'message', payload: { to: seat.label, about: { freshRounds: `${seat.label}/${now()}` }, text: `[software factory] You restarted fresh (${why}). These rounds on your stream are not started: ${open.join('; ')}. Read each record, ack what is unacked, and start them in queue order.` } }], 'factory');
   }
 }
 
