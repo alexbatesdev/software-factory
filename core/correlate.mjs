@@ -39,6 +39,10 @@ const primaryOf = (state, ids, branch) => {
   return ids.find(id => tw && state.work[id].source?.key === `tw-${tw}`) || [...ids].sort((a, b) => Number(a.slice(2)) - Number(b.slice(2)))[0];
 };
 
+/** W-802: a re-cut (a support PR moved to production on a new branch) is a new PR on the exact branch a live job's record names. */
+export const isRecut = (w, item, now) => item.kind === 'pr' && !!now && now >= RECUT_FROM && !!item.branch && !TERMINAL.includes(w.phase)
+  && w.links?.branch === item.branch && !!w.links?.pr && prKey(w.links.pr) !== item.id && (w.assignments || []).some(a => LIVE.includes(a.status));
+
 /**
  * The live record a newly seen source item should join instead of getting its own, if any.
  * @param now the row's time in the reducer (gates rules added later); omitted, only the original rules apply
@@ -52,9 +56,7 @@ export function ownerOf(state, item, idx = sourceIndex(state), now = null) {
     if (other && other !== item.id) return null;
     return { id: task, why: `branch names ${taskOfBranch(item.branch)}` };
   }
-  // W-802: a re-cut (a support PR moved to production on a new branch) is a new PR on the exact branch a live job's record names.
-  const recut = item.kind === 'pr' && now && now >= RECUT_FROM && item.branch && Object.values(state.work).filter(w => !TERMINAL.includes(w.phase)
-    && w.links?.branch === item.branch && w.links?.pr && prKey(w.links.pr) !== item.id && (w.assignments || []).some(a => LIVE.includes(a.status)));
+  const recut = Object.values(state.work).filter(w => isRecut(w, item, now));
   if (recut?.length === 1) return { id: recut[0].id, recut: true, why: `it is a re-cut on ${item.branch}, replacing ${recut[0].links.pr}` };
   const named = item.kind === 'pr' && now && now >= BRANCH_IN_NOTES_FROM ? namedBranchOwners(state, item.branch) : [];
   if (named.length === 1) return { id: named[0], why: `its notes name branch ${item.branch}` };
@@ -100,7 +102,7 @@ export function sourceCommands(state, items, sourceType, parseAcs, cfg = {}) {
   for (const it of items.values()) {
     const o = ownerOf(state, it, idx), w = o && state.work[o.id];
     // A PR key a live record holds with no PR link is linked by the next observe (W-418).
-    const unlinked = w && it.kind === 'pr' && (w.aliases || []).includes(it.id) && !w.links?.pr && !TERMINAL.includes(w.phase);
+    const unlinked = w && it.kind === 'pr' && (w.aliases || []).includes(it.id) && (!w.links?.pr || isRecut(w, it, cfg.now ?? new Date().toISOString())) && !TERMINAL.includes(w.phase);
     if (unlinked || !w || w.source?.key !== it.id && !(w.aliases || []).includes(it.id) || w.source?.key === it.id && JSON.stringify(refresh(w, it, parseAcs, cfg.now ?? new Date().toISOString())) !== JSON.stringify(w)) cmds.push({ kind: 'observe_source', payload: it });
   }
   for (const w of Object.values(state.work)) {

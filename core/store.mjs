@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import * as W from './work.mjs';
 import { parseAcs } from './derive.mjs';
 import { inferStream } from './notifier.mjs';
-import { sourceIndex, ownerOf, claimPr, refresh } from './correlate.mjs';
+import { sourceIndex, ownerOf, claimPr, refresh, isRecut } from './correlate.mjs';
 import { foldQuestion , QUESTION_ID } from './questions.mjs';
 import { PR_REF, prRefUrl, prKey } from './units.mjs';
 import { foldThread, THREAD_KINDS } from './threads.mjs';
@@ -291,17 +291,19 @@ function observeSource(state, item, ctx) {
   }
   const w = state.work[o.id];
   if (w.source?.key === item.id) { state.work[o.id] = refresh(w, item, parseAcs, ctx.now); return o.id; }
+  // A re-cut whose key the record already holds (W-801 absorbed into W-671) still takes the PR link.
+  if (o.recut || ((w.aliases || []).includes(item.id) && isRecut(w, item, ctx.now))) {
+    const why = o.recut ? o.why : `it is a re-cut on ${item.branch}, replacing ${w.links.pr}`;
+    const was = w.links.pr, unlinked = W.updateWork(w, { links: { ...w.links, pr: null } }, ctx);
+    state.work[o.id] = W.updateWork(unlinked, { aliases: [...new Set([...(w.aliases || []), prKey(was), item.id].filter(Boolean))], links: { ...unlinked.links, pr: item.url, branch: item.branch } }, ctx);
+    state.work[o.id].updates.at(-1).text += ` ${item.ref} joined: ${why} (W-802).`;
+    return o.id;
+  }
   if ((w.aliases || []).includes(item.id)) {
     if (item.kind === 'pr' && !w.links?.pr && !W.TERMINAL.includes(w.phase) && ctx.now >= DUP_PR_FROM) {
       state.work[o.id] = W.updateWork(w, { links: { pr: item.url, ...(w.links?.branch ? {} : { branch: item.branch }) } }, ctx);
       state.work[o.id].updates.at(-1).text += ` ${item.ref} linked: this record holds its key (W-418).`;
     }
-    return o.id;
-  }
-  if (o.recut) {
-    const was = w.links.pr, unlinked = W.updateWork(w, { links: { ...w.links, pr: null } }, ctx);
-    state.work[o.id] = W.updateWork(unlinked, { aliases: [...new Set([...(w.aliases || []), prKey(was), item.id].filter(Boolean))], links: { ...unlinked.links, pr: item.url, branch: item.branch } }, ctx);
-    state.work[o.id].updates.at(-1).text += ` ${item.ref} joined: ${o.why} (W-802).`;
     return o.id;
   }
   // Joining a record (e.g. a task's own PR, by branch): the key becomes an alias; the record keeps its title and an existing PR link.

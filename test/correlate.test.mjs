@@ -234,3 +234,18 @@ test("a re-cut PR on the branch a live record names replaces the PR it carried, 
   assert.equal(sourceIndex(s.state).get('app-9218'), w671, 'the old PR still maps to the record');
   assert.equal(Object.keys(run('2026-12-04T17:21:00.000Z').s.state.work).length, 2, 'rows from before the rule replay as they were decided');
 });
+
+test("a re-cut PR whose key the record already absorbed still becomes its PR (W-802: W-801 closed as W-671's duplicate)", async () => {
+  const { commandsFor } = await import('../core/actions.mjs');
+  const branch = 'hotfix/republic-finance-ignored-email-domains', at = { now: '2026-12-04T18:30:00.000Z', by: 'sup: stream-2' };
+  const s = open();
+  poll(s, [task(41625638, 'Republic Finance Okta duplicates')], 'teamwork');
+  const [w671] = Object.keys(s.state.work);
+  s.appendAll(commandsFor('assign', { work: w671, assignmentId: 'R1', kind: 'implementation', status: 'started', owner: 'sbx: stream-2', evidence: 'cut', branch: 'alex/republic-finance-41625638' }), at);
+  for (const c of sourceCommands(s.state, new Map([['app-9218', pr(9218, 'alex/republic-finance-41625638')]]), 'pr', parseAcs)) s.append(c, { ...at, by: 'poller' });
+  s.appendAll(commandsFor('progress', { work: w671, text: 're-cut', branch }), at);
+  s.append({ kind: 'update', target: w671, payload: { aliases: [...s.state.work[w671].aliases, 'app-9297'] } }, at);
+  for (const c of sourceCommands(s.state, new Map([['app-9297', pr(9297, branch)]]), 'pr', parseAcs, { now: at.now })) s.append(c, { ...at, by: 'poller' });
+  assert.equal(s.state.work[w671].links.pr, PR(9297));
+  assert.match(s.state.work[w671].updates.at(-1).text, /re-cut on .*replacing .*9218 \(W-802\)/);
+});
