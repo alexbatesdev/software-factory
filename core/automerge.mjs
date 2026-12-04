@@ -5,7 +5,17 @@
 // Alex's usual two-approval merge.
 import { sameSha } from './work.mjs';
 
-export const MAX_FILES = 10, MAX_LINES = 300;
+export const MAX_FILES = 10, MAX_LINES = 500;
+
+/** A test or spec file: it doesn't count toward a small fix's size (Alex, 12-04, W-803). */
+export const isTestFile = path => /(^|\/)(spec|test|tests|__tests__)\//.test(path) || /[._](spec|test)\.[a-z]+$/.test(path);
+
+/** A PR's size counting only non-test files; with no file list (or more than GitHub returned), every file counts. */
+export function codeSize(p) {
+  const files = p.files && p.files.length === p.changedFiles ? p.files.filter(f => !isTestFile(f.path)) : null;
+  return files ? { files: files.length, lines: files.reduce((n, f) => n + (f.additions || 0) + (f.deletions || 0), 0) }
+    : { files: p.changedFiles, lines: (p.additions || 0) + (p.deletions || 0) };
+}
 
 // Alex, 12-02 (W-737): a PR for a "Remove <X> Flipper Flag" task carries built-rails' "Do not merge!" label and never auto-merges.
 export const DO_NOT_MERGE = 'Do not merge!';
@@ -30,9 +40,9 @@ function blocker(w, p, { me, spec, names = w => [w.title] }) {
   if (w.mergeHold) return `merge hold: ${w.mergeHold.why}`;
   if (flagRemoval(names(w)) || (p.labels || []).includes(DO_NOT_MERGE)) return `a flipper-flag removal: labelled "${DO_NOT_MERGE}" (W-737)`;
   if (p.reviewDecision === 'CHANGES_REQUESTED') return 'changes requested';
-  // Small means at most 10 files and 300 changed lines (additions plus deletions), Alex 11-18; bigger keeps the usual merge.
-  const lines = (p.additions || 0) + (p.deletions || 0);
-  if (p.changedFiles > MAX_FILES || lines > MAX_LINES) return `larger than a small fix (${p.changedFiles} files, ${lines} changed lines; the limit is ${MAX_FILES} and ${MAX_LINES}): it keeps the usual merge`;
+  // Small means at most 10 non-test files and 500 changed lines in them (Alex 11-18; 12-04: "only count non-test files").
+  const { files, lines } = codeSize(p);
+  if (files > MAX_FILES || lines > MAX_LINES) return `larger than a small fix (${files} non-test files, ${lines} changed lines in them; the limit is ${MAX_FILES} and ${MAX_LINES}): it keeps the usual merge`;
   return null;
 }
 

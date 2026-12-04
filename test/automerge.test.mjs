@@ -61,14 +61,27 @@ test("auto-merge someone else turned off stays off: the factory turned it on onc
   assert.equal(plan(rec({ updates: [on, off] }), pr())[0].action, 'enable', 'after the factory itself turned it off, it may turn it on again');
 });
 
-test('only a small fix gets auto-merge: over 10 files or 300 changed lines keeps the usual merge, and loses auto-merge if it has it (Alex 11-18)', () => {
-  const x = plan(rec(), pr({ changedFiles: 8, additions: 400, deletions: 61 }));
+test('only a small fix gets auto-merge: over 10 non-test files or 500 changed lines in them keeps the usual merge, and loses auto-merge if it has it (Alex 11-18, 12-04)', () => {
+  const x = plan(rec(), pr({ changedFiles: 8, additions: 500, deletions: 61 }));
   assert.equal(x[0]?.action ?? 'none', 'none');
-  assert.match(x[0].reason, /461 changed lines/);
-  assert.match(plan(rec(), pr({ changedFiles: 11, additions: 10, deletions: 0 }))[0].reason, /11 files/);
-  assert.equal(plan(rec(), pr({ changedFiles: 10, additions: 200, deletions: 100 }))[0].action, 'enable', 'at the limit is small');
+  assert.match(x[0].reason, /561 changed lines/);
+  assert.match(plan(rec(), pr({ changedFiles: 11, additions: 10, deletions: 0 }))[0].reason, /11 non-test files/);
+  assert.equal(plan(rec(), pr({ changedFiles: 10, additions: 400, deletions: 100 }))[0].action, 'enable', 'at the limit is small');
   assert.equal(plan(rec(), pr({ changedFiles: 25, additions: 900, deletions: 117, autoMerge: true }))[0].action, 'disable');
   assert.equal(plan(rec(), pr({}))[0].action, 'enable', 'a size not read yet does not hold it');
+});
+
+test("test and spec files don't count toward a small fix (W-803: #9001, 13 files and 437 lines, 6 code files and 61 lines)", async () => {
+  const { isTestFile } = await import('../core/automerge.mjs');
+  for (const p of ['spec/models/person_spec.rb', 'webpack/src/__tests__/x.tsx', 'webpack/src/x.test.tsx', 'test/units.test.mjs', 'webpack/src/y.spec.ts']) assert.equal(isTestFile(p), true, p);
+  for (const p of ['app/models/person.rb', 'lib/spectrum.rb', 'webpack/src/inspector.ts', 'app/models/test_result.rb']) assert.equal(isTestFile(p), false, p);
+  const code = Array.from({ length: 6 }, (_, i) => ({ path: `app/models/m${i}.rb`, additions: 10, deletions: 0 })).concat([{ path: 'app/x.rb', additions: 1, deletions: 0 }]);
+  const specs = Array.from({ length: 6 }, (_, i) => ({ path: `spec/models/m${i}_spec.rb`, additions: 62, deletions: 0 }));
+  assert.equal(plan(rec(), pr({ changedFiles: 13, additions: 433, deletions: 0, files: [...code.slice(0, 6), { path: 'app/x.rb', additions: 1, deletions: 0 }, ...specs] }))[0].action, 'enable');
+  const big = Array.from({ length: 11 }, (_, i) => ({ path: `app/m${i}.rb`, additions: 1, deletions: 0 }));
+  assert.match(plan(rec(), pr({ changedFiles: 11, additions: 11, deletions: 0, files: big }))[0].reason, /11 non-test files/);
+  assert.match(plan(rec(), pr({ changedFiles: 2, additions: 501, deletions: 0, files: [{ path: 'app/a.rb', additions: 501, deletions: 0 }, { path: 'spec/a_spec.rb', additions: 0, deletions: 0 }] }))[0].reason, /501 changed lines/);
+  assert.match(plan(rec(), pr({ changedFiles: 120, additions: 50, deletions: 0, files: big }))[0].reason, /120 non-test files/, "a file list GitHub cut short counts every file");
 });
 
 test("a merge hold (waiting on product's answer) keeps auto-merge off and turns it off if on, without holding the record's work (W-572)", async () => {
