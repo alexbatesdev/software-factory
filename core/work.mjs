@@ -204,9 +204,9 @@ export function normalize(w, ctx = {}) {
   }
   // W-593: a fixes round that outgrew the reviewed PR settles into a whole-PR review, not ready.
   const outgrowable = ctx.now >= LINEAGE_READ_FROM ? ['fixes', ...REVIEWING] : ['fixes'];
-  if (outgrowable.includes(w.phase) && !liveAssignment(w) && outgrown(w) && !w.findings.some(f => f.status === 'open')
+  if (outgrowable.includes(w.phase) && !liveAssignment(w) && outgrown(w, ctx) && !w.findings.some(f => f.status === 'open')
     && !(w.phase !== 'fixes' && w.requests.some(r => r.type === 'review' && sameSha(r.head, w.head)))) {
-    if (ctx.now && w.phase === 'fixes') note(w, ctx, outgrown(w));
+    if (ctx.now && w.phase === 'fixes') note(w, ctx, outgrown(w, ctx));
     w.phase = 'rereview';
     if (ctx.now) requestRereview(w, ctx);
     return w;
@@ -256,7 +256,7 @@ function setHead(w, sha, ctx, via = 'report', ancestry = null) {
     // A GitHub read can overturn a reported head's assumed lineage.
     if (ctx.now >= REVIEW_CAP_FROM && ancestry && !trace(w, ancestry, w.head, ctx) && [...REVIEWING, 'ready_for_human', 'awaiting_human_approval'].includes(w.phase)) {
       w.phase = 'rereview';
-      note(w, ctx, outgrown(w) || `GitHub shows ${w.head} does not descend from the reviewed ${w.lineage.reviewed} (rebased or force pushed): it needs a new internal review.`);
+      note(w, ctx, outgrown(w, ctx) || `GitHub shows ${w.head} does not descend from the reviewed ${w.lineage.reviewed} (rebased or force pushed): it needs a new internal review.`);
       if (ctx.now >= LINEAGE_READ_FROM) {
         if (w.prReadyAuth) { w.prReadyAuth = null; note(w, ctx, `PR-ready authorization for ${w.head} dropped: it needs a new internal review.`); }
         requestRereview(w, ctx);
@@ -278,7 +278,7 @@ function setHead(w, sha, ctx, via = 'report', ancestry = null) {
   if (kept) note(w, ctx, `New commit ${sha} descends from the reviewed ${w.lineage.reviewed}: no new internal review (one per PR unless rebased or force pushed).`);
   else if (had && [...REVIEWING, 'ready_for_human', 'awaiting_human_approval'].includes(w.phase)) {
     w.phase = 'rereview';
-    note(w, ctx, outgrown(w) || `New commit ${sha} replaces ${had}; review, checks and criteria from ${had} no longer count.`);
+    note(w, ctx, outgrown(w, ctx) || `New commit ${sha} replaces ${had}; review, checks and criteria from ${had} no longer count.`);
   }
 }
 
@@ -287,8 +287,9 @@ const SAME_PR_FROM = '2026-11-21T04:30:00.000Z';
 // Alex, 2026-11-09: one internal review per PR; a later head counts as reviewed while it descends from the reviewed one.
 export const REVIEW_CAP_FROM = '2026-11-09T20:10:00.000Z';
 const DESCENDS = ['ahead', 'identical', 'assumed'];
-// W-839: only while the outgrown review is still the last one; a whole-PR review since then is the new baseline.
-const outgrown = w => { const l = w.lineage; return l?.status === 'outgrown' && sameSha(l.head, w.head) && sameSha(l.reviewed, lastReview(w)?.head) ? `${w.head} grew ${l.grown} lines, ${l.size ? Math.round(100 * l.grown / l.size) : 100}% since the reviewed ${l.reviewed} (a ${l.size}-line PR then): it needs a new internal review of the whole PR.` : null; };
+// W-839: from here only while the outgrown review is still the last one; a whole-PR review since then is the new baseline.
+const WHOLE_REVIEW_RESETS_FROM = '2026-12-05T07:45:00.000Z';
+const outgrown = (w, ctx = {}) => { const l = w.lineage; return l?.status === 'outgrown' && sameSha(l.head, w.head) && ((ctx.now || '') < WHOLE_REVIEW_RESETS_FROM || sameSha(l.reviewed, lastReview(w)?.head)) ? `${w.head} grew ${l.grown} lines, ${l.size ? Math.round(100 * l.grown / l.size) : 100}% since the reviewed ${l.reviewed} (a ${l.size}-line PR then): it needs a new internal review of the whole PR.` : null; };
 // W-775: from here a PR's reported head passes review only once GitHub has read its growth since the reviewed head.
 const LINEAGE_READ_FROM = '2026-12-03T17:30:00.000Z';
 const growthUnread = (w, ctx) => (ctx.now || '') >= LINEAGE_READ_FROM && prLinked(w) && w.lineage?.status === 'assumed' && sameSha(w.lineage.head, w.head) && !w.reviews.some(r => !r.forAlex && sameSha(r.head, w.head));

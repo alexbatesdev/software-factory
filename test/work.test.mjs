@@ -767,12 +767,15 @@ test('a fix round that outgrows the reviewed PR gets a new review once its findi
 test('a whole-PR review at the outgrown head is the new baseline: settling its findings never sends it back for another (W-839: W-753 #9326)', () => {
   const found = reviewedAt('findings', [{ text: 'nil guard' }]);
   const grown = grownHead(capRun(found, { type: 'head', sha: 'bbb2222' }), 'bbb2222', 400, 1000);
-  const whole = capRun(grown, { type: 'finding', findingId: 'F1', status: 'resolved', note: 'fixed in bbb2222' },
+  const now = '2026-12-05T08:00:00.000Z', at = (w, e, over = {}) => applyEvent(w, e, capCtx({ now, ...over })).work;
+  const whole = at(at(grown, { type: 'finding', findingId: 'F1', status: 'resolved', note: 'fixed in bbb2222' }),
     { type: 'review', head: 'bbb2222', by: 'reviewer', result: 'findings', findings: [{ text: 'PR body step' }] });
-  const held = applyEvent(whole, { type: 'finding', findingId: 'F2', status: 'resolved', note: 'body fixed' }, capCtx({ openQuestions: 1 })).work;
+  const settle = { type: 'finding', findingId: 'F2', status: 'resolved', note: 'body fixed' };
+  const held = at(whole, settle, { openQuestions: 1 });
   assert.equal(held.phase, 'fixes', 'an open question holds it, but not as an outgrown PR');
   assert.doesNotMatch(held.updates.at(-1).text, /needs a new internal review/);
-  assert.equal(capRun(whole, { type: 'finding', findingId: 'F2', status: 'resolved', note: 'body fixed' }).phase, 'ready_for_human');
+  assert.equal(at(whole, settle).phase, 'ready_for_human');
+  assert.equal(applyEvent(whole, settle, capCtx({ openQuestions: 1 })).work.phase, 'rereview', 'logged history before the fix replays unchanged');
 });
 
 test('a fixes round reported done passes review only after GitHub reads its growth, and growth past the limit queues a whole-PR review (W-775: W-670 #160)', () => {
