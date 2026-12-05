@@ -17,6 +17,8 @@ import { HOTFIX_RULE, checkpointAsk, checkpointOptions, signedOff, BEFORE, unrea
 import { priorDecisions } from './decisions.mjs';
 import { decideTaskRequests, STUCK_MS } from './task-requests.mjs';
 import { decideAwsRequests } from './aws-access.mjs';
+// W-826: where a support refusal sends a record Alex already called normal work (W-719's override).
+const NOT_SUPPORT = 'If Alex said it is not support (e.g. a checkpoint answered "a normal fix"), have the factory lead clear the mark: triage support: false with his quote (W-719); every support rule then lets it go.';
 import { escapes, needsPrApproval, awaitsPrApproval, wouldAwaitPrApproval, DEFAULT_REPO, TERMINAL, LIVE_ASSIGNMENT, isHotfixBranch, hotfixRepo } from './work.mjs';
 import { resolveThreads } from '../effects/threads.mjs';
 import { toolsFor, readTool, READ_TOOLS, CHECKPOINTS_NAME, DECISIONS_NAME } from '../mcp/server.mjs';
@@ -156,7 +158,7 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     }
     // W-677: support work is diagnosed and signed off before anyone builds a fix, however the round is assigned.
     const unsigned = action === 'assign' && ['implementation', 'fixes'].includes(args.kind) && supportOf(s, args.work) ? ['intake', 'root-cause'].filter(cp => !signedOff(s, args.work, cp)) : [];
-    if (unsigned.length) return [409, { error: `${args.work} is support work: a fix round starts only after Alex signs off its ${unsigned.join(' and ')} checkpoint${unsigned.length > 1 ? 's' : ''} (W-677). Assign a discovery round to diagnose it, then ask checkpoint ${unsigned[0]} with its details and park the round on that TB-n.` }];
+    if (unsigned.length) return [409, { error: `${args.work} is support work: a fix round starts only after Alex signs off its ${unsigned.join(' and ')} checkpoint${unsigned.length > 1 ? 's' : ''} (W-677). Assign a discovery round to diagnose it, then ask checkpoint ${unsigned[0]} with its details and park the round on that TB-n. ${NOT_SUPPORT}` }];
     // W-677: a support checkpoint goes to Alex alone, with the details he signs off and options only the factory sets.
     if (action === 'ask' && args.checkpoint) {
       if (!supportOf(s, args.work)) return [409, { error: `${args.work || 'A record'} is not a support record; checkpoints are for support work (W-677).` }];
@@ -190,7 +192,7 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     // W-800: a support record builds on a hotfix/ branch, so no brief can put it on main.
     const branchNamed = ['assign', 'progress'].includes(action) && args.branch && String(args.branch).trim();
     // Work already on a PR keeps its branch (in-flight support PRs are re-cut by their streams, not here).
-    if (branchNamed && !isHotfixBranch(branchNamed) && supportOf(s, args.work) && s.work[args.work] && hotfixRepo(s.work[args.work]) && !s.work[args.work].links?.pr) return [409, { error: `${args.work} is support work: ${HOTFIX_RULE}. Use a hotfix/ branch (the factory set ${s.work[args.work]?.links?.branch || 'none yet'}).` }];
+    if (branchNamed && !isHotfixBranch(branchNamed) && supportOf(s, args.work) && s.work[args.work] && hotfixRepo(s.work[args.work]) && !s.work[args.work].links?.pr) return [409, { error: `${args.work} is support work: ${HOTFIX_RULE}. Use a hotfix/ branch (the factory set ${s.work[args.work]?.links?.branch || 'none yet'}). ${NOT_SUPPORT}` }];
     const ctx = { now: now(), by: seat };
     // Done and approval waits are checked against GitHub as it is now, not as last polled.
     // One fixes round per PR (W-377): a second one on a PR another record is already fixing is refused.

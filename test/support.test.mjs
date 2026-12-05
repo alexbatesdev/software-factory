@@ -233,7 +233,7 @@ test("a support intake is refused until it names every comment in the factory's 
     assert.equal((await none.act(S1, 'ask', ask('intake')))[0], 200, 'no Teamwork task anywhere on its chain: nothing to read');
     none.store.append({ kind: 'update', target: 'W-1', payload: { links: { source: 'https://builtforteams.teamwork.com/app/tasks/41625126' } } }, { now: NOW, by: 'test' });
     await none.act('local-head', 'create', { title: 'Spun off' });
-    none.store.append({ kind: 'update', target: 'W-2', payload: { parent: 'W-1' } }, { now: NOW, by: 'test' });
+    none.store.append({ kind: 'update', target: 'W-2', payload: { parent: 'W-1', alexAsked: true } }, { now: NOW, by: 'test' });
     assert.match((await none.act(S1, 'ask', { ...ask('intake'), work: 'W-2' }))[1].error, /snapshot isn't fetched yet/, 'its parent has a task, not yet read');
     none.store.append({ kind: 'event', target: 'W-1', payload: { type: 'support_thread', path: 'data/support-threads/W-1.md', commentIds: ['6394739'], total: 1, hash: 'abc123' } }, { now: NOW, by: 'teamwork' });
     assert.equal((await none.act(S1, 'ask', { ...ask('intake'), work: 'W-2' }))[0], 200, "a spun-off record's intake covers its parent's thread");
@@ -419,4 +419,22 @@ test('one place decides that a PR base is production: no other module compares a
   const copies = re => files.filter(f => f !== 'core/work.mjs' && re.test(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')));
   assert.deepEqual(copies(/[!=]==\s*'production'|'production'\s*[!=]==/), [], 'use targetsProduction from core/work.mjs');
   assert.deepEqual(copies(/\^hotfix\\\//), [], 'use isHotfixBranch from core/work.mjs');
+});
+
+// W-826: W-809, found on support record W-674, kept inheriting support after Alex called it "a normal fix" (SO-29 b), and
+// the factory refused its implementation round without checkpoints. The refusal names the override; the override lets it go.
+test("a support refusal names the not-support override, and once Alex's word clears the mark the fix round is assigned (W-826)", async () => {
+  const f = await serve();
+  try {
+    await f.act('local-head', 'create', { title: 'Security find from the support case' });
+    f.store.append({ kind: 'update', target: 'W-2', payload: { parent: 'W-1', alexAsked: true } }, { now: NOW, by: 'test' });
+    const round = { work: 'W-2', assignmentId: 'R1', kind: 'implementation', status: 'queued', owner: S1, evidence: 'x' };
+    let [code, body] = await f.act('board lead', 'assign', round);
+    assert.equal(code, 409);
+    assert.match(body.error, /checkpoint.*triage support: false with his quote \(W-719\)/);
+    [code, body] = await f.act('board lead', 'triage', { work: 'W-2', bucket: 'ready', support: false, quote: '"it should be a normal fix" (Alex, 2026-12-04)', note: 'SO-29 b' });
+    assert.equal(code, 200, JSON.stringify(body));
+    [code, body] = await f.act('board lead', 'assign', round);
+    assert.equal(code, 200, JSON.stringify(body));
+  } finally { f.close(); }
 });
