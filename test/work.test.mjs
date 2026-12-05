@@ -764,6 +764,17 @@ test('a fix round that outgrows the reviewed PR gets a new review once its findi
   assert.equal(settled.requests.filter(r => r.type === 'review' && r.head === 'bbb2222').length, 1, 'a review of the grown head is requested');
 });
 
+test('a whole-PR review at the outgrown head is the new baseline: settling its findings never sends it back for another (W-839: W-753 #9326)', () => {
+  const found = reviewedAt('findings', [{ text: 'nil guard' }]);
+  const grown = grownHead(capRun(found, { type: 'head', sha: 'bbb2222' }), 'bbb2222', 400, 1000);
+  const whole = capRun(grown, { type: 'finding', findingId: 'F1', status: 'resolved', note: 'fixed in bbb2222' },
+    { type: 'review', head: 'bbb2222', by: 'reviewer', result: 'findings', findings: [{ text: 'PR body step' }] });
+  const held = applyEvent(whole, { type: 'finding', findingId: 'F2', status: 'resolved', note: 'body fixed' }, capCtx({ openQuestions: 1 })).work;
+  assert.equal(held.phase, 'fixes', 'an open question holds it, but not as an outgrown PR');
+  assert.doesNotMatch(held.updates.at(-1).text, /needs a new internal review/);
+  assert.equal(capRun(whole, { type: 'finding', findingId: 'F2', status: 'resolved', note: 'body fixed' }).phase, 'ready_for_human');
+});
+
 test('a fixes round reported done passes review only after GitHub reads its growth, and growth past the limit queues a whole-PR review (W-775: W-670 #160)', () => {
   const late = { now: '2026-12-03T18:00:00.000Z' };
   const lateRun = (w, ...events) => events.reduce((acc, e) => applyEvent(acc, e, capCtx(late)).work, w);

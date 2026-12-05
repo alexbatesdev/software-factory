@@ -287,7 +287,8 @@ const SAME_PR_FROM = '2026-11-21T04:30:00.000Z';
 // Alex, 2026-11-09: one internal review per PR; a later head counts as reviewed while it descends from the reviewed one.
 export const REVIEW_CAP_FROM = '2026-11-09T20:10:00.000Z';
 const DESCENDS = ['ahead', 'identical', 'assumed'];
-const outgrown = w => { const l = w.lineage; return l?.status === 'outgrown' && sameSha(l.head, w.head) ? `${w.head} grew ${l.grown} lines, ${l.size ? Math.round(100 * l.grown / l.size) : 100}% since the reviewed ${l.reviewed} (a ${l.size}-line PR then): it needs a new internal review of the whole PR.` : null; };
+// W-839: only while the outgrown review is still the last one; a whole-PR review since then is the new baseline.
+const outgrown = w => { const l = w.lineage; return l?.status === 'outgrown' && sameSha(l.head, w.head) && sameSha(l.reviewed, lastReview(w)?.head) ? `${w.head} grew ${l.grown} lines, ${l.size ? Math.round(100 * l.grown / l.size) : 100}% since the reviewed ${l.reviewed} (a ${l.size}-line PR then): it needs a new internal review of the whole PR.` : null; };
 // W-775: from here a PR's reported head passes review only once GitHub has read its growth since the reviewed head.
 const LINEAGE_READ_FROM = '2026-12-03T17:30:00.000Z';
 const growthUnread = (w, ctx) => (ctx.now || '') >= LINEAGE_READ_FROM && prLinked(w) && w.lineage?.status === 'assumed' && sameSha(w.lineage.head, w.head) && !w.reviews.some(r => !r.forAlex && sameSha(r.head, w.head));
