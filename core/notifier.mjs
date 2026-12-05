@@ -100,14 +100,16 @@ function hostJob(u, works, label) {
   return byLabel.length === 1 ? byLabel[0] : jobs.length === 1 ? jobs[0] : jobs.length ? { several: jobs } : null;
 }
 
-function watchStop(next, key, st, hasJob, now, graceMs) {
+// W-849: a worker idle since before its job started (its supervisor cleared it to brief the job) gets graceMs from the start.
+function watchStop(next, key, st, job, now, graceMs) {
+  const hasJob = !!job, since = Date.parse((job && !job.several && startedAt(job[1])) || '') || 0;
   // A worker first seen with a started job is armed: the watch is in memory, and a restart must not swallow a stop.
   const w = next[key] || { armed: hasJob, stoppedAt: null };
   if (st === 'working') { next[key] = { armed: true, stoppedAt: null }; return null; }
   if (!['done', 'idle'].includes(st)) { next[key] = { ...w, stoppedAt: null }; return null; }
   const stoppedAt = w.stoppedAt ?? now;
   next[key] = { ...w, stoppedAt };
-  if (!w.armed || now - stoppedAt < graceMs || !hasJob) return null;
+  if (!w.armed || now - Math.max(stoppedAt, since) < graceMs || !hasJob) return null;
   next[key] = { armed: false, stoppedAt };
   return stoppedAt;
 }
@@ -118,12 +120,12 @@ export function planWorkerStops({ units, works, watch = {}, now, graceMs = 60000
     const to = u.supervisor?.label;
     if (!supervisors.includes(to)) continue;
     if (u.worker) {
-      const job = workerJob(u, works), stoppedAt = watchStop(next, u.id, u.worker.status, !!job, now, graceMs);
+      const job = workerJob(u, works), stoppedAt = watchStop(next, u.id, u.worker.status, job, now, graceMs);
       if (stoppedAt !== null) due.push({ unit: u.id, to, work: job[0].id, assignment: job[1].id, version: job[1].version, worker: u.worker.label, workerRef: u.worker.ref, stoppedAt });
       continue;
     }
     for (const a of hostWorkers(u, works, others)) {
-      const job = hostJob(u, works, a.label), stoppedAt = watchStop(next, `${u.id}/${a.label}`, a.status, !!job, now, graceMs);
+      const job = hostJob(u, works, a.label), stoppedAt = watchStop(next, `${u.id}/${a.label}`, a.status, job, now, graceMs);
       if (stoppedAt === null) continue;
       if (job.several) due.push({ unit: u.id, to, work: job.several[0][0].id, assignment: job.several.map(([r, x]) => `${r.id} ${x.id}`).join(' or '), worker: a.label, workerRef: a.ref, stoppedAt, unsure: true });
       else due.push({ unit: u.id, to, work: job[0].id, assignment: job[1].id, version: job[1].version, worker: a.label, workerRef: a.ref, stoppedAt });

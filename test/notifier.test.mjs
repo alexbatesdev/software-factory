@@ -59,6 +59,17 @@ test('a worker that stops while its stream has a started assignment wakes the su
   r = stops(r.watch, 'done', T0 + 201000); assert.equal(r.due.length, 1, 're-armed by working');
 });
 
+test('W-849: a worker idle since before its job started gets the grace period from the start, so a supervisor clearing it to brief the job is no stop', () => {
+  const startAt = T0 + 600000;
+  const job = { 'W-848': { id: 'W-848', stream: SUP, assignments: [{ id: 'R1', kind: 'implementation', status: 'started', version: 1, at: new Date(startAt).toISOString(), history: [] }] } };
+  let w = stops({}, 'working', T0, {}).watch;
+  w = stops(w, 'idle', T0 + 1000, {}).watch;
+  let r = stops(w, 'idle', startAt + 2000, job);
+  assert.deepEqual(r.due, [], 'two seconds after the start: the supervisor is still briefing it');
+  assert.deepEqual(stops(stops(r.watch, 'working', startAt + 30000, job).watch, 'idle', startAt + 40000, job).due, [], 'it took the brief');
+  assert.equal(stops(r.watch, 'idle', startAt + 61000, job).due.length, 1, 'still idle a minute after the start: the brief never landed');
+});
+
 test('no notice while blocked, with no started assignment, for a stop the board never saw start, or outside a configured stream', () => {
   const after = (status, works, from = 'working') => { let w = stops({}, from, T0, works).watch; w = stops(w, status, T0 + 1000, works).watch; return stops(w, status, T0 + 70000, works).due; };
   assert.deepEqual(after('blocked', busy), []);
@@ -153,9 +164,10 @@ test('a worker stop names the most recently started assignment, not the newest r
     'W-2': { id: 'W-2', stream: S, assignments: [{ id: 'R1', kind: 'implementation', status: 'started', history: [started('2026-11-02T23:43:35Z')] }] },
   };
   const u = status => ({ id: 'u', supervisor: { label: S, status: 'idle' }, worker: { label: 'sbx: s', status } });
-  const { watch } = planWorkerStops({ units: [u('working')], works, now: 0, supervisors: [S] });
-  const a = planWorkerStops({ units: [u('idle')], works, watch, now: 0, supervisors: [S] });
-  const { due } = planWorkerStops({ units: [u('idle')], works, watch: a.watch, now: 120000, supervisors: [S] });
+  const t = Date.parse('2026-11-03T00:10:00Z');
+  const { watch } = planWorkerStops({ units: [u('working')], works, now: t, supervisors: [S] });
+  const a = planWorkerStops({ units: [u('idle')], works, watch, now: t, supervisors: [S] });
+  const { due } = planWorkerStops({ units: [u('idle')], works, watch: a.watch, now: t + 120000, supervisors: [S] });
   assert.deepEqual(due.map(d => `${d.work}/${d.assignment}`), ['W-1/R2']);
 });
 
