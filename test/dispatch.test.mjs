@@ -539,3 +539,15 @@ test('a resume its stream passed over for another job is told again once the str
   assert.equal(resumeTold({ 'W-643': parkedJob, 'W-799': other('2026-12-04T17:37:43Z') }, messages, key, S), true, 'told, and the stream ran nothing new since');
   assert.equal(resumeTold({ 'W-643': parkedJob, 'W-799': other('2026-12-04T18:05:13Z') }, messages, key, S), false, 'the stream started W-799 after the resume: tell it again');
 });
+
+// W-827: W-809's supervisor parked the record on #9302 (record-level wait) after acking its dispatch, with no job recorded;
+// the acked dispatch kept sup: stream-1 "busy" while six reviews queued.
+test('a record parked at record level with no job queued or running holds no stream, whatever its acked dispatch', async () => {
+  const { busyStreams } = await import('../core/dispatch.mjs');
+  const S = 'sup: stream-1', cfg = { supervisors: { [S]: { worker: 'sbx: stream-1' } } };
+  const w = { id: 'W-809', phase: 'queued', stream: S, requests: [{ id: 'R2', type: 'dispatch', ack: { outcome: 'received', at: '2026-12-04T19:42:00Z' } }],
+    assignments: [{ id: 'R1', kind: 'discovery', status: 'done' }], waitingOn: { who: '#9302', what: 'merges into production', by: S } };
+  assert.equal(busyStreams([w], cfg).size, 0);
+  assert.equal(busyStreams([{ ...w, waitingOn: null }], cfg).get(S), 'W-809', 'without the park, the acked dispatch still holds its stream');
+  assert.equal(busyStreams([{ ...w, assignments: [...w.assignments, { id: 'R2', kind: 'implementation', status: 'started' }] }], cfg).get(S), 'W-809', 'a running job still holds it');
+});
