@@ -3,6 +3,7 @@
 //   node bin/factory.mjs                         show each seat and what `up` would do
 //   node bin/factory.mjs up                      sync skills and standards, then start what's stopped, create what's missing (never restarts a running pane)
 //   node bin/factory.mjs down [--all] [--yes]    stop every seat's process except those marked stays (--all: those too), keep its pane for `up`
+//   node bin/factory.mjs check                   read-only: replay data/factory.db under this checkout's code; exits 1 if it fails (run before replacing the server, W-840)
 //   node bin/factory.mjs rename                  with the server down: move the board's records to routing.renamed's new labels
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,7 +13,7 @@ import { herdrRaw as herdr } from '../fleet/herdr.mjs';
 import { toolsDrift } from '../fleet/stream-tools.mjs';
 import { seatsOf, planFactory, planStop, slotFor, startSeat, stopSeat, argvOf as argvIn, resumedSession, agentSettingIn } from '../fleet/factory.mjs';
 import { bridgeLine, adoptSandbox, sandboxOf, restoreBaseline, settleReconnected, warm } from '../hosts/sbx.mjs';
-import { openStore } from '../core/store.mjs';
+import { openStore, replayCheck } from '../core/store.mjs';
 import { syncStandards } from '../hosts/standards.mjs';
 import { execFileSync } from 'node:child_process';
 
@@ -143,7 +144,12 @@ async function rename() {
   if (!same) process.exit(1);
 }
 
-if (cmd === 'down') await down();
+if (cmd === 'check') {
+  const r = replayCheck(path.join(ROOT, 'data/factory.db'), { supervisors: Object.keys(config.routing.supervisors) });
+  console.log(r.ok ? `Replay OK: ${r.events} events fold under this code.` : `REPLAY FAILS at event ${r.seq}${r.target ? ` (${r.target})` : ''}: ${r.error}. Don't restart the server onto this code.`);
+  process.exit(r.ok ? 0 : 1);
+}
+else if (cmd === 'down') await down();
 else if (cmd === 'rename') await rename();
 else if (cmd === 'up' || cmd === 'status') {
   await up(cmd === 'up');

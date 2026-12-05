@@ -319,6 +319,19 @@ function observeSource(state, item, ctx) {
   return o.id;
 }
 
+/** W-840: fold every logged event with this code, read-only, so a restart can refuse code the live log won't replay under. */
+export function replayCheck(path, opts = {}) {
+  const db = new DatabaseSync(path, { readOnly: true });
+  const s = emptyState();
+  let row;
+  try {
+    for (row of db.prepare('SELECT * FROM events ORDER BY seq').iterate()) fold(s, { ...row, payload: JSON.parse(row.payload), ctx: JSON.parse(row.ctx) }, opts);
+    return { ok: true, events: s.seq };
+  } catch (e) {
+    return { ok: false, seq: row?.seq ?? null, target: row?.target ?? null, error: e.message };
+  } finally { db.close(); }
+}
+
 export function openStore(path = ':memory:', opts = {}) {
   const db = new DatabaseSync(path);
   db.exec(`CREATE TABLE IF NOT EXISTS events (

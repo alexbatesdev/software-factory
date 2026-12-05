@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openStore } from '../core/store.mjs';
+import { openStore, replayCheck } from '../core/store.mjs';
+import { DatabaseSync } from 'node:sqlite';
+import { statSync } from 'node:fs';
 import { headCommands } from '../core/observe.mjs';
 
 const ctx = (over = {}) => ({ now: '2026-10-30T12:00:00.000Z', by: 'test', ...over });
@@ -418,4 +420,22 @@ test("a record on a shared PR isn't reviewed while another record's fixes round 
   s.append(ev('W-77', { type: 'finding', findingId: 'F1', status: 'resolved', note: 'fixed' }), at);
   s.append(ev('W-77', { type: 'assignment_done', assignmentId: 'A9', expectedVersion: 1, head: 'e803438' }), at);
   assert.equal(held().reasons.some(r => /W-77/.test(r)), false, 'clear once the sibling is settled');
+});
+
+test('W-840: the replay check names the first logged event this code refuses, and writes nothing', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'sf-store-')), 'factory.db');
+  const s = openStore(path);
+  const { id } = s.append(build, ctx());
+  s.close();
+  assert.deepEqual(replayCheck(path), { ok: true, events: 1 });
+  // Logged under older code; this fold refuses it (the 12-05 boot crash: "No request R11").
+  const db = new DatabaseSync(path);
+  db.prepare('INSERT INTO events (at, by, kind, target, payload, ctx) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(ctx().now, 'test', 'event', id, JSON.stringify({ type: 'ack', requestId: 'R11', outcome: 'done' }), JSON.stringify(ctx()));
+  db.close();
+  const size = statSync(path).size;
+  const r = replayCheck(path);
+  assert.deepEqual([r.ok, r.seq, r.target], [false, 2, id]);
+  assert.match(r.error, /No request R11/);
+  assert.equal(statSync(path).size, size);
 });
