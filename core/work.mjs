@@ -182,6 +182,9 @@ const QUEUED_FIXES_REQUEST_FROM = '2026-11-17T22:08:00.000Z';
 // W-829: from here a review request at a new head settles the unacked ones at older heads.
 const REVIEW_REQUEST_SUPERSEDES_FROM = '2026-12-05T03:15:00.000Z';
 const REVIEW_SETTLES_FINDINGS_FROM = '2026-12-05T09:15:00.000Z';
+const PLANNING_REVIEW_AT_COMPLETE_FROM = '2026-12-05T10:45:00.000Z';
+/** W-822: the wait a planning record holds until every task's code PR is in review. */
+export const CODE_COMPLETE = 'project code-complete';
 export function normalize(w, ctx = {}) {
   const kept = ctx.now >= QUESTIONS_KEEP_READY_FROM ? { ...ctx, openQuestions: 0 } : ctx;
   if (w.phase === 'awaiting_human_approval') {
@@ -1022,6 +1025,8 @@ export function applyEvent(work, e, ctx) {
 // Work that passed internal review but changed before Alex marked it ready gets a re-review request, so its stream is told.
 function requestRereview(w, ctx) {
   if (!ctx.now || !w.head || w.requests.some(r => r.type === 'review' && sameSha(r.head, w.head))) return;
+  // W-845: a planning PR parked until code-complete takes audit pushes all day; its one review is requested at code-complete.
+  if (ctx.now >= PLANNING_REVIEW_AT_COMPLETE_FROM && w.waitingOn?.who === CODE_COMPLETE) return;
   pushReviewRequest(w, ctx);
   note(w, ctx, `Re-review requested at ${w.head}: the PR moved on.${ctx.now >= REVIEW_CAP_FROM ? '' : " If it's already marked ready, the standing waiver applies."}`);
 }

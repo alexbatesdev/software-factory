@@ -202,3 +202,21 @@ test("a project's planning PR waits for code-complete, then its merge goes to Al
   s.append({ kind: 'event', target: id, payload: { type: 'wait', who: 'QA', what: 'a check', evidence: 'y' } }, { ...c, by: 'sup: host' }); hold();
   assert.equal(step(['building']), 0, "a wait someone else set stands");
 });
+
+test('W-845: pushes to a planning PR parked on code-complete ask no review; code-complete asks the one whole-PR review', async () => {
+  const { planningMergeWaits } = await import('../core/projects.mjs');
+  const { openStore } = await import('../core/store.mjs');
+  const proj = states => [{ slug: 'tt', leaves: states.map((state, i) => ({ task: String(i), state })) }];
+  const s = openStore(':memory:'), c = { now: '2026-12-05T11:00:00.000Z', by: 'factory (projects)' };
+  const id = s.append({ kind: 'create', payload: { title: 'Plan project: TT', source: { type: 'agent', by: 'factory (projects)', key: 'project:tt' }, links: { pr: 'https://github.com/o/project-planning/pull/10' } } }, c).id;
+  Object.assign(s.state.work[id], { phase: 'rereview', head: 'aaa1111' });
+  s.append({ kind: 'event', target: id, payload: { type: 'wait', who: 'project code-complete', what: 'merges at code-complete', evidence: '0 of 2', actor: 'other' } }, c);
+  for (const sha of ['bbb2222', 'ccc3333']) s.append({ kind: 'observe_head', target: id, payload: { sha, via: 'github', isDraft: true } }, { ...c, by: 'github' });
+  const reviews = () => s.state.work[id].requests.filter(r => r.type === 'review');
+  assert.equal(reviews().length, 0, 'audit pushes while parked ask for nothing');
+  assert.deepEqual(planningMergeWaits(proj(['in review', 'building']), s.state.work), [], 'still parked before code-complete');
+  for (const x of planningMergeWaits(proj(['in review', 'done']), s.state.work)) s.append(x, c);
+  assert.deepEqual(reviews().map(r => r.head), ['ccc3333']);
+  assert.equal(s.state.work[id].waitingOn, null);
+  assert.deepEqual(planningMergeWaits(proj(['in review', 'done']), s.state.work), [], 'asked once');
+});

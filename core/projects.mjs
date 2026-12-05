@@ -1,7 +1,7 @@
 // Projects (Alex, 11-16; ~/Code/plans/software-factory-v2/projects-design.md): a planning-repo project joined to its
 // Teamwork tree. Each leaf task is one PR (D-013); progress is finished leaves over all leaves. Pure, read-only.
 import { createHash } from 'node:crypto';
-import { BUILDING, REVIEWING, ownTasks } from './work.mjs';
+import { BUILDING, REVIEWING, CODE_COMPLETE, ownTasks } from './work.mjs';
 
 /**
  * Whether a leaf may start (Alex 11-16, decision 5): the spec has REQ IDs, the leaf has a test plan, and no open decision
@@ -92,11 +92,19 @@ export function planningMergeWaits(projects, works) {
   const out = [];
   for (const w of Object.values(works)) {
     const slug = /^project:(.+)$/.exec(w.source?.key || '')?.[1], p = slug && projects.find(x => x.slug === slug);
-    if (!p || w.phase !== 'awaiting_human_approval' || !w.links?.pr || (w.waitingOn && w.waitingOn.by !== BY)) continue;
+    if (!p || !w.links?.pr || (w.waitingOn && w.waitingOn.by !== BY)) continue;
     const ready = p.leaves.filter(l => IN_REVIEW.includes(l.state)).length, complete = p.leaves.length > 0 && ready === p.leaves.length;
-    const n = `#${w.links.pr.split('/pull/')[1]}`, who = complete ? 'Alex' : 'project code-complete';
+    const evidence = `${ready} of ${p.leaves.length} task${p.leaves.length === 1 ? '' : 's'} have a code PR in review or are done`;
+    // W-845: pushes while parked asked no review; at code-complete the plan edits get their one whole-PR review, then Alex merges.
+    if (REVIEWING.includes(w.phase) && complete && w.waitingOn?.who === CODE_COMPLETE) {
+      out.push({ kind: 'event', target: w.id, payload: { type: 'wait', clear: true, evidence: `${evidence}: the planning PR's own review is next` } });
+      if (w.head && !w.requests?.some(r => r.type === 'review' && r.head === w.head)) out.push({ kind: 'event', target: w.id, payload: { type: 'request_review', evidence: `project code-complete (${evidence}); the plan edits owe one whole-PR review before Alex merges (W-845)` } });
+      continue;
+    }
+    if (w.phase !== 'awaiting_human_approval') continue;
+    const n = `#${w.links.pr.split('/pull/')[1]}`, who = complete ? 'Alex' : CODE_COMPLETE;
     if (w.waitingOn?.who === who) continue;
-    out.push({ kind: 'event', target: w.id, payload: { type: 'wait', who, evidence: `${ready} of ${p.leaves.length} task${p.leaves.length === 1 ? '' : 's'} have a code PR in review or are done`, ...(complete
+    out.push({ kind: 'event', target: w.id, payload: { type: 'wait', who, evidence, ...(complete
       ? { what: `merge the planning PR ${n}: every task's code PR is in review`, actor: 'alex' }
       : { what: `the planning PR ${n} merges once every task's code PR is in review (Alex 12-04, W-822)`, actor: 'other' }) } });
   }
