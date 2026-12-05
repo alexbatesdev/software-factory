@@ -185,6 +185,14 @@ test('W-834: a worker whose worktree links a shared node_modules from another lo
   assert.deepEqual([mid.due, mid.stop.size], [[], 0], 'a running job finishes first, and is never stopped for it');
 });
 
+test("W-834: the shared install counts as stale against main's lockfile even with no worktree linking it", async () => {
+  const { healthCmd, parseHealth } = await import('../hosts/sbx.mjs');
+  assert.match(healthCmd(), /git show refs\/factory\/main:pnpm-lock.yaml \| cmp -s - node_modules\/.pnpm\/lock.yaml/);
+  const h = parseHealth("overlay 1 1 1 72% /\n--\nstale-deps /repo (main's lockfile)\n", 1);
+  assert.deepEqual([h.agentSince, h.depsStale], [null, ["/repo (main's lockfile)"]]);
+  assert.deepEqual(planRecycles({ units: [unit('idle')], health: { u: h }, works: free, supervisors: [S] }).due.map(d => d.unit), ['u']);
+});
+
 test("the sandbox baseline marks Claude's auto-mode default offer as seen, keeping the rest of its state (W-198)", async () => {
   const { withSeenNudge } = await import('../hosts/sbx.mjs');
   assert.deepEqual(withSeenNudge({ numStartups: 4, hasSeenAutoDefaultNudge: false }), { numStartups: 4, hasSeenAutoDefaultNudge: true });
