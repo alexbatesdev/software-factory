@@ -1069,3 +1069,12 @@ test("a stranded record waits on an open question only when every open finding i
   assert.equal(waitsOnQuestion({ findings: [] }, ctx), true, 'with nothing to fix it still waits on the answer');
   assert.equal(waitsOnQuestion({ findings: [f('F48')] }, { openQuestions: 0, openQuestionIds: [] }), false);
 });
+
+test('W-829: a push to a record waiting for review keeps one pending review request, at the new head', () => {
+  const later = { now: '2026-12-05T04:00:00.000Z' };
+  let w = run(toImplementation(), { type: 'implementation_done', head: 'aaa1111', ctx: later });
+  for (const sha of ['bbb2222', 'ccc3333']) w = run(w, { type: 'head', sha, ctx: later }, { type: 'request_review', evidence: 'pushed', ctx: later });
+  const pending = w.requests.filter(r => r.type === 'review' && !r.ack);
+  assert.deepEqual(pending.map(r => r.head), ['ccc3333']);
+  assert.match(w.requests.find(r => r.head === 'aaa1111').ack.note, /Superseded by R\d+ at bbb2222/);
+});

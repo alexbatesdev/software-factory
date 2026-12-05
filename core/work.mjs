@@ -98,6 +98,13 @@ const checkTuning = f => { for (const k of Object.keys(TUNING)) if (f[k] != null
 const RECONCILABLE = ['intake', 'clarification', 'ready', 'queued', 'implementation', 'review'];
 
 const nextId = (list, prefix) => `${prefix}${list.length + 1}`;
+function pushReviewRequest(w, ctx, extra = {}) {
+  const id = nextId(w.requests, 'R');
+  if ((ctx.now || '') >= REVIEW_REQUEST_SUPERSEDES_FROM)
+    for (const r of w.requests.filter(r => r.type === 'review' && !r.ack && !sameSha(r.head, w.head)))
+      r.ack = { by: ctx.by || 'board', outcome: 'done', note: `Superseded by ${id} at ${w.head}.`, at: ctx.now };
+  w.requests.push({ id, type: 'review', at: ctx.now, by: ctx.by || 'board', delivery: 'pending', ack: null, head: w.head, ...extra });
+}
 const fail = msg => { throw new Error(msg); };
 
 function note(w, ctx, text) {
@@ -172,6 +179,8 @@ const ALEX_LIFTS_DEFERRAL_FROM = '2026-11-16T19:45:00.000Z';
 const IN_SCOPE_OPENS_FIXES_FROM = '2026-11-16T20:30:00.000Z';
 const MERGE_SETTLES_REQUESTS_FROM = '2026-11-16T21:15:00.000Z';
 const QUEUED_FIXES_REQUEST_FROM = '2026-11-17T22:08:00.000Z';
+// W-829: from here a review request at a new head settles the unacked ones at older heads.
+const REVIEW_REQUEST_SUPERSEDES_FROM = '2026-12-05T03:15:00.000Z';
 export function normalize(w, ctx = {}) {
   const kept = ctx.now >= QUESTIONS_KEEP_READY_FROM ? { ...ctx, openQuestions: 0 } : ctx;
   if (w.phase === 'awaiting_human_approval') {
@@ -422,7 +431,7 @@ export function applyEvent(work, e, ctx) {
         break;
       }
       w.phase = from === 'implementation' ? 'review' : 'rereview';
-      w.requests.push({ id: nextId(w.requests, 'R'), type: 'review', at: ctx.now, by: ctx.by, delivery: 'pending', ack: null, head: w.head, ...(e.assignmentId ? { assignment: e.assignmentId } : {}) });
+      pushReviewRequest(w, ctx, e.assignmentId ? { assignment: e.assignmentId } : {});
       note(w, ctx, `Worker reported done at ${w.head || 'no commit'}; independent review requested.`);
       break;
     }
@@ -848,7 +857,7 @@ export function applyEvent(work, e, ctx) {
       // A ready PR is waived from internal review (Alex's standing waiver), so heal doesn't ask for one.
       else if (e.isDraft === false && ctx.now >= HEAL_WAIVER_FROM && ctx.now < REVIEW_CAP_FROM && (w.internalReviewWaivers || []).some(x => sameSha(x.head, w.head) && x.prUrl === w.links?.pr)) enterApprovalWait(w, ctx, `healed: PR marked ready, review waived at ${w.head}`);
       else if (clean && gate(w, ctx).ok) { w.phase = 'ready_for_human'; note(w, ctx, `Stranded: back to ready for human, clean review at ${w.head}.`); }
-      else { w.phase = 'rereview'; w.requests.push({ id: nextId(w.requests, 'R'), type: 'review', at: ctx.now, by: ctx.by, delivery: 'pending', ack: null, head: w.head }); note(w, ctx, `Stranded (nothing live or pending): review requested at ${w.head}.`); }
+      else { w.phase = 'rereview'; pushReviewRequest(w, ctx); note(w, ctx, `Stranded (nothing live or pending): review requested at ${w.head}.`); }
       break;
     }
     case 'request_review': {
@@ -856,7 +865,7 @@ export function applyEvent(work, e, ctx) {
       if (!REVIEWING.includes(w.phase) || !w.head) fail(`${w.id} isn't waiting for review at a known head.`);
       if (w.requests.some(r => r.type === 'review' && sameSha(r.head, w.head))) fail(`A review request at ${w.head} is already recorded.`);
       if (!e.evidence) fail('request_review needs evidence.');
-      w.requests.push({ id: nextId(w.requests, 'R'), type: 'review', at: ctx.now, by: ctx.by, delivery: 'pending', ack: null, head: w.head });
+      pushReviewRequest(w, ctx);
       note(w, ctx, `Review requested at ${w.head}. Evidence: ${e.evidence}.`);
       break;
     }
@@ -1003,7 +1012,7 @@ export function applyEvent(work, e, ctx) {
 // Work that passed internal review but changed before Alex marked it ready gets a re-review request, so its stream is told.
 function requestRereview(w, ctx) {
   if (!ctx.now || !w.head || w.requests.some(r => r.type === 'review' && sameSha(r.head, w.head))) return;
-  w.requests.push({ id: nextId(w.requests, 'R'), type: 'review', at: ctx.now, by: ctx.by || 'board', delivery: 'pending', ack: null, head: w.head });
+  pushReviewRequest(w, ctx);
   note(w, ctx, `Re-review requested at ${w.head}: the PR moved on.${ctx.now >= REVIEW_CAP_FROM ? '' : " If it's already marked ready, the standing waiver applies."}`);
 }
 export function observeHead(work, { sha, via, isDraft, ancestry }, ctx) {
