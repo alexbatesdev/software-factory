@@ -68,14 +68,20 @@ git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r d; do
   printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$d" "$dirty" "$state" "$age" "$untracked" "$head" "$url" "$gen"
 done`;
 
-/** `df -P /`, then `--`, then the agent's elapsed seconds (none when no agent runs), as {diskPct, agentSince (epoch ms)}. */
+/** `df -P /`, then `--`, then the agent's elapsed seconds (none when no agent runs) and `stale-deps <worktree>` lines, as {diskPct, agentSince (epoch ms), depsStale}. */
 export function parseHealth(out, nowMs = Date.now()) {
-  const [df, agent = ''] = String(out).split('\n--\n'), secs = Number(agent.trim());
-  return { diskPct: parseDf(df), agentSince: agent.trim() && Number.isFinite(secs) ? nowMs - secs * 1000 : null };
+  const [df, rest = ''] = String(out).split('\n--\n'), lines = rest.split('\n');
+  const agent = lines.filter(l => !l.startsWith('stale-deps ')).join('\n').trim(), secs = Number(agent);
+  return { diskPct: parseDf(df), agentSince: agent && Number.isFinite(secs) ? nowMs - secs * 1000 : null,
+    depsStale: lines.filter(l => l.startsWith('stale-deps ')).map(l => l.slice(11)) };
 }
 
-/** Disk use, then the elapsed seconds of the sandbox's oldest `agent` process (its interactive session). */
-export const healthCmd = (agent = 'claude') => `df -P /; echo --; p=$(pgrep -o -x ${agent}) && ps -o etimes= -p "$p"; true`;
+/** Disk use, the elapsed seconds of the sandbox's oldest `agent` process (its interactive session), then each worktree whose
+ * node_modules links to a shared install made from another lockfile (W-834: pnpm then refuses to run, ERR_PNPM_VERIFY_DEPS_BEFORE_RUN). */
+export const healthCmd = (agent = 'claude') => `df -P /; echo --; p=$(pgrep -o -x ${agent}) && ps -o etimes= -p "$p"
+cd "$WORKSPACE_DIR" 2>/dev/null || cd ${BUILT_RAILS_SBX} 2>/dev/null && git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r d; do
+  l=$(readlink "$d/node_modules") && [ -f "$l/.pnpm/lock.yaml" ] && [ -f "$d/pnpm-lock.yaml" ] && ! cmp -s "$l/.pnpm/lock.yaml" "$d/pnpm-lock.yaml" && echo "stale-deps $d"
+done; true`;
 
 /** A report a review linked by a checkout-relative path, or one starting with a sibling worktree's folder (W-513): the first match. */
 export const reportCmd = rel => `cd "$WORKSPACE_DIR" 2>/dev/null || cd ${BUILT_RAILS_SBX}

@@ -33,7 +33,8 @@ export function planRecycles({ units, health = {}, works, threshold = 0.75, hard
     // W-824: a job parked on a fresh session gets one now, not after a quiet spell its own parks and new dispatches keep resetting.
     const fresh = freshWaits(works, to);
     if (restartStale && fresh.length && sessions[u.id] && sessions[u.id] < Math.max(...fresh.map(f => f.at)) && !streamBusy(works, to) && ['idle', 'done'].includes(u.worker.status)) { due.push({ unit: u.id, to, worker: u.worker, restart: true, resume: fresh.map(f => f.job) }); continue; }
-    if (!h || h.diskPct < threshold) {
+    const stale = h?.depsStale?.length ? h.depsStale : null;
+    if (!h || (h.diskPct < threshold && !stale)) {
       // Stale session: it finished a job (or someone wrote on its stream) after it started, and the stream is quiet now.
       const mine = Object.values(works).filter(r => r.stream === to);
       const last = Math.max(0, ...mine.flatMap(r => [...(r.assignments || []).flatMap(a => timesEntered(a, 'done').map(Date.parse)),
@@ -44,11 +45,13 @@ export function planRecycles({ units, health = {}, works, threshold = 0.75, hard
     }
     // A held stream's sandbox isn't replaced (config recycle.hold, W-690: a fresh sbx create fails until the downgrade).
     if (hold[to]) continue;
-    drain.set(to, `${u.worker.label} disk at ${Math.round(h.diskPct * 100)}%: recycled after its running job`);
+    // W-834: a shared node_modules behind a worktree's lockfile can't run specs; a fresh sandbox installs per worktree.
+    const why = h.diskPct >= threshold ? `disk at ${Math.round(h.diskPct * 100)}%` : `shared node_modules is behind the lockfile of ${stale.join(', ')}`;
+    drain.set(to, `${u.worker.label} ${why}: recycled after its running job`);
     if (h.diskPct >= hardStop) for (const r of Object.values(works).filter(r => r.stream === to))
       for (const a of (r.assignments || []).filter(a => ['started', 'blocked'].includes(a.status) && !parked(a))) stop.set(to, { work: r.id, assignment: a.id, diskPct: h.diskPct });
     // Between tasks: nothing running on the stream (a parked job's handoff is written, W-538), and the worker's agent has stopped.
-    if (!streamBusy(works, to) && ['idle', 'done'].includes(u.worker.status)) due.push({ unit: u.id, to, worker: u.worker, diskPct: h.diskPct });
+    if (!streamBusy(works, to) && ['idle', 'done'].includes(u.worker.status)) due.push({ unit: u.id, to, worker: u.worker, diskPct: h.diskPct, why });
   }
   return { drain, due, stop };
 }

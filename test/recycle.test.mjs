@@ -168,8 +168,21 @@ test('a worker whose session finished a job restarts fresh at the boundary, afte
 test("a worker's health reading carries its disk use and when its agent session started", async () => {
   const { parseHealth } = await import('../hosts/sbx.mjs');
   const out = 'Filesystem 1024-blocks Used Available Capacity Mounted on\noverlay 20466256 7206360 12194936 38% /\n--\n  85676\n';
-  assert.deepEqual(parseHealth(out, 100000000), { diskPct: 0.38, agentSince: 100000000 - 85676000 });
-  assert.deepEqual(parseHealth(out.replace('  85676\n', ''), 1), { diskPct: 0.38, agentSince: null }, 'no agent running');
+  assert.deepEqual(parseHealth(out, 100000000), { diskPct: 0.38, agentSince: 100000000 - 85676000, depsStale: [] });
+  assert.deepEqual(parseHealth(out.replace('  85676\n', ''), 1), { diskPct: 0.38, agentSince: null, depsStale: [] }, 'no agent running');
+});
+
+test('W-834: a worker whose worktree links a shared node_modules from another lockfile is recycled between jobs', async () => {
+  const { parseHealth } = await import('../hosts/sbx.mjs');
+  const out = 'overlay 20466256 7206360 12194936 38% /\n--\n   1752\nstale-deps /home/agent/worktrees/w-753-r3\n';
+  const h = parseHealth(out, 100000000);
+  assert.deepEqual([h.agentSince, h.depsStale], [100000000 - 1752000, ['/home/agent/worktrees/w-753-r3']]);
+  const idle = planRecycles({ units: [unit('idle')], health: { u: h }, works: free, supervisors: [S] });
+  assert.deepEqual(idle.due.map(d => d.unit), ['u']);
+  assert.match(idle.due[0].why, /shared node_modules is behind the lockfile of \/home\/agent\/worktrees\/w-753-r3/);
+  assert.match(idle.drain.get(S), /node_modules/, 'it takes no new work meanwhile');
+  const mid = planRecycles({ units: [unit('working')], health: { u: h }, works: busy, supervisors: [S] });
+  assert.deepEqual([mid.due, mid.stop.size], [[], 0], 'a running job finishes first, and is never stopped for it');
 });
 
 test("the sandbox baseline marks Claude's auto-mode default offer as seen, keeping the rest of its state (W-198)", async () => {

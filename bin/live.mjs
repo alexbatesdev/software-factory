@@ -773,17 +773,17 @@ async function recycleTick() {
     if (unretainedStreams(store.state).has(d.to)) { once(`recycle ${d.worker.label}: waiting to copy its review reports`); continue; }
     const found = releaseFinished(await host.preflight(d.worker).catch(e => [{ path: '(preflight)', problem: e.message, blocking: true }]), store.state.work);
     const problems = found.filter(p => p.blocking), dropped = found.filter(p => !p.blocking).map(p => `${p.path}: ${p.problem}`).join('; ');
-    if (problems.some(p => p.unknown)) { once(`recycle ${d.worker.label}: GitHub unreachable, push state unknown; retrying at the next disk check`); continue; }
+    if (problems.some(p => p.unknown)) { once(`recycle ${d.worker.label}: GitHub unreachable, push state unknown; retrying at the next health check`); continue; }
     if (problems.length) {
       const key = blockKey(d.worker.sandbox, problems), list = problems.map(p => `${p.path}: ${p.problem}`).join('; ');
       if (!Object.values(store.state.messages).some(m => m.about?.recycleBlocked === key))
-        for (const to of [d.to, LEAD]) tell(to, { recycleBlocked: key }, `${d.worker.label} is due a recycle (disk ${Math.round(d.diskPct * 100)}%), but this work would be lost with it: ${list}. Push or discard it; the factory retries on its next disk check.`);
+        for (const to of [d.to, LEAD]) tell(to, { recycleBlocked: key }, `${d.worker.label} is due a recycle (${d.why}), but this work would be lost with it: ${list}. Push or discard it; the factory retries on its next health check.`);
       continue;
     }
     if (DRY) { once(`dry run: would recycle ${d.worker.label} (${d.worker.sandbox})`); continue; }
     recycling[d.unit] = { step: 'replacing the sandbox' };
     drain.set(d.to, `recycling ${d.worker.label}`);
-    log(`recycle ${d.worker.label}: starting (disk ${Math.round(d.diskPct * 100)}%)`);
+    log(`recycle ${d.worker.label}: starting (${d.why})`);
     const r = await host.recycle(d.worker, log).catch(e => ({ ok: false, detail: e.message }));
     log(`recycle ${d.worker.label}: ${r.ok ? 'done' : 'FAILED'}: ${r.detail}`);
     if (r.ok) { delete recycling[d.unit]; delete health[d.unit]; tell(d.to, { recycled: `${d.worker.sandbox}/${now()}` }, `${d.worker.label} was recycled (fresh sandbox, clean disk). It has none of its earlier context; brief it cold. If its pane shows Claude's bypass-permissions prompt, that one is Alex's to accept: ask local-head to tell him.${dropped ? ` Discarded with the old sandbox (replaced or stale): ${dropped}.` : ''}`); }
