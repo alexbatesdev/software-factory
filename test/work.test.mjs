@@ -1092,3 +1092,17 @@ test('W-829: a push to a record waiting for review keeps one pending review requ
   assert.deepEqual(pending.map(r => r.head), ['ccc3333']);
   assert.match(w.requests.find(r => r.head === 'aaa1111').ack.note, /Superseded by R\d+ at bbb2222/);
 });
+
+test('W-842: a review whose findings the round already fixed records them settled and queues no fixes round', () => {
+  const now = '2026-12-05T10:00:00.000Z';
+  const inReview = run(toImplementation(), { type: 'implementation_done', head: 'aaa1111', ctx: { now } });
+  const fixed = run(inReview, { type: 'review', head: 'aaa1111', by: 'reviewer', result: 'findings', ctx: { now },
+    findings: [{ text: 'nil guard', status: 'resolved', note: 'fixed at aaa1111' }, { text: 'naming', status: 'accepted', note: 'out of scope' }] });
+  assert.deepEqual(fixed.findings.map(f => f.status), ['resolved', 'accepted']);
+  assert.equal(fixed.requests.filter(r => r.type === 'fixes').length, 0);
+  assert.notEqual(fixed.phase, 'fixes');
+  const mixed = run(inReview, { type: 'review', head: 'aaa1111', by: 'reviewer', result: 'findings', ctx: { now },
+    findings: [{ text: 'nil guard', status: 'resolved', note: 'fixed at aaa1111' }, 'still broken'] });
+  assert.deepEqual([mixed.phase, mixed.requests.filter(r => r.type === 'fixes').length], ['fixes', 1], 'one open finding still needs the round');
+  assert.throws(() => run(inReview, { type: 'review', head: 'aaa1111', by: 'reviewer', result: 'findings', ctx: { now }, findings: [{ text: 'x', status: 'resolved' }] }), /needs a note/);
+});

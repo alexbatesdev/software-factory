@@ -181,6 +181,7 @@ const MERGE_SETTLES_REQUESTS_FROM = '2026-11-16T21:15:00.000Z';
 const QUEUED_FIXES_REQUEST_FROM = '2026-11-17T22:08:00.000Z';
 // W-829: from here a review request at a new head settles the unacked ones at older heads.
 const REVIEW_REQUEST_SUPERSEDES_FROM = '2026-12-05T03:15:00.000Z';
+const REVIEW_SETTLES_FINDINGS_FROM = '2026-12-05T09:15:00.000Z';
 export function normalize(w, ctx = {}) {
   const kept = ctx.now >= QUESTIONS_KEEP_READY_FROM ? { ...ctx, openQuestions: 0 } : ctx;
   if (w.phase === 'awaiting_human_approval') {
@@ -455,8 +456,15 @@ export function applyEvent(work, e, ctx) {
       // A supervisor records the review its worker already ran without acking the request it answers (W-502): the review settles it.
       if (ctx.now >= REVIEW_SETTLES_REQUEST_FROM) for (const r of w.requests.filter(r => r.type === 'review' && !r.ack)) r.ack = { by: ctx.by, outcome: 'done', note: `Settled by the review at ${e.head}.`, at: ctx.now };
       // A finding may come as plain text (W-160 had four stored with none).
-      for (const f of e.findings || []) w.findings.push({ id: nextId(w.findings, 'F'), text: typeof f === 'string' ? f : f.text, severity: f.severity || null, status: 'open', reviewHead: e.head, note: null });
-      if (e.result === 'findings' && w.phase !== 'fixes') {
+      // W-842: a finding the round already fixed or accepted arrives settled (status + note), so it queues no fixes round.
+      const settles = (ctx.now || '') >= REVIEW_SETTLES_FINDINGS_FROM;
+      for (const f of e.findings || []) {
+        const done = settles && ['resolved', 'accepted'].includes(f?.status);
+        if (done && !f.note) fail(`A finding recorded ${f.status} needs a note saying how (e.g. fixed at <sha>).`);
+        w.findings.push({ id: nextId(w.findings, 'F'), text: typeof f === 'string' ? f : f.text, severity: f.severity || null, status: done ? f.status : 'open', reviewHead: e.head, note: done ? f.note : null, ...(done ? { at: ctx.now } : {}) });
+      }
+      const allSettled = settles && e.findings?.length && w.findings.filter(f => f.reviewHead === e.head).every(f => f.status !== 'open');
+      if (e.result === 'findings' && w.phase !== 'fixes' && !allSettled) {
         w.phase = 'fixes';
         w.requests.push({ id: nextId(w.requests, 'R'), type: 'fixes', at: ctx.now, by: ctx.by, delivery: 'pending', ack: null, head: w.head });
       }
