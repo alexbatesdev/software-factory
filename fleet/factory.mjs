@@ -177,7 +177,8 @@ export async function stopSeat(seat, pane, herdr, argv = null) {
 }
 
 /** Running claude/codex seats whose herdr agent isn't named for the seat (started by hand): [{ref, label, name}] to rename. */
-export const seatRenames = (seats, agents) => seats.filter(s => ['claude', 'codex'].includes(s.kind)).flatMap(s => {
+// W-859: sbx workers too: a recycle or reconnect starts their agent unnamed, and supervisors prompt them by name.
+export const seatRenames = (seats, agents) => seats.filter(s => ['claude', 'codex', 'sbx'].includes(s.kind)).flatMap(s => {
   const a = agents.find(x => x.label === s.label && x.agent);
   return a && a.name !== slug(s.label) ? [{ ref: a.ref, label: s.label, name: slug(s.label) }] : [];
 });

@@ -600,7 +600,7 @@ async function fleetTick() {
   try {
     fleet = await readFleet(store.state.legacy.pairs);
     // A seat started by hand has no herdr agent name, and `herdr agent prompt <seat>` finds agents by name (W-495).
-    for (const r of seatRenames(seatsOf(config), [...fleet.others, ...fleet.units.flatMap(u => [u.supervisor].filter(Boolean))]))
+    for (const r of seatRenames(seatsOf(config), [...fleet.others, ...fleet.units.flatMap(u => [u.supervisor, u.worker].filter(Boolean))]))
       await herdrRaw('agent', 'rename', r.ref, r.name).then(() => log(`named ${r.label}'s agent ${r.name}`), e => once(`naming ${r.label}: ${e.message}`));
     for (const u of fleet.units) if (u.worker) u.worker.agent = agentOf(config, u.worker.label);
     for (const u of fleet.units) {

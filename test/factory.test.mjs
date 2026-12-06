@@ -162,7 +162,8 @@ test('the server names any running seat agent that lost its herdr name, so `herd
   const { seatRenames } = await import('../fleet/factory.mjs');
   const agents = [{ ref: 'p1', label: 'local-head', agent: 'claude', name: null }, { ref: 'p2', label: 'unblocker', agent: 'codex', name: 'unblocker' },
     { ref: 'p3', label: 'sup: s1', agent: 'claude', name: 'sup-s1' }, { ref: 'p4', label: 'sbx: s1', agent: 'claude', name: null }, { ref: 'p5', label: 'board', agent: null, name: null }];
-  assert.deepEqual(seatRenames(seatsOf(config), agents), [{ ref: 'p1', label: 'local-head', name: 'local-head' }]);
+  assert.deepEqual(seatRenames(seatsOf(config), agents), [{ ref: 'p1', label: 'local-head', name: 'local-head' }, { ref: 'p4', label: 'sbx: s1', name: 'sbx-s1' }],
+    'an sbx worker is named too (W-859: recycles left stream workers unnamed); a pane with no agent is not');
 });
 
 test("a seat whose herdr name is held by another pane is reported with who holds it and what to do, not started into an error (W-525)", () => {
