@@ -1037,6 +1037,18 @@ test('the factory attaches the failing tests per CircleCI job to the open CI fin
   assert.equal(observeHealth(red, { head: 'bbbbbbb2', failing: [], ciTests }, ctx()).findings.find(x => x.source.type === 'ci').source.tests, undefined, 'only the finding at that head');
 });
 
+test('W-883: from its start, the CI finding also carries CircleCI\'s failure message per test', () => {
+  const H = 'aaaaaaa1', late = ctx({ now: '2026-12-07T21:30:00.000Z' });
+  const w = run(updateWork(build(), { links: { pr: PR } }, ctx()), { type: 'transition', to: 'ready' }, { type: 'transition', to: 'queued' },
+    { type: 'transition', to: 'implementation', owner: 'sbx: s' }, { type: 'implementation_done', head: H });
+  const red = observeHealth(w, { head: H, conflict: false, failing: ['ci/circleci: test'] }, late);
+  const args = { head: H, conflict: false, failing: ['ci/circleci: test'], ciTests: { 'ci/circleci: test': ['spec/a_spec.rb::x'] }, ciMessages: { 'spec/a_spec.rb::x': 'Mysql2::Error: You have an error in your SQL syntax\n  # ./lib/a.rb:44' } };
+  const f = observeHealth(red, args, late).findings.find(x => x.source.type === 'ci');
+  assert.deepEqual(f.source.messages, args.ciMessages);
+  assert.match(f.text, /Failure messages: spec\/a_spec\.rb::x: "Mysql2::Error: You have an error in your SQL syntax"\./);
+  assert.equal(observeHealth(red, args, ctx({ now: '2026-12-07T20:00:00.000Z' })).findings.find(x => x.source.type === 'ci').source.messages, undefined, 'history before the change folds as it did');
+});
+
 test("a park its job's worker or supervisor set during the job clears when the job is recorded done, so the next round dispatches (W-624: W-610)", () => {
   const at = h => ({ now: `2026-11-21T${h}:00:00.000Z`, by: 'sup: stream-1' });
   const started = run(build(), { type: 'transition', to: 'ready' }, { type: 'transition', to: 'queued' },

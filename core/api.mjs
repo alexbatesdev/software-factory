@@ -144,6 +144,10 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     const fw = s.work[args.work], flakes = !fw ? [] : action === 'settle_finding' && args.status === 'accepted' && /\bflake\b/i.test(args.note || '') ? fw.findings.filter(f => f.id === args.findingId && f.source?.type === 'ci')
       : action === 'done' && args.noChange && /\bflake\b/i.test(args.evidence || '') ? fw.findings.filter(f => f.status === 'open' && f.source?.type === 'ci' && sameSha(f.source.head, fw.head)) : [];
     const repeat = flakes.flatMap(f => redBefore(fw, f).map(r => ({ ...r, of: f.id })))[0];
+    // A flake verdict quotes CircleCI's failure message, so it is judged on what failed there (W-883: a MySQL syntax error passed as a flake).
+    const head20 = m => String(m).split('\n')[0].trim().slice(0, 20), said = String(args.note || args.evidence || '');
+    const unread = flakes.find(f => Object.keys(f.source.messages || {}).length && !Object.values(f.source.messages).some(m => said.includes(head20(m))));
+    if (unread) return [409, { error: `${unread.id} can't be settled as a flake without CircleCI's failure message: quote its first line (at least its first 20 characters). ${Object.entries(unread.source.messages).slice(0, 3).map(([t, m]) => `${t}: "${String(m).split('\n')[0].slice(0, 200)}"`).join('; ')}. A deterministic error (a syntax error, a missing method) is not a flake.` }];
     if (repeat) return [409, { error: `${repeat.of} can't be settled as a flake: ${repeat.test} was also red at ${repeat.head.slice(0, 7)} (${repeat.finding}). The same test red on two heads isn't a flake (W-883): fix it, or show it red on main ("red on main: <test>").` }];
     if (action === 'done' && args.noChange && supportOf(s, args.work)) args = { ...args, support: true };
     // A plan brought to Alex before any code (W-709): with his answer still open, the discovery round ends, not the record.

@@ -35,7 +35,9 @@ export async function readJobFailures(slug, branch, sha = null, f = fetch) {
     for (const w of workflows) for (const j of await allPages(`/workflow/${w.id}/job`, f)) {
       if (j.status !== 'failed' || !j.job_number) { out.set(`ci/circleci: ${j.name}`, { status: j.status, tests: [] }); continue; }
       const tests = await allPages(`/project/${slug}/${j.job_number}/tests`, f);
-      out.set(`ci/circleci: ${j.name}`, { status: j.status, tests: tests.length ? tests.filter(t => t.result === 'failure').map(t => `${t.file || t.classname}::${t.name}`) : null });
+      const failed = tests.filter(t => t.result === 'failure'), id = t => `${t.file || t.classname}::${t.name}`;
+      out.set(`ci/circleci: ${j.name}`, { status: j.status, tests: tests.length ? failed.map(id) : null,
+        messages: Object.fromEntries(failed.filter(t => t.message).map(t => [id(t), String(t.message).trim().slice(0, 400)])) });
     }
     return out;
   }

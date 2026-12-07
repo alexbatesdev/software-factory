@@ -37,11 +37,12 @@ test("the reader takes the newest finished pipeline at the commit, and a failed 
     '/pipeline/p-done/workflow': { items: [{ id: 'w1', status: 'failed' }] },
     '/workflow/w1/job': { items: [{ name: 'unit-tests', status: 'failed', job_number: 7 }, { name: 'test', status: 'failed', job_number: 8 }, { name: 'lint', status: 'success', job_number: 9 }] },
     '/project/gh/o/app/7/tests': { items: [] },
-    '/project/gh/o/app/8/tests': { items: [{ file: 'spec/a_spec.rb', name: 'x', result: 'failure' }, { file: 'spec/b_spec.rb', name: 'y', result: 'success' }] },
+    '/project/gh/o/app/8/tests': { items: [{ file: 'spec/a_spec.rb', name: 'x', result: 'failure', message: 'Mysql2::Error: You have an error in your SQL syntax\n  # ./lib/a.rb:44' }, { file: 'spec/b_spec.rb', name: 'y', result: 'success' }] },
   };
   const f = async url => { const path = url.replace('https://circleci.com/api/v2', '').split('?')[0]; return { ok: !!routes[path], status: routes[path] ? 200 : 404, json: async () => routes[path] }; };
   const jobs = await readJobFailures('gh/o/app', 'b', 'abc', f);
-  assert.deepEqual(Object.fromEntries(jobs), { 'ci/circleci: unit-tests': { status: 'failed', tests: null }, 'ci/circleci: test': { status: 'failed', tests: ['spec/a_spec.rb::x'] }, 'ci/circleci: lint': { status: 'success', tests: [] } });
+  assert.deepEqual(Object.fromEntries(jobs), { 'ci/circleci: unit-tests': { status: 'failed', tests: null, messages: {} },
+    'ci/circleci: test': { status: 'failed', tests: ['spec/a_spec.rb::x'], messages: { 'spec/a_spec.rb::x': 'Mysql2::Error: You have an error in your SQL syntax\n  # ./lib/a.rb:44' } }, 'ci/circleci: lint': { status: 'success', tests: [] } });
 });
 
 test('a GitHub App pipeline names its commit in trigger_parameters, and a queued workflow is not finished (W-501, seen live 11-16)', async () => {
@@ -55,7 +56,7 @@ test('a GitHub App pipeline names its commit in trigger_parameters, and a queued
     '/project/gh/o/app/8/tests': { items: [{ file: 'spec/a_spec.rb', name: 'x', result: 'failure' }] },
   };
   const f = async url => { const path = url.replace('https://circleci.com/api/v2', '').split('?')[0]; return { ok: !!routes[path], status: routes[path] ? 200 : 404, json: async () => routes[path] }; };
-  assert.deepEqual(Object.fromEntries(await readJobFailures('gh/o/app', 'b', 'abc', f)), { 'ci/circleci: test': { status: 'failed', tests: ['spec/a_spec.rb::x'] } });
+  assert.deepEqual(Object.fromEntries(await readJobFailures('gh/o/app', 'b', 'abc', f)), { 'ci/circleci: test': { status: 'failed', tests: ['spec/a_spec.rb::x'], messages: {} } });
 });
 
 test("a job that fails with no test results on main as well (a fan-in like ci/circleci: test, seen 11-16) is unknown, so the name match decides", () => {

@@ -1088,8 +1088,9 @@ export const ownTasks = w => new Set([w.source?.key, ...(w.aliases || [])].map(k
   .concat([w.links?.teamwork, w.links?.source].map(u => String(u || '').match(/teamwork\.com\/app\/tasks\/(\d+)/)?.[1])).filter(Boolean));
 
 /** GitHub's merge and CI state at the record's head: one finding per problem per commit, so a red build is assessed once. */
+const CI_MESSAGES_FROM = '2026-12-07T21:00:00.000Z';
 const BODY_ACCEPT_KEEPS_FROM = '2026-12-03T18:30:00.000Z';
-export function observeHealth(work, { head, conflict, base, failing = [], inherited = [], trackedOn = {}, changesRequested = [], threads = [], comments = [], mainGreen = null, ciCompare = {}, prBodyTasks = null, prOwnTasks = [], ciTests = null }, ctx) {
+export function observeHealth(work, { head, conflict, base, failing = [], inherited = [], trackedOn = {}, changesRequested = [], threads = [], comments = [], mainGreen = null, ciCompare = {}, prBodyTasks = null, prOwnTasks = [], ciTests = null, ciMessages = null }, ctx) {
   const atHead = !!head && sameSha(head, work.head);
   if (TERMINAL.includes(work.phase) || !head || (!atHead && ctx.now < FEEDBACK_ANY_HEAD_FROM)) return work;
   if (!atHead) { conflict = false; failing = []; inherited = []; mainGreen = null; } // CI and conflicts are judged at the record's head only
@@ -1122,6 +1123,11 @@ export function observeHealth(work, { head, conflict, base, failing = [], inheri
     const tests = ts => ts === null ? 'failed before any test ran' : ts.length ? `${ts.slice(0, 10).join(', ')}${ts.length > 10 ? `, and ${ts.length - 10} more` : ''}` : 'no failed tests reported';
     f.source.tests = ciTests;
     f.text += ` Failing tests, read by the factory from CircleCI: ${Object.entries(ciTests).map(([c, ts]) => `${c}: ${tests(ts)}`).join('; ')}.`;
+    // W-883: the failure messages too, so a verdict is judged on what failed, not on one local pass.
+    if (ciMessages && (ctx.now || '') >= CI_MESSAGES_FROM && Object.keys(ciMessages).length) {
+      f.source.messages = ciMessages;
+      f.text += ` Failure messages: ${Object.entries(ciMessages).slice(0, 5).map(([t, m]) => `${t}: "${m.split('\n')[0].slice(0, 200)}"`).join('; ')}.`;
+    }
     note(w, ctx, `${f.id} now lists its failing tests from CircleCI (W-598).`);
   }
   for (const f of w.findings.filter(x => unquoted.some(u => u.id === x.id))) {

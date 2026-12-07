@@ -342,6 +342,8 @@ async function branchFiles(repo, head) {
 }
 
 // W-598: each red CircleCI job's failing tests at the PR head, for the CI finding (read once per head, cached).
+// W-883: CircleCI's failure message per failing test, read with the tests and put on the CI finding.
+const ciMessages = new Map();
 async function readCiTests(health, prs, owner) {
   const out = new Map();
   if (!circleReady()) return out;
@@ -351,6 +353,7 @@ async function readCiTests(health, prs, owner) {
     try {
       const jobs = await ciRun(`gh/${owner}/${repo}@${h.head}`, () => readJobFailures(`gh/${owner}/${repo}`, branch, h.head));
       if (jobs) out.set(key, Object.fromEntries(red.filter(f => jobs.has(f)).map(f => [f, jobs.get(f).tests])));
+      if (jobs) ciMessages.set(key, Object.assign({}, ...red.filter(f => jobs.has(f)).map(f => jobs.get(f).messages || {})));
     } catch (e) { once(`circleci tests ${key}: ${e.message}`); }
   }
   return out;
@@ -404,7 +407,7 @@ async function githubTick() {
       const prBase = prs.get(recordPrKey(s.work[a.id], owner)?.replace(':', '-'))?.base;
       ancestry.set(a.id, prBase ? { base: a.base, ...await readGrowth(owner, a.repo, prBase, a.base, a.head, config.internalReview?.regrow) } : { base: a.base, status: await readCompare(owner, a.repo, a.base, a.head) });
     } catch (e) { once(`compare ${a.id}: ${e.message}`); }
-    apply([...headCommands(s, heads, { owner, now: now(), standingWaiver: config.standingWaiver, ancestry }), ...healthCommands(s, health, { owner, now: now(), ...skipped(), mainGreen, mainFailing, mainPassing, ciTests, ciCompare, subtasks: subtasksOf(projectsRead.trees), branches: new Map([...prs].map(([id, p]) => [id, p.branch])) })], 'github');
+    apply([...headCommands(s, heads, { owner, now: now(), standingWaiver: config.standingWaiver, ancestry }), ...healthCommands(s, health, { owner, now: now(), ...skipped(), mainGreen, mainFailing, mainPassing, ciTests, ciMessages, ciCompare, subtasks: subtasksOf(projectsRead.trees), branches: new Map([...prs].map(([id, p]) => [id, p.branch])) })], 'github');
     apply(sourceCommands(store.state, prs, 'pr', parseAcs, skipped()), 'poller');
     // Hourly audit: anything the read saw that no record holds is a gap in the factory, so the factory developer hears of it.
     if (Date.now() - lastAudit >= 3600000) {

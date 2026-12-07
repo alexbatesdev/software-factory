@@ -701,3 +701,16 @@ test('W-883: a flake verdict is refused for a test that was also red on an earli
     assert.equal((await settle('F2', `red on main: ${T}`))[0], 200);
   } finally { f.close(); }
 });
+
+test('W-883: a flake verdict on a CI finding with CircleCI failure messages must quote one', async () => {
+  const f = await serveWith({});
+  try {
+    f.store.appendAll([{ kind: 'create', payload: { title: 'Calendar fix', links: { pr: PRURL } } }, { kind: 'update', target: 'W-1', payload: { owner: S1, stream: S1 } }], { now: 'n', by: 'test' });
+    const T = 'spec/features/calendar_spec.rb::shows one level down', M = 'Mysql2::Error: You have an error in your SQL syntax near ORDER BY';
+    f.store.state.work['W-1'].findings = [{ id: 'F1', text: 'red', status: 'open', note: null, reviewHead: null, source: { type: 'ci', head: 'b'.repeat(40), tests: { 'ci/circleci: feature-tests': [T] }, messages: { [T]: M } } }];
+    const settle = note => f.act(S1, 'settle_finding', { work: 'W-1', findingId: 'F1', status: 'accepted', note });
+    const [code, body] = await settle(`flake: ${T} (passed once locally)`);
+    assert.equal(code, 409); assert.match(body.error, /failure message/); assert.match(body.error, /You have an error in your SQL syntax/);
+    assert.equal((await settle(`flake: ${T}. CircleCI said "Mysql2::Error: You have an error", a timeout on retry`))[0], 200);
+  } finally { f.close(); }
+});
