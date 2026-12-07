@@ -112,3 +112,21 @@ test("a check whose failing tests main has since fixed reads 'merge origin/main'
   assert.match(compareText('ci/circleci: unit-tests', c), /fixed on main since this branch's base.*merge origin\/main.*no code fix/);
   assert.equal(withStaleness(compareCheck(pr, { status: 'failed', tests: ['spec/a_spec.rb::x'] }), pr, { prFiles: [], mainFiles: ['spec/a_spec.rb'] }).verdict, 'red on main', 'the same test still fails on main: main\'s');
 });
+
+test('DQ-332: one pipeline read by id gives its commit, and its jobs only once every workflow finished', async () => {
+  process.env.CIRCLE_TOKEN ||= 'test';
+  const { readPipeline } = await import('../sources/circleci.mjs');
+  const routes = {
+    '/pipeline/pipe-1': { id: 'pipe-1', project_slug: 'gh/o/app', trigger_parameters: { github_app: { commit_sha: 'abc' } } },
+    '/pipeline/pipe-1/workflow': { items: [{ id: 'w1', status: 'failed' }] },
+    '/workflow/w1/job': { items: [{ name: 'feature-tests', status: 'failed', job_number: 7 }] },
+    '/project/gh/o/app/7/tests': { items: [{ file: 'spec/a_spec.rb', name: 'x', result: 'failure', message: 'boom' }] },
+    '/pipeline/pipe-2': { id: 'pipe-2', project_slug: 'gh/o/app', vcs: { revision: 'def' } },
+    '/pipeline/pipe-2/workflow': { items: [{ id: 'w2', status: 'running' }] },
+  };
+  const f = async url => { const path = url.replace('https://circleci.com/api/v2', '').split('?')[0]; return { ok: !!routes[path], status: routes[path] ? 200 : 404, json: async () => routes[path] }; };
+  const done = await readPipeline('pipe-1', f);
+  assert.equal(done.revision, 'abc');
+  assert.deepEqual(Object.fromEntries(done.jobs), { 'ci/circleci: feature-tests': { status: 'failed', tests: ['spec/a_spec.rb::x'], messages: { 'spec/a_spec.rb::x': 'boom' } } });
+  assert.deepEqual(await readPipeline('pipe-2', f), { revision: 'def', jobs: null });
+});

@@ -27,7 +27,8 @@ import { readPrLines, readPrHealth, readPrs, readMain, readCompare, readGrowth, 
 import { duplicateCommands, unbuiltProposals, repoOf } from '../core/duplicates.mjs';
 import { readTasks, readTopParents, readTaskFeedback, createTask, getTask, findTask, readTree, postTaskComment, taskComments, taskThread } from '../sources/teamwork.mjs';
 import { readPlanning } from '../sources/planning.mjs';
-import { circleReady, readJobFailures } from '../sources/circleci.mjs';
+import { circleReady, readJobFailures, readPipeline } from '../sources/circleci.mjs';
+import { rerunsDue, rerunVerdict } from '../core/reruns.mjs';
 import { compareCheck, compareWarnings, withStaleness } from '../core/ci-compare.mjs';
 import { runBrakeman, AUDIT_CHECK } from '../sources/audit.mjs';
 import { buildProjects, planBranches, planningMergeWaits, inferRoots, projectNote, projectRoots, resolveSpec, specFollowUps, specView, triageCreates, taskOf } from '../core/projects.mjs';
@@ -409,6 +410,11 @@ async function githubTick() {
     } catch (e) { once(`compare ${a.id}: ${e.message}`); }
     apply([...headCommands(s, heads, { owner, now: now(), standingWaiver: config.standingWaiver, ancestry }), ...healthCommands(s, health, { owner, now: now(), ...skipped(), mainGreen, mainFailing, mainPassing, ciTests, ciMessages, ciCompare, subtasks: subtasksOf(projectsRead.trees), branches: new Map([...prs].map(([id, p]) => [id, p.branch])) })], 'github');
     apply(sourceCommands(store.state, prs, 'pr', parseAcs, skipped()), 'poller');
+    // DQ-332 a: follow each CircleCI rerun a flake verdict named; green confirms it, red reopens the finding.
+    if (config.ciRerun?.enabled && circleReady()) for (const d of rerunsDue(store.state)) try {
+      const f = store.state.work[d.work].findings.find(x => x.id === d.finding), v = rerunVerdict(f, await readPipeline(d.id));
+      if (v) apply([{ kind: 'event', target: d.work, payload: v }], 'circleci (rerun)');
+    } catch (e) { once(`rerun ${d.work} ${d.finding} (${d.id}): ${e.message}`); }
     // Hourly audit: anything the read saw that no record holds is a gap in the factory, so the factory developer hears of it.
     if (Date.now() - lastAudit >= 3600000) {
       lastAudit = Date.now();

@@ -224,6 +224,10 @@
     "enabled": false,
     "_doc": "W-874 (Alex 12-07): request the week's support escalation dev (set with the dashboard's Escalation button) on every open, ready support PR, once. The prod-access reviewer comes from the repo's auto-assign workflow (team round robin). Off: only logs who it would request."
   },
+  "ciRerun": {
+    "enabled": false,
+    "_doc": "DQ-332 a (Alex 12-07, W-883): a flake verdict on a PR still red at its head must name one CircleCI rerun (settle_finding rerun / done noChange.rerun: the pipeline id from circleci trigger_run); the factory follows it, green confirms, red reopens the finding. Off until supervisors have trigger_run (Alex's role-file script) and one real run confirms the id and check names."
+  },
   "taskCases": {
     "enabled": false,
     "_doc": "Phase 3 (recalibration 2026-12-07): serve each record as a replayable case (/api/case/W-n) and dev logs (/api/devlog/W-n, /api/devlog/project/<slug>). Off until #9185 (W-708) and its follow-up plans are done (Alex 12-07)."

@@ -18,6 +18,9 @@ async function allPages(path, f, max = 20) {
   return out;
 }
 
+// A GitHub App pipeline names its commit in trigger_parameters, an OAuth one in vcs (both seen 11-16).
+const revision = p => p.vcs?.revision || p.trigger_parameters?.github_app?.commit_sha || p.trigger_parameters?.github_app?.checkout_sha;
+
 export const circleReady = () => !!process.env.CIRCLE_TOKEN;
 
 /**
@@ -26,20 +29,30 @@ export const circleReady = () => !!process.env.CIRCLE_TOKEN;
  */
 export async function readJobFailures(slug, branch, sha = null, f = fetch) {
   const pipelines = (await circle(`/project/${slug}/pipeline?branch=${encodeURIComponent(branch)}`, f)).items || [];
-  // A GitHub App pipeline names its commit in trigger_parameters, an OAuth one in vcs (both seen 11-16).
-  const revision = p => p.vcs?.revision || p.trigger_parameters?.github_app?.commit_sha || p.trigger_parameters?.github_app?.checkout_sha;
   for (const p of pipelines.filter(p => !sha || revision(p) === sha).slice(0, 5)) {
-    const workflows = (await circle(`/pipeline/${p.id}/workflow`, f)).items || [];
-    if (!workflows.length || !workflows.every(w => FINISHED.includes(w.status))) continue;
-    const out = new Map();
-    for (const w of workflows) for (const j of await allPages(`/workflow/${w.id}/job`, f)) {
-      if (j.status !== 'failed' || !j.job_number) { out.set(`ci/circleci: ${j.name}`, { status: j.status, tests: [] }); continue; }
-      const tests = await allPages(`/project/${slug}/${j.job_number}/tests`, f);
-      const failed = tests.filter(t => t.result === 'failure'), id = t => `${t.file || t.classname}::${t.name}`;
-      out.set(`ci/circleci: ${j.name}`, { status: j.status, tests: tests.length ? failed.map(id) : null,
-        messages: Object.fromEntries(failed.filter(t => t.message).map(t => [id(t), String(t.message).trim().slice(0, 400)])) });
-    }
-    return out;
+    const out = await jobsOf(p.id, slug, f);
+    if (out) return out;
   }
   return null;
+}
+
+/** Each job of one pipeline once all its workflows finished, else null: Map("ci/circleci: <job>" → {status, tests, messages}). */
+async function jobsOf(pipelineId, slug, f) {
+  const workflows = (await circle(`/pipeline/${pipelineId}/workflow`, f)).items || [];
+  if (!workflows.length || !workflows.every(w => FINISHED.includes(w.status))) return null;
+  const out = new Map();
+  for (const w of workflows) for (const j of await allPages(`/workflow/${w.id}/job`, f)) {
+    if (j.status !== 'failed' || !j.job_number) { out.set(`ci/circleci: ${j.name}`, { status: j.status, tests: [] }); continue; }
+    const tests = await allPages(`/project/${slug}/${j.job_number}/tests`, f);
+    const failed = tests.filter(t => t.result === 'failure'), id = t => `${t.file || t.classname}::${t.name}`;
+    out.set(`ci/circleci: ${j.name}`, { status: j.status, tests: tests.length ? failed.map(id) : null,
+      messages: Object.fromEntries(failed.filter(t => t.message).map(t => [id(t), String(t.message).trim().slice(0, 400)])) });
+  }
+  return out;
+}
+
+/** DQ-332: the one pipeline a flake verdict named, by id: its commit, and its jobs once finished (null while running). */
+export async function readPipeline(id, f = fetch) {
+  const p = await circle(`/pipeline/${encodeURIComponent(id)}`, f);
+  return { revision: revision(p) || null, jobs: await jobsOf(p.id, p.project_slug, f) };
 }

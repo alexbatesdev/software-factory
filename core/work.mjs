@@ -549,8 +549,19 @@ export function applyEvent(work, e, ctx) {
         note(w, ctx, `Finding ${f.id} held on ${e.waitingOn}: ${e.note}. No fixes round is requested for it until that is answered.`);
         break;
       }
+      // DQ-332 a: the result of the one CircleCI rerun a flake verdict named. Red reopens the finding for a fix.
+      if (e.rerunResult && (ctx.now || '') >= CI_RERUN_FROM) {
+        if (!f.rerun || f.rerun.result) fail(`${f.id} has no CircleCI rerun waiting on a result.`);
+        f.rerun.result = e.rerunResult;
+        if (e.rerunResult === 'green') { note(w, ctx, `${f.id}'s flake verdict is confirmed: CircleCI rerun ${f.rerun.id} went green at ${String(f.rerun.head).slice(0, 7)}.`); break; }
+        Object.assign(f, { status: 'open', note: e.note || null, at: ctx.now });
+        note(w, ctx, `${f.id} reopened: ${e.note}`);
+        openFixesRound(w, ctx);
+        break;
+      }
       Object.assign(f, { status: e.status, note: e.note || null, at: ctx.now }); delete f.heldOn;
-      note(w, ctx, `Finding ${f.id} ${e.status}${e.note ? `: ${e.note}` : ''}.`);
+      if (e.rerun && e.status === 'accepted' && (ctx.now || '') >= CI_RERUN_FROM) f.rerun = { id: e.rerun, head: f.source?.head || w.head, at: ctx.now };
+      note(w, ctx, `Finding ${f.id} ${e.status}${e.note ? `: ${e.note}` : ''}${f.rerun?.at === ctx.now ? `; the factory follows CircleCI rerun ${e.rerun}` : ''}.`);
       break;
     }
     case 'check':
@@ -604,13 +615,7 @@ export function applyEvent(work, e, ctx) {
       if (e.inScope) {
         w.findings.push({ id: nextId(w.findings, 'F'), text: e.text, severity: e.severity || null, status: 'open', reviewHead: null, note: null });
         note(w, ctx, `In-scope discovery recorded as a finding: ${e.text}`);
-        // A built PR nobody is working gets its fixes round now; otherwise the failed gate leaves it idle in rereview (W-511).
-        if (ctx.now >= IN_SCOPE_OPENS_FIXES_FROM && prLinked(w) && ['ready_for_human', 'awaiting_human_approval', ...REVIEWING].includes(w.phase) && !liveAssignment(w)
-          && !w.requests.some(r => r.type === 'fixes' && !r.ack)) {
-          w.phase = 'fixes'; w.approvalWait = null;
-          w.requests.push({ id: nextId(w.requests, 'R'), type: 'fixes', at: ctx.now, by: ctx.by, delivery: 'pending', ack: null, head: w.head });
-          note(w, ctx, 'The finding needs a fixes round: requested.');
-        }
+        if (ctx.now >= IN_SCOPE_OPENS_FIXES_FROM) openFixesRound(w, ctx);
       } else {
         spawn = { title: e.text, objective: e.objective || '', kind: e.kind || (w.kind === 'scout' ? 'build' : w.kind), repo: w.repo, phase: 'proposed', proposedFrom: w.id };
         note(w, ctx, `Out-of-scope discovery proposed as separate work: ${e.text}`);
@@ -1089,6 +1094,7 @@ export const ownTasks = w => new Set([w.source?.key, ...(w.aliases || [])].map(k
 
 /** GitHub's merge and CI state at the record's head: one finding per problem per commit, so a red build is assessed once. */
 const CI_MESSAGES_FROM = '2026-12-07T21:00:00.000Z';
+const CI_RERUN_FROM = '2026-12-07T21:00:00.000Z';
 const BODY_ACCEPT_KEEPS_FROM = '2026-12-03T18:30:00.000Z';
 export function observeHealth(work, { head, conflict, base, failing = [], inherited = [], trackedOn = {}, changesRequested = [], threads = [], comments = [], mainGreen = null, ciCompare = {}, prBodyTasks = null, prOwnTasks = [], ciTests = null, ciMessages = null }, ctx) {
   const atHead = !!head && sameSha(head, work.head);
@@ -1242,6 +1248,13 @@ const DECLINE_SPARES_CI_FROM = '2026-12-04T18:45:00.000Z';
 export const waitsOnQuestion = (w, ctx) => !!ctx.openQuestions && !w.findings.some(f => f.status === 'open' && !heldFindings(w, ctx).includes(f));
 const heldFindings = (w, ctx) => w.findings.filter(f => f.status === 'open' && f.heldOn && (ctx.openQuestionIds || []).includes(f.heldOn));
 /** Fixes with nothing pending strands a record: queue the request unless one is already open for this head. */
+// A built PR nobody is working gets its fixes round now; otherwise the failed gate leaves it idle in rereview (W-511).
+function openFixesRound(w, ctx) {
+  if (!prLinked(w) || !['ready_for_human', 'awaiting_human_approval', ...REVIEWING].includes(w.phase) || liveAssignment(w) || w.requests.some(r => r.type === 'fixes' && !r.ack)) return;
+  w.phase = 'fixes'; w.approvalWait = null;
+  w.requests.push({ id: nextId(w.requests, 'R'), type: 'fixes', at: ctx.now, by: ctx.by, delivery: 'pending', ack: null, head: w.head });
+  note(w, ctx, 'The finding needs a fixes round: requested.');
+}
 function requestFixes(w, ctx) {
   if (w.requests.some(r => r.type === 'fixes' && !r.ack && sameSha(r.head, w.head))) return;
   w.requests.push({ id: nextId(w.requests, 'R'), type: 'fixes', at: ctx.now, by: ctx.by, delivery: 'pending', ack: null, head: w.head });
@@ -1270,7 +1283,7 @@ function finishNoChangeProbe(w, a, ctx) {
   // A red-CI round that changes nothing is the verdict the CI finding asks for (flake / red on main): accept it.
   const settles = ['ci', ...(ctx.now >= FEEDBACK_NO_CHANGE_FROM ? FEEDBACK_TYPES : [])];
   if (a.kind === 'fixes') for (const f of w.findings.filter(f => f.status === 'open' && settles.includes(f.source?.type) && sameSha(f.source.head, w.head)))
-    Object.assign(f, { status: 'accepted', note: `No change (${a.id}): ${a.noChange.evidence}`, at: ctx.now });
+    Object.assign(f, { status: 'accepted', note: `No change (${a.id}): ${a.noChange.evidence}`, at: ctx.now }, a.noChange.rerun && f.source.type === 'ci' && ctx.now >= CI_RERUN_FROM ? { rerun: { id: a.noChange.rerun, head: w.head, at: ctx.now } } : {});
   if (!liveAssignment(w)) {
     const open = w.findings.some(f => f.status === 'open');
     const waived = ctx.now < REVIEW_CAP_FROM && (w.internalReviewWaivers || []).some(x => sameSha(x.head, w.head) && x.prUrl === w.links?.pr);
