@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import http from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openStore, derivedCtx, supportOf, prGateView, skippedIds } from '../core/store.mjs';
+import { openStore, derivedCtx, supportOf, prGateView, skippedIds, featureOn } from '../core/store.mjs';
 import { createApi } from '../core/api.mjs';
 import { createMcp } from '../mcp/server.mjs';
 import { sandboxSeat } from '../core/sandbox-seat.mjs';
@@ -453,11 +453,11 @@ async function githubTick() {
       for (const c of found) apply([{ kind: 'message', payload: { to: lead, work: c.id, about: { contradiction: `${c.kind}/${c.id}` }, text: `[software factory, automated, not Alex] Contradiction on ${c.id} (${c.kind}): ${c.evidence}. Next: ${c.next}.` } }], 'factory (audit)');
     }
     await syncResolvedThreads(store, gh, now, { me: config.githubLogin, prState: u => openPrs.get(u)?.state || null });
-    // Read fresh each tick, so Alex turns these on or off in config.json with no restart (W-639, W-640).
+    // Read fresh each tick, so a dashboard flip or a config.json edit applies with no restart (W-639, W-640, W-885).
     const fresh = (() => { try { return JSON.parse(readFileSync(join(ROOT, 'config.json'), 'utf8')); } catch { return {}; } })();
-    const ptq = fresh.prThreadQuestions?.enabled === true, prState = u => openPrs.get(u)?.state || null;
+    const ptq = featureOn(store.state, fresh, 'prThreadQuestions'), prState = u => openPrs.get(u)?.state || null;
     await syncQuestionThreads(store, gh, now, { me: config.githubLogin, enabled: ptq, prState, log: once });
-    await syncQuestionRoutes(store, { gh, tw: { post: postTaskComment, comments: taskComments } }, now, { me: config.githubLogin, enabled: fresh.decisionRouting?.enabled === true, threadsOn: ptq, prState, log: once });
+    await syncQuestionRoutes(store, { gh, tw: { post: postTaskComment, comments: taskComments } }, now, { me: config.githubLogin, enabled: featureOn(store.state, fresh, 'decisionRouting'), threadsOn: ptq, prState, log: once });
     await alexReviewTick();
   } catch (e) { log(`github: ${e.message}`); }
 }

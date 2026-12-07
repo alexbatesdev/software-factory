@@ -26,6 +26,9 @@ export const emptyState = () => ({ work: {}, questions: {}, threads: {}, taskReq
 // From here a same-work link counts from either side of the relation (W-813); earlier events replay one-way, as recorded.
 const SAME_WORK_BOTH_FROM = '2026-12-04T19:45:00.000Z';
 export const SAFETY_STOP = /\bsafety stop\b/i;
+// W-885: features Alex flips from the dashboard; the logged flip wins over config.json until flipped again.
+export const FEATURE_TOGGLES = ['prThreadQuestions', 'decisionRouting'];
+export const featureOn = (state, cfg, name) => state.toggles?.[name]?.enabled ?? cfg?.[name]?.enabled === true;
 export const supportOf = (state, id, now = SAME_WORK_BOTH_FROM) => supportChain(state, id, new Set(), now).some(w => w.support);
 /** The record and those it was filed from, under or as the same work as, nearest first, stopping at a record marked not support: the one chain support follows. */
 export function supportChain(state, id, seen = new Set(), now = SAME_WORK_BOTH_FROM) {
@@ -153,6 +156,7 @@ export function fold(state, row, { supervisors = [] } = {}) {
   if (MANIFEST_KINDS.includes(kind)) { const t = foldManifest(state, row); state.seq = row.seq; return t; }
   // W-874: the week's support escalation dev, a GitHub login Alex names (dashboard or local-head).
   if (kind === 'escalation_dev') { state.escalationDev = payload.login ? { login: payload.login, at: observed.now, by: observed.by } : null; state.seq = row.seq; return null; }
+  if (kind === 'feature_toggle') { if (FEATURE_TOGGLES.includes(payload.name)) state.toggles = { ...state.toggles, [payload.name]: { enabled: !!payload.enabled, at: observed.now, by: observed.by } }; state.seq = row.seq; return null; }
   if (kind === 'support_pause') { state.supportPause = payload.paused ? { at: observed.now, by: observed.by } : null; state.seq = row.seq; return null; }
   if (kind === 'message' || kind === 'ack_message') { const m = foldMessage(state, row); state.seq = row.seq; return m; }
   if (['ask', 'answer', 'route', 'question_ack', 'question_verify', 'question_close', 'question_amend', 'question_thread', 'question_route', 'question_reply', 'question_supersede'].includes(kind)) {

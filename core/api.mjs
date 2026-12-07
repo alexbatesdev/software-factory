@@ -13,7 +13,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { boardView } from '../views/board.mjs';
 import { reachesAlex } from './derive.mjs';
-import { supportOf, prGateView, supportThreadOf, derivedCtx } from './store.mjs';
+import { supportOf, prGateView, supportThreadOf, derivedCtx, FEATURE_TOGGLES, featureOn } from './store.mjs';
 import { HOTFIX_RULE, checkpointAsk, checkpointOptions, signedOff, BEFORE, unreadComments } from './support.mjs';
 import { priorDecisions } from './decisions.mjs';
 import { decideTaskRequests, STUCK_MS } from './task-requests.mjs';
@@ -272,7 +272,7 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
           awsRequests: Object.values(s.awsRequests || {}).filter(r => ['requested', 'approved', 'failed'].includes(r.status)).map(r => ({ ...r, title: s.work[r.work]?.title || null, support: supportOf(s, r.work) })),
           taskRequests: Object.values(s.taskRequests || {}).filter(t => ['requested', 'approved', 'failed'].includes(t.status)).map(t => ({ ...t, stuck: t.status === 'approved' && Date.parse(now()) - Date.parse(t.approvedAt) > STUCK_MS, waitsOnAlex: t.status === 'requested', support: supportOf(s, t.work) })),
           threads: Object.values(s.threads || {}).filter(t => !['resolved', 'dismissed'].includes(t.status)).map(t => ({ ...t, title: s.work[t.work]?.title || null, support: supportOf(s, t.work) })),
-          drain: Object.fromEntries(o.drain || []), disk, supportPause: s.supportPause || null, escalationDev: s.escalationDev ? { ...s.escalationDev, current: currentDev(s.escalationDev, now()) } : null, megamap: !!config.megamap, cards: boardView(s, { supervisors: Object.keys(config.routing?.supervisors || {}), prApproval: config.prApproval, githubOwner: config.githubOwner, ...o })
+          drain: Object.fromEntries(o.drain || []), disk, supportPause: s.supportPause || null, toggles: Object.fromEntries(FEATURE_TOGGLES.map(n => [n, { enabled: featureOn(s, config, n), ...s.toggles?.[n] && { at: s.toggles[n].at, by: s.toggles[n].by } }])), escalationDev: s.escalationDev ? { ...s.escalationDev, current: currentDev(s.escalationDev, now()) } : null, megamap: !!config.megamap, cards: boardView(s, { supervisors: Object.keys(config.routing?.supervisors || {}), prApproval: config.prApproval, githubOwner: config.githubOwner, ...o })
             .map(c => ({ ...c, map: (p => p ? `/megamap/?project=${encodeURIComponent(p.id)}` : null)(projectFor(config.megamap, s.work[c.id] || {})), prMap: prMapFor(config.megamap, s.work[c.id] || {}) })) });
       }
       if (req.method === 'GET' && url.pathname === '/api/escapes') {
@@ -311,6 +311,14 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
         if (login && !validLogin(login)) return send(res, 400, { error: `"${login}" isn't a GitHub login.` });
         store.append({ kind: 'escalation_dev', payload: { login: login || null } }, { now: now(), by: 'Alex (dashboard)' });
         return send(res, 200, { escalationDev: store.state.escalationDev });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/feature-toggle') {
+        if (req.headers['x-factory'] !== '1') return send(res, 403, { error: 'Missing x-factory header.' });
+        if (readOnly) return send(res, 405, { error: 'This factory does not write.' });
+        const { name, enabled } = await readBody(req);
+        if (!FEATURE_TOGGLES.includes(name)) return send(res, 400, { error: `name is one of ${FEATURE_TOGGLES.join(', ')}.` });
+        store.append({ kind: 'feature_toggle', payload: { name, enabled: !!enabled } }, { now: now(), by: 'Alex (dashboard)' });
+        return send(res, 200, { enabled: featureOn(store.state, config, name) });
       }
       if (req.method === 'POST' && url.pathname === '/api/support-pause') {
         if (req.headers['x-factory'] !== '1') return send(res, 403, { error: 'Missing x-factory header.' });
