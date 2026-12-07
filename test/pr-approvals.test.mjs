@@ -64,7 +64,7 @@ test("a record can't be marked ready into New PRs without its breakdown, and the
   const server = http.createServer(createApi({ store, config: cfg, now: () => T }));
   await new Promise(ok => server.listen(0, '127.0.0.1', ok));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const triage = async args => { const r = await fetch(`${base}/api/actions`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-factory': '1', 'x-seat': 'board lead' }, body: JSON.stringify({ action: 'triage', args: { work: 'W-1', bucket: 'ready', note: 'rule and evidence', ...args } }) }); return [r.status, await r.json()]; };
+  const triage = async args => { const r = await fetch(`${base}/api/actions`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-factory': '1', 'x-seat': 'board lead' }, body: JSON.stringify({ action: 'triage', args: { work: 'W-1', bucket: 'ready', model: 'default', effort: 'default', note: 'rule and evidence', ...args } }) }); return [r.status, await r.json()]; };
   try {
     const [code, body] = await triage({});
     assert.equal(code, 409); assert.match(body.error, /proposal/);
@@ -99,7 +99,7 @@ test("work that carries out Alex's own answer was asked for: no New-PR approval;
     f.store.state.questions['TB-189'] = { status: 'answered', work: 'W-9', title: 'Lock state?' };
     f.store.state.questions['TB-190'] = { status: 'open', work: 'W-9', title: 'Still open' };
     assert.deepEqual((await f.board()).newPrs.map(p => p.id), ['W-2'], 'W-1 carries out TB-176, answered on it');
-    const triage = args => f.post('/api/actions', { action: 'triage', args: { work: 'W-2', bucket: 'ready', note: 'n', ...args } }, 'board lead');
+    const triage = args => f.post('/api/actions', { action: 'triage', args: { work: 'W-2', bucket: 'ready', model: 'default', effort: 'default', note: 'n', ...args } }, 'board lead');
     assert.equal((await triage({ carriesOut: 'TB-190' }))[0], 409, 'only an answered question counts');
     assert.equal((await triage({ carriesOut: 'TB-189' }))[0], 200);
     assert.deepEqual((await f.board()).newPrs.map(p => p.id), [], 'W-2 carries out TB-189');
@@ -109,7 +109,7 @@ test("work that carries out Alex's own answer was asked for: no New-PR approval;
 test("triage support: true marks a support record that didn't come through the Teamwork poller, so it skips New PRs and dispatches (W-353: W-352 ACME)", async () => {
   const f = await serve();
   try {
-    const triage = args => f.post('/api/actions', { action: 'triage', args: { work: 'W-1', bucket: 'ready', note: 'ACME support INVESTIGATE', ...args } }, 'board lead');
+    const triage = args => f.post('/api/actions', { action: 'triage', args: { work: 'W-1', bucket: 'ready', model: 'default', effort: 'default', note: 'ACME support INVESTIGATE', ...args } }, 'board lead');
     assert.equal((await triage({ support: true }))[0], 200);
     assert.equal(f.store.state.work['W-1'].support, true);
     const b = await f.board();
@@ -150,10 +150,10 @@ test("Alex's note on a New PR decision is saved verbatim on the record and reach
 test("a record made from Alex's own request skips New PRs when it carries his words (W-423: W-406, W-422)", async () => {
   const f = await serve();
   try {
-    const [code] = await f.post('/api/actions', { action: 'triage', args: { work: 'W-1', bucket: 'ready', note: 'n', alexAsked: 'Alex, 11-11: "could we make a small task to…"' } }, 'board lead');
+    const [code] = await f.post('/api/actions', { action: 'triage', args: { work: 'W-1', bucket: 'ready', model: 'default', effort: 'default', note: 'n', alexAsked: 'Alex, 11-11: "could we make a small task to…"' } }, 'board lead');
     assert.equal(code, 200);
     assert.ok(!(await f.board()).newPrs.some(p => p.id === 'W-1'));
-    assert.notEqual((await f.post('/api/actions', { action: 'triage', args: { work: 'W-2', bucket: 'ready', note: 'n', alexAsked: '  ' } }, 'board lead'))[0], 200, 'it needs his words');
+    assert.notEqual((await f.post('/api/actions', { action: 'triage', args: { work: 'W-2', bucket: 'ready', model: 'default', effort: 'default', note: 'n', alexAsked: '  ' } }, 'board lead'))[0], 200, 'it needs his words');
   } finally { f.close(); }
 });
 
@@ -201,8 +201,8 @@ test('a record whose source is not a Teamwork task never inherits support from a
   const { id } = store.append({ kind: 'create', payload: { title: 'Build the #8245 restructure per D-14', kind: 'build', links: { source: 'W-697' } } }, ctx);
   assert.ok(!store.state.work[id].support);
   const { commandsFor } = await import('../core/actions.mjs');
-  assert.throws(() => commandsFor('triage', { work: hotfix, bucket: 'ready', note: 'n', support: false }), /quote/);
-  store.appendAll(commandsFor('triage', { work: hotfix, bucket: 'ready', note: 'not support', support: false, quote: 'Alex 12-01 18:16Z: "708 should not be considered a support task"' }), ctx);
+  assert.throws(() => commandsFor('triage', { work: hotfix, bucket: 'ready', model: 'default', effort: 'default', note: 'n', support: false }), /quote/);
+  store.appendAll(commandsFor('triage', { work: hotfix, bucket: 'ready', model: 'default', effort: 'default', note: 'not support', support: false, quote: 'Alex 12-01 18:16Z: "708 should not be considered a support task"' }), ctx);
   assert.equal(store.state.work[hotfix].support, false);
 });
 
@@ -216,6 +216,6 @@ test('a record Alex says is not support stops inheriting it from the support rec
   store.append({ kind: 'event', target: kit, payload: { type: 'discovery', text: 'Rebuild the kit as v3', objective: 'x' } }, c);
   const rebuild = Object.values(store.state.work).find(w => w.proposedFrom === kit).id;
   assert.equal(supportOf(store.state, rebuild), true);
-  store.appendAll(commandsFor('triage', { work: kit, bucket: 'ready', note: 'tooling', support: false, quote: 'the kit rebuild is not support' }), c);
+  store.appendAll(commandsFor('triage', { work: kit, bucket: 'ready', model: 'default', effort: 'default', note: 'tooling', support: false, quote: 'the kit rebuild is not support' }), c);
   assert.deepEqual([supportOf(store.state, 'W-1'), supportOf(store.state, kit), supportOf(store.state, rebuild)], [true, false, false]);
 });

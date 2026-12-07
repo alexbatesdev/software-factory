@@ -37,9 +37,18 @@ test("a record whose model or effort differs from its stream worker's restarts t
   assert.deepEqual(p['W-1'].want, { model: null, effort: null });
   p = plan([w('W-1', { effort: 'high', owner: S2, stream: S2, streamPin: { by: 'Alex' } })]);
   assert.deepEqual([p['W-1'].action, p['W-1'].to], ['retune', S2], 'effort alone suits Codex too');
+  // W-881: a sized record isn't kept off Codex; the Codex worker runs its effort and ignores the Claude model.
+  p = plan([w('W-1', { model: 'opus', effort: 'high', owner: S2, stream: S2, streamPin: { by: 'Alex' } })]);
+  assert.deepEqual([p['W-1'].action, p['W-1'].to, p['W-1'].want], ['retune', S2, { model: null, effort: 'high' }]);
   p = plan([w('W-1', { model: 'opus', owner: S2, stream: S2, streamPin: { by: 'Alex' } })]);
-  assert.equal(p['W-1'].action, null);
-  assert.match(p['W-1'].reason, /model/);
+  assert.equal(p['W-1'].action, 'queue');
+});
+
+test('W-881: a free Codex stream takes a record sized for a Claude model', () => {
+  const p = plan([w('W-1', { model: 'sonnet', effort: 'medium' })], { [S1]: { model: 'opus', effort: 'high' } });
+  const busy = autoDispatchPlan([w('W-0', { phase: 'implementation', owner: S1, stream: S1, assignments: [{ id: 'R1', kind: 'implementation', status: 'started' }] }), w('W-1', { model: 'sonnet', effort: 'medium' })], { ...cfg, running: {}, now: '2026-11-11T18:00:00.000Z', agentFallbackMs: 0 });
+  assert.equal(p['W-1'].to, S1);
+  assert.deepEqual(busy.filter(x => x.id === 'W-1').map(x => x.to), [S2]);
 });
 
 test('a host stream starts a fresh worker per job, so its dispatch carries the flags instead of a restart', () => {

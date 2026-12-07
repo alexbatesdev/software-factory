@@ -166,16 +166,13 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
     // A pin to a host stream is a person's deliberate choice (W-356: Alex put OSUP on the host); the host reaches every repo, a sandbox doesn't.
     const hostPin = w.streamPin && (cfg.supervisors[bound?.to]?.repos || cfg.supervisors[bound?.to]?.branches);
     if (bound && !hostPin && !canTake(w, bound.to, cfg.supervisors)) { wait(`${bound.to} can't work in ${w.repo || DEFAULT_REPO}; re-route it`); return; }
-    // A model is a Claude alias, so a Codex stream can't run one (deep-model, Alex 11-11); effort suits both.
-    const runsModel = l => !(w.model && cfg.supervisors[l]?.agent === 'codex');
-    if (bound && !runsModel(bound.to)) { wait(`${bound.to} runs Codex and can't take model ${w.model}; clear the model or re-route it`); return; }
     if (bound && declined.has(bound.to) && !w.streamPin) { wait(`${bound.to} declined it; re-route or pin it`); return; }
     if (bound && holds.has(bound.to)) { wait(`${bound.to} is busy with ${holds.get(bound.to)}; waits its turn (${bound.why})`); return; }
     // ponytail: ties go to config order, not the stream idle longest; add last-dispatch times if one stream keeps winning ties.
     const here = routeOf(w, labels), mine = STREAM_LOAD.includes(w.phase) ? here : null;
     const cost = l => load[l] // this record's own slot doesn't count against its stream
       - (l === mine ? 1 : 0);
-    const free = labels.filter(l => !holds.has(l) && !declined.has(l) && canTake(w, l, cfg.supervisors) && runsModel(l) && fits(l)).sort((a, b) => cost(a) - cost(b));
+    const free = labels.filter(l => !holds.has(l) && !declined.has(l) && canTake(w, l, cfg.supervisors) && fits(l)).sort((a, b) => cost(a) - cost(b));
     // The agent that fits the job first; after FALLBACK_MS waiting, any free stream, so nothing starves (W-557).
     const wantAgent = bound ? null : preferredAgent(w, job, byId), agentOf = l => cfg.supervisors[l]?.agent || 'claude';
     const since = job?.at || w.triage?.at || w.createdAt, fallback = cfg.agentFallbackMs ?? FALLBACK_MS;
@@ -193,7 +190,8 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
     if (job?.type === 'review' && onPr(w)) reviewing.set(onPr(w), w.id);
     if (job) { out.push({ id: w.id, action: to === w.stream ? 'deliver' : 'route', to, request: `${w.id}/${job.id}`, reason: `its ${job.type} round: ${to} is free${bound ? ` (${bound.why})` : to === w.stream || !w.stream ? '' : `, ${offStream(w.stream)}`}` }); return; }
     // An sbx worker restarts with the record's model and effort before it's dispatched; a host worker is started with them.
-    const want = { model: w.model || null, effort: w.effort || null }, have = { model: null, effort: null, ...cfg.running?.[to] };
+    // A model is a Claude alias: a Codex stream takes the record and runs only its effort (W-881).
+    const want = { model: cfg.supervisors[to]?.agent === 'codex' ? null : w.model || null, effort: w.effort || null }, have = { model: null, effort: null, ...cfg.running?.[to] };
     if (cfg.supervisors[to]?.worker && (want.model !== have.model || want.effort !== have.effort)) {
       out.push({ id: w.id, action: 'retune', to, want, reason: `${cfg.supervisors[to].worker} restarts first with model ${want.model || 'default'}, effort ${want.effort || 'default'}` });
       return;

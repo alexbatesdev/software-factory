@@ -432,7 +432,7 @@ test("a support refusal names the not-support override, and once Alex's word cle
     let [code, body] = await f.act('board lead', 'assign', round);
     assert.equal(code, 409);
     assert.match(body.error, /checkpoint.*triage support: false with his quote \(W-719\)/);
-    [code, body] = await f.act('board lead', 'triage', { work: 'W-2', bucket: 'ready', support: false, quote: '"it should be a normal fix" (Alex, 2026-12-04)', note: 'SO-29 b' });
+    [code, body] = await f.act('board lead', 'triage', { work: 'W-2', bucket: 'ready', model: 'default', effort: 'default', support: false, quote: '"it should be a normal fix" (Alex, 2026-12-04)', note: 'SO-29 b' });
     assert.equal(code, 200, JSON.stringify(body));
     [code, body] = await f.act('board lead', 'assign', round);
     assert.equal(code, 200, JSON.stringify(body));

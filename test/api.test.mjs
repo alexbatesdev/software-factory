@@ -286,7 +286,7 @@ test('a ready triage settles the record\'s own review-by hold, so the record dis
   try {
     await f.act('local-head', 'create', { title: 'Parked' });
     assert.equal((await f.act('board lead', 'triage', { work: 'W-1', bucket: 'intake', note: 'n', reviewBy: '2026-11-01', reviewer: 'board lead', untilMerged: '#5' }))[0], 200);
-    const [code, body] = await f.act('board lead', 'triage', { work: 'W-1', bucket: 'ready', note: 'reviewed: go', support: true });
+    const [code, body] = await f.act('board lead', 'triage', { work: 'W-1', bucket: 'ready', model: 'default', effort: 'default', note: 'reviewed: go', support: true });
     assert.equal(code, 200, JSON.stringify(body));
     assert.deepEqual(f.store.state.work['W-1'].externalDeps.map(d => d.text), ['#5 merges'], 'the review hold goes; a hold with its own release stays');
   } finally { f.close(); }
@@ -575,7 +575,7 @@ test('a record flagged for a design check gets its design note asked for, checke
   const f = await serveWith({ readPr: async url => ({ url, head: 'bbb2222', state: 'OPEN', isDraft: true }) });
   try {
     started(f);
-    assert.equal((await f.act('board lead', 'triage', { work: 'W-1', bucket: 'ready', note: 'end date reaches GraphQL and exports', designCheck: true }))[0], 200);
+    assert.equal((await f.act('board lead', 'triage', { work: 'W-1', bucket: 'ready', model: 'default', effort: 'default', note: 'end date reaches GraphQL and exports', designCheck: true }))[0], 200);
     assert.equal(f.store.state.work['W-1'].designCheck, true);
     const { inboxCommands } = await import('../core/inbox.mjs');
     const rec = { ...f.store.state.work['W-1'], phase: 'queued', requests: [{ id: 'R1', type: 'dispatch', ack: null }] };
@@ -612,9 +612,9 @@ test('the New PRs gate covers every repo but those that commit to main, and tria
   try {
     await f.act('local-head', 'create', { title: 'Spec drift' });
     await f.act('local-head', 'create', { title: 'Tool tweak' });
-    const [code, body] = await f.act('board lead', 'triage', { work: 'W-1', bucket: 'ready', note: 'n', repo: 'project-planning' });
+    const [code, body] = await f.act('board lead', 'triage', { work: 'W-1', bucket: 'ready', model: 'default', effort: 'default', note: 'n', repo: 'project-planning' });
     assert.equal(code, 409); assert.match(body.error, /New PRs/);
-    assert.equal((await f.act('board lead', 'triage', { work: 'W-2', bucket: 'ready', note: 'n', repo: 'teamwork-mini-mcp' }))[0], 200, 'no proposal asked for work that will not open a PR');
+    assert.equal((await f.act('board lead', 'triage', { work: 'W-2', bucket: 'ready', model: 'default', effort: 'default', note: 'n', repo: 'teamwork-mini-mcp' }))[0], 200, 'no proposal asked for work that will not open a PR');
   } finally { f.close(); }
 });
 
@@ -666,5 +666,20 @@ test("a Codex stream can't take an internal review: no ack of a review request a
     const [c2, b2] = await f.act(C, 'assign', { work: 'W-77', assignmentId: 'R27', kind: 'review', status: 'queued', owner: 'sbx: stream-2' });
     assert.equal(c2, 409, JSON.stringify(b2)); assert.match(b2.error, /Claude stream/);
     assert.equal(f.store.state.work['W-77'].requests[0].ack, null, 'the request stays for the queue to route');
+  } finally { f.close(); }
+});
+
+test('W-881: triage sizes a stream-bound record before it is queued; a record a role seat owns needs no sizing', async () => {
+  const f = await serveWith({});
+  try {
+    f.store.appendAll([{ kind: 'create', payload: { title: 'Stream work', alexAsked: 'do it (12-07)' } }, { kind: 'create', payload: { title: 'Factory work', alexAsked: 'do it (12-07)' } },
+      { kind: 'update', target: 'W-2', payload: { owner: 'triage board worker' } }], { now: 'n', by: 'test' });
+    const triage = (work, extra = {}) => f.act('board lead', 'triage', { work, bucket: 'ready', note: 'n', ...extra });
+    const [code, body] = await triage('W-1', { effort: 'medium' });
+    assert.equal(code, 409); assert.match(body.error, /set model\b/); assert.doesNotMatch(body.error, /model and effort/);
+    assert.equal((await triage('W-1', { model: 'sonnet', effort: 'medium' }))[0], 200);
+    assert.deepEqual([f.store.state.work['W-1'].model, f.store.state.work['W-1'].effort], ['sonnet', 'medium']);
+    assert.equal((await triage('W-1'))[0], 200, 'a record already sized keeps its size on a later triage');
+    assert.equal((await triage('W-2'))[0], 200);
   } finally { f.close(); }
 });
