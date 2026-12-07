@@ -317,7 +317,12 @@ export function exitChoice(screen, quit) {
   // W-652: Codex's rate-limit nudge sits over the prompt and swallows the quit; keep the model, and say nothing permanent.
   const k = /Approaching rate limits[\s\S]*?(\d)\.\s*Keep current model\s*$/m.exec(String(screen));
   if (k) return k[1];
-  return quit && String(screen).split('\n').some(l => /^\s*[›❯>]\s*(\S.*)$/.exec(l)?.[1].trim() === quit) ? 'enter' : null;
+  const typed = quit ? String(screen).split('\n').map(l => /^\s*[›❯>]\s*(\S.*)$/.exec(l)?.[1].trim()).filter(Boolean) : [];
+  if (typed.includes(quit)) return 'enter';
+  // A dropped Enter plus a retype leaves "/quitquit" or "/quit/quit" in the box (W-652, 12-07 22:38Z): clear it and type the quit again.
+  if (!quit) return null;
+  const word = quit.replace(/^\//, ''), merged = new RegExp(`^/${word}(/?${word})+$`);
+  return typed.some(t => merged.test(t)) ? 'retype' : null;
 }
 
 /** An agent idle at an empty prompt (Codex shows its placeholder there): a quit typed while it was still booting was dropped (W-652). Pure. */
@@ -336,9 +341,9 @@ async function exitAgent(worker) {
     // Callers exit only between jobs, so the tasks it stops are a finished job's leftovers (Alex, TB-158 a).
     const screen = (await herdr('pane', 'read', worker.ref, '--source', 'visible').catch(() => ({ stdout: '' }))).stdout;
     const key = exitChoice(screen, quit);
-    if (key) await herdr('pane', 'send-keys', worker.ref, key);
-    // A dialog, or a still-booting agent, ate the quit, so it is typed again once the prompt is back.
-    if ((key && /Approaching rate limits/.test(screen)) || (!key && i % 4 === 3 && idlePrompt(screen))) { await pause(1000); await herdr('pane', 'send-text', worker.ref, quit); await pause(500); await herdr('pane', 'send-keys', worker.ref, 'enter'); }
+    if (key && key !== 'retype') await herdr('pane', 'send-keys', worker.ref, key);
+    // A dialog, a still-booting agent or a merged retype ate the quit, so the box is cleared and the quit typed again.
+    if (key === 'retype' || (key && /Approaching rate limits/.test(screen)) || (!key && i % 4 === 3 && idlePrompt(screen))) { await pause(1000); await herdr('pane', 'send-keys', worker.ref, 'ctrl+u'); await herdr('pane', 'send-text', worker.ref, quit); await pause(500); await herdr('pane', 'send-keys', worker.ref, 'enter'); }
   }
   if (await atShell(worker)) return true;
   lastScreen = (await herdr('pane', 'read', worker.ref, '--source', 'visible').catch(() => ({ stdout: '' }))).stdout;

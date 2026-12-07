@@ -421,3 +421,13 @@ test('a job parked waiting on a fresh session restarts the idle worker at once a
   assert.deepEqual(run(Date.parse('2026-12-04T23:46:30.000Z')), [], 'a session begun after the park is already fresh: no second restart');
   assert.deepEqual(run(Date.parse('2026-12-04T23:08:00.000Z'), 'working'), [], 'never while its agent is working');
 });
+
+test("a retype that merged with an unsent quit (\"/quitquit\") is cleared and typed again, not left in the box (W-652, sbx: stream-2 12-07 22:38Z)", async () => {
+  const { exitChoice } = await import('../hosts/sbx.mjs');
+  assert.equal(exitChoice('• Started.\n\n› /quit/quit\n\n  GPT-6-Sol medium\n', '/quit'), 'retype');
+  assert.equal(exitChoice('› /quitquit\n', '/quit'), 'retype', 'the form seen on 12-07');
+  assert.equal(exitChoice('› /quit/quit/quit\n', '/quit'), 'retype');
+  assert.equal(exitChoice('› /quit\n', '/quit'), 'enter', 'one quit is still just submitted');
+  assert.equal(exitChoice('› /quit the old job\n', '/quit'), null, 'other text is left alone');
+  assert.equal(exitChoice('› /exit/exit\n', '/exit'), 'retype', 'Claude too');
+});

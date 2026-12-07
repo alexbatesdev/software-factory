@@ -162,16 +162,18 @@ export async function stopSeat(seat, pane, herdr, argv = null) {
   // An agent seat quits with the agent actually running there, which differs from its kind mid-switch (W-557).
   const was = isAgent(seat) ? agentIn(argv ?? await argvOf(herdr, pane)) || seat.kind : null;
   const down = a => isAgent(seat) ? !agentIn(a) : !running(seat, a);
+  const quit = QUIT[was || seat.agent || seat.kind] || QUIT.claude;
   if (seat.kind === 'shell') await herdr('pane', 'send-keys', pane, 'ctrl+c');
-  else { await herdr('pane', 'send-keys', pane, 'esc'); await pause(1000); await herdr('pane', 'send-text', pane, QUIT[was || seat.agent || seat.kind] || QUIT.claude); await herdr('pane', 'send-keys', pane, 'enter'); }
+  else { await herdr('pane', 'send-keys', pane, 'esc'); await pause(1000); await herdr('pane', 'send-text', pane, quit); await pause(500); await herdr('pane', 'send-keys', pane, 'enter'); }
   for (let i = 0; i < 30; i++) {
     await pause(1000);
     if (down(await argvOf(herdr, pane))) return true;
-    // Claude's "Background work is running" dialog: Exit and stop tasks (Alex, 11-06).
-    if ((was || seat.kind) !== 'claude') continue;
+    if (seat.kind === 'shell') continue;
+    // Claude's "Background work is running" dialog (Alex, 11-06), or Codex's dropped Enter (W-652, 12-04).
     const screen = await promisify(execFile)('herdr', ['pane', 'read', pane, '--source', 'visible'], { timeout: 5000 }).then(r => r.stdout, () => '');
-    const key = exitChoice(screen);
-    if (key) await herdr('pane', 'send-keys', pane, key);
+    const key = exitChoice(screen, quit);
+    if (key === 'retype') { await herdr('pane', 'send-keys', pane, 'ctrl+u'); await herdr('pane', 'send-text', pane, quit); await pause(500); await herdr('pane', 'send-keys', pane, 'enter'); }
+    else if (key) await herdr('pane', 'send-keys', pane, key);
   }
   return false;
 }
