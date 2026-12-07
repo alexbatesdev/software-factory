@@ -2,6 +2,7 @@ import { projectFor, prMapFor } from '../hosts/megamap.mjs';
 // The factory's HTTP API: every write is a board action, checked against the caller's role, appended atomically.
 // The caller's seat comes from the x-seat header, which the MCP server fills from its pane. ponytail: trusted because
 // only local processes reach 127.0.0.1; a cloud deployment needs factory-issued seat tokens instead.
+import { casesEnabled, caseOf, devLog, projectLog } from './cases.mjs';
 import { refusal, isTrustedReviewSeat, ROLES, onAlexWord } from './capabilities.mjs';
 import { pathsIn } from './duplicates.mjs';
 import { sentryTracked } from './scout.mjs';
@@ -258,6 +259,13 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
       if (req.method === 'GET' && url.pathname === '/api/escapes') {
         const items = Object.values(store.state.work).flatMap(escapes), count = k => items.reduce((m, e) => ({ ...m, [e[k]]: (m[e[k]] || 0) + 1 }), {});
         return send(res, 200, { total: items.length, byReview: count('review'), byPr: count('pr'), items });
+      }
+      const cs = req.method === 'GET' && casesEnabled(config) && /^\/api\/(case|devlog)\/(W-\d+)$|^\/api\/devlog\/project\/([\w.-]+)$/.exec(url.pathname);
+      if (cs) {
+        const out = cs[3] ? projectLog(store.state, cs[3]) : cs[1] === 'case' ? caseOf(store.state, cs[2]) : devLog(store.state, cs[2]);
+        if (!out) return send(res, 404, { error: `Nothing recorded for ${cs[2] || cs[3]}.` });
+        if (typeof out !== 'string') return send(res, 200, out);
+        res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8' }); return res.end(out);
       }
       if (req.method === 'GET' && url.pathname === '/api/tools') return send(res, 200, toolsFor(roleOf(config, seat)));
       if (req.method === 'GET' && url.pathname === '/api/whoami') return send(res, 200, { ip: req.socket.remoteAddress, headers: req.headers });

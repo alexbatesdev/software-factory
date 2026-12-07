@@ -32,7 +32,9 @@ export function manifestsDue(state) {
  */
 export async function captureManifests(store, io) {
   for (const { w, a, attempt, key } of manifestsDue(store.state)) {
-    const briefPath = a.brief || (parseLink(a.evidence).from === 'host' ? parseLink(a.evidence).path : null);
+    const link = parseLink(a.evidence);
+    // Supervisors sit in ~/Code, so their briefs are often named relative to it ("plans/w1-r1-brief.md").
+    const briefPath = a.brief || (link.from === 'host' ? link.path : /^plans\//.test(link.path || '') ? `~/Code/${link.path}` : null);
     const files = { ...(briefPath ? { brief: briefPath.replace(/^~\//, `${io.home}/`) } : {}), ...io.instructions };
     const instructions = [];
     for (const [name, path] of Object.entries(files)) {

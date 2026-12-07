@@ -46,6 +46,15 @@ test('a started run gets one manifest: identity, code, config, harness, and each
   assert.deepEqual([by['internal review (codex)'].sha256, by['internal review (codex)'].unavailable], [null, 'ENOENT /h/missing.md']);
 });
 
+test('a brief named relative to ~/Code in the evidence (the supervisor\'s cwd) is kept, not mistaken for a sandbox file', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'spamton-mf-'));
+  const store = started();
+  store.state.work['W-1'].assignments[0].evidence = 'Fixes F-1. Brief plans/w1-r1-brief.md.';
+  await captureManifests(store, io(root));
+  const [m] = Object.values(store.state.manifests);
+  assert.equal(m.instructions.find(i => i.name === 'brief').sha256, sha('brief text'));
+});
+
 test('a run started before manifests existed is left alone', async () => {
   const store = started('2026-11-12T00:00:00.000Z');
   assert.ok('2026-11-12T00:00:00.000Z' < MANIFEST_FROM);
