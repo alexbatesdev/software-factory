@@ -45,7 +45,7 @@
       "circleci": ["list_runs", "list_run_workflows", "list_workflow_jobs", "list_job_tests", "get_job", "get_job_logs"],
       "sentry": []
     },
-    "servers": { "circleci": { "url": "https://mcp.circleci.com/v1/mcp", "loggedIn": false, "_doc": "Codex: Alex runs codex -c mcp_servers.circleci.url=\"https://mcp.circleci.com/v1/mcp\" mcp login circleci, then sets loggedIn true" }, "sentry": { "url": "https://mcp.sentry.dev/mcp" } }
+    "servers": { "circleci": { "url": "https://mcp.circleci.com/v1/mcp", "loggedIn": true, "_doc": "Codex: Alex runs codex -c mcp_servers.circleci.url=\"https://mcp.circleci.com/v1/mcp\" mcp login circleci, then sets loggedIn true" }, "sentry": { "url": "https://mcp.sentry.dev/mcp" } }
   },
   "poll": {
     "githubMs": 300000,
