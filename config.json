@@ -24,7 +24,9 @@
           "built-customer-implementations": "~/Code/repos/built-customer-implementations",
         "project-planning": "~/Code/repos/project-planning"
         },
-        "branches": "alex/(mutation-tester|test-quality/mutation-gaps)"
+        "branches": "alex/(mutation-tester|test-quality/mutation-gaps)",
+        "supervisorKind": "codex",
+        "_supervisorKind": "Alex 12-07 (W-891): supervisor on Codex; host workers stay Claude."
       }
     },
     "renamed": {
@@ -177,7 +179,8 @@
       },
       {
         "label": "factory lead",
-        "kind": "claude",
+        "kind": "codex",
+        "_kind": "Alex 12-07 (W-891): most agents on Codex; only local-head and factory-developer stay on Claude.",
         "role": "factory-lead",
         "workspace": "Services",
         "tab": "Factory"
