@@ -39,6 +39,9 @@ export function planRecycles({ units, health = {}, works, threshold = 0.75, hard
       const mine = Object.values(works).filter(r => r.stream === to);
       const last = Math.max(0, ...mine.flatMap(r => [...(r.assignments || []).flatMap(a => timesEntered(a, 'done').map(Date.parse)),
         ...(r.updates || []).filter(x => [to, u.worker.label].includes(x.by)).map(x => Date.parse(x.at))]));
+      // W-879: a session older than the stream's last finished job takes no new job, so the next one never waits on an idle timer.
+      const lastDone = Math.max(0, ...mine.flatMap(r => (r.assignments || []).flatMap(a => timesEntered(a, 'done').map(Date.parse))));
+      if (restartStale && sessions[u.id] && sessions[u.id] < lastDone && !streamBusy(works, to)) drain.set(to, `${u.worker.label} finished its last job in this session: a fresh session first`);
       if (restartStale && sessions[u.id] && sessions[u.id] < last && now - last >= QUIET_MS && !streamBusy(works, to) && ['idle', 'done'].includes(u.worker.status))
         due.push({ unit: u.id, to, worker: u.worker, restart: true });
       continue;

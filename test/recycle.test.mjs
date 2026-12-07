@@ -165,6 +165,19 @@ test('a worker whose session finished a job restarts fresh at the boundary, afte
   assert.deepEqual(planRecycles({ ...base, works: fresh, sessions: { u: t - 3600000 } }).due, [], 'not while the supervisor may be briefing');
 });
 
+test("a worker whose session finished a job takes no new job until it restarts fresh, with no idle timer between (W-879)", () => {
+  const t = Date.parse('2026-12-07T23:00:00Z'), iso = ms => new Date(ms).toISOString();
+  const works = { 'W-1': { id: 'W-1', stream: S, updates: [{ at: iso(t - 30000), by: S }], assignments: [{ id: 'R1', kind: 'implementation', status: 'done', history: [{ status: 'started', at: iso(t - 30000) }] }] },
+    'W-2': { id: 'W-2', title: 'next', phase: 'ready', priority: 3, stream: null, owner: null, assignments: [], requests: [], links: {}, openDeps: [], externalDeps: [] } };
+  const base = { units: [unit('idle')], health: {}, works, supervisors: [S], now: t, restartStale: true };
+  const stale = planRecycles({ ...base, sessions: { u: t - 3600000 } });
+  assert.match(stale.drain.get(S), /fresh session first/, '30 s after the job, before any quiet spell');
+  assert.equal(planRecycles({ ...base, sessions: { u: t - 10000 } }).drain.size, 0, 'a session started after the job is fresh');
+  assert.equal(planRecycles({ ...base, restartStale: false, sessions: { u: t - 3600000 } }).drain.size, 0, 'off with restartStale');
+  const supOnly = { 'W-1': { ...works['W-1'], assignments: [] } };
+  assert.equal(planRecycles({ ...base, works: supOnly, sessions: { u: t - 3600000 } }).drain.size, 0, 'a supervisor note alone is not a finished job');
+});
+
 test("a worker's health reading carries its disk use and when its agent session started", async () => {
   const { parseHealth } = await import('../hosts/sbx.mjs');
   const out = 'Filesystem 1024-blocks Used Available Capacity Mounted on\noverlay 20466256 7206360 12194936 38% /\n--\n  85676\n';
