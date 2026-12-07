@@ -34,7 +34,7 @@ import { runBrakeman, AUDIT_CHECK } from '../sources/audit.mjs';
 import { buildProjects, planBranches, planningMergeWaits, inferRoots, projectNote, projectRoots, resolveSpec, specFollowUps, specView, triageCreates, taskOf } from '../core/projects.mjs';
 import { threadSnapshot, threadNews, backportCreate, hotfixStamp } from '../core/support.mjs';
 import { list as readFleet, herdrRaw } from '../fleet/herdr.mjs';
-import { seatsOf, planSeatRestarts, stopSeat, startSeat, seatRenames } from '../fleet/factory.mjs';
+import { seatsOf, planSeatRestarts, stopSeat, startSeat, seatUp, seatRenames } from '../fleet/factory.mjs';
 import { toolsFor } from '../mcp/server.mjs';
 import { roleOf } from '../core/api.mjs';
 import { LEAD_ROLE, DEVELOPER_ROLE } from '../core/capabilities.mjs';
@@ -830,18 +830,20 @@ const restartedOn = (() => { try { return JSON.parse(readFileSync(RESTARTED, 'ut
 const SEAT_TOOLS = join(dirname(DB), 'seat-tools.json');
 const toolsDone = (() => { try { return JSON.parse(readFileSync(SEAT_TOOLS, 'utf8')); } catch { return {}; } })();
 const toolsOf = seat => toolsFor(roleOf(config, seat.label)).map(t => t.name).sort().join(',');
+const seatFailedAt = {};
 async function seatRestartTick() {
   if (!fleet) return;
   const agents = [...fleet.others, ...fleet.units.flatMap(u => [u.supervisor, u.worker].filter(Boolean))];
-  for (const { seat, pane } of planSeatRestarts(seatsOf(config), agents, store.state, { now: now(), ...config.seatRecycle, done: restartedOn, toolsOf, toolsDone })) {
+  for (const { seat, pane } of planSeatRestarts(seatsOf(config), agents, store.state, { now: now(), ...config.seatRecycle, done: restartedOn, toolsOf, toolsDone, failedAt: seatFailedAt })) {
     const a = agents.find(x => x.label === seat.label);
     const why = a?.agent && a.agent !== seat.kind ? `switching from ${a.agent} to ${seat.kind}` : toolsDone[seat.label] !== toolsOf(seat) ? 'its factory tools changed' : 'daily fresh start';
-    restartedOn[seat.label] = now().slice(0, 10); toolsDone[seat.label] = toolsOf(seat);
-    writeFileSync(RESTARTED, JSON.stringify(restartedOn)); writeFileSync(SEAT_TOOLS, JSON.stringify(toolsDone));
     if (DRY) { once(`dry run: would restart ${seat.label}`); continue; }
     const stopped = await stopSeat(seat, pane, herdrRaw).catch(e => { log(`seat restart ${seat.label}: ${e.message}`); return false; });
-    const started = stopped && await startSeat(seat, pane, herdrRaw).then(() => true, e => { log(`seat restart ${seat.label}: start failed: ${e.message}`); return false; });
-    log(`seat restart ${seat.label} (${why}): ${started ? 'fresh session' : stopped ? 'STOPPED, NOT STARTED: run factory.mjs up' : 'did not exit; left running'}`);
+    const started = stopped && await startSeat(seat, pane, herdrRaw).then(() => seatUp(seat, pane, herdrRaw), e => { log(`seat restart ${seat.label}: start failed: ${e.message}`); return false; });
+    // Recorded done only once the fresh agent is verified up; a failure retries after seatFailedAt's rest (W-879).
+    if (started) { restartedOn[seat.label] = now().slice(0, 10); toolsDone[seat.label] = toolsOf(seat); delete seatFailedAt[seat.label]; writeFileSync(RESTARTED, JSON.stringify(restartedOn)); writeFileSync(SEAT_TOOLS, JSON.stringify(toolsDone)); }
+    else seatFailedAt[seat.label] = now();
+    log(`seat restart ${seat.label} (${why}): ${started ? 'fresh session, verified up' : stopped ? 'STOPPED, NOT STARTED: run factory.mjs up; retried in 30 min' : 'did not exit; left running; retried in 30 min'}`);
     // W-791: a fresh supervisor forgets what its last session acked; tell it what's still its to start.
     const open = started && supervisors.includes(seat.label) ? openRounds(store.state.work, seat.label) : [];
     if (open.length) apply([{ kind: 'message', payload: { to: seat.label, about: { freshRounds: `${seat.label}/${now()}` }, text: `[software factory] You restarted fresh (${why}). These rounds on your stream are not started: ${open.join('; ')}. Read each record, ack what is unacked, and start them in queue order.` } }], 'factory');

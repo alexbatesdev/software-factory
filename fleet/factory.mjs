@@ -115,14 +115,16 @@ export async function slotFor(seat, herdr, cwd = seat.cwd) {
  * @param agents [{label, ref, status}] from the fleet read @param state {messages, work}
  * @param opts {now, hourUtc, enabled, done: {label: 'YYYY-MM-DD' last restarted}} @returns [{seat, pane}]
  */
-export function planSeatRestarts(seats, agents, state, { now, hourUtc = 10, enabled = false, done = {}, toolsOf = null, toolsDone = {} }) {
-  const day = String(now).slice(0, 10), daily = new Date(now).getUTCHours() === hourUtc;
+export function planSeatRestarts(seats, agents, state, { now, hourUtc = 10, enabled = false, done = {}, toolsOf = null, toolsDone = {}, failedAt = {}, retryMs = 1800000 }) {
+  // From the quiet hour on, so a seat busy through it restarts at its first idle gap that day (W-879).
+  const day = String(now).slice(0, 10), daily = new Date(now).getUTCHours() >= hourUtc;
   if (!enabled) return [];
+  const resting = s => failedAt[s.label] && Date.parse(now) - Date.parse(failedAt[s.label]) < retryMs;
   // A seat whose role's board tools changed since it started (W-431) restarts at its next gap, whatever the hour.
   // So does a seat whose pane runs the other agent (W-557: switched in config).
   const switched = s => { const a = agents.find(x => x.label === s.label); return !!a?.agent && a.agent !== s.kind; };
   const due = s => (daily && done[s.label] !== day) || (!!toolsOf && toolsDone[s.label] !== toolsOf(s)) || switched(s);
-  return seats.filter(s => isAgent(s) && !s.resume && !s.stays && due(s)).flatMap(seat => {
+  return seats.filter(s => isAgent(s) && !s.resume && !s.stays && due(s) && !resting(s)).flatMap(seat => {
     const a = agents.find(x => x.label === seat.label);
     if (!a || !['idle', 'done'].includes(a.status)) return [];
     if (Object.values(state.messages).some(m => m.to === seat.label && !m.ackedAt)) return [];
@@ -155,6 +157,12 @@ export async function startSeat(seat, pane, herdr) {
     if (isAgent(seat) && agentIn(await argvOf(herdr, pane)) === seat.kind) return { startedDespite: e.message };
     throw e;
   }
+}
+
+/** Whether a just-started seat still runs its agent 20 s on: running isn't started, an agent can die at boot (W-879). */
+export async function seatUp(seat, pane, herdr, wait = 20000) {
+  await pause(wait);
+  return agentIn(await argvOf(herdr, pane)) === seat.kind;
 }
 
 /** Stop a seat's process, keeping its pane; true once it is down within 30 s. */

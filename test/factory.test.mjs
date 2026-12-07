@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { seatsOf, planFactory, planStop, slotFor, planSeatRestarts, resumedSession, agentSettingIn } from '../fleet/factory.mjs';
@@ -109,7 +110,10 @@ test('once a day at the quiet hour, idle Claude seats with nothing waiting resta
   const state = { messages: {}, work: {} };
   const at = (now, extra = {}) => planSeatRestarts(seats, agents, extra.state || state, { now, hourUtc: 10, enabled: true, ...extra }).map(r => [r.seat.label, r.pane]);
   assert.deepEqual(at('2026-11-10T10:05:00.000Z'), [['lead', 'p-lead'], ['router2', 'p-router2'], ['sup: s1', 'p-sup: s1']]);
-  assert.deepEqual(at('2026-11-10T11:05:00.000Z'), [], 'only in the quiet hour');
+  assert.deepEqual(at('2026-11-10T09:05:00.000Z'), [], 'not before the quiet hour');
+  assert.deepEqual(at('2026-11-10T15:05:00.000Z').map(([l]) => l), ['lead', 'router2', 'sup: s1'], 'a seat that missed the hour catches up at its next idle gap that day (W-879)');
+  assert.deepEqual(at('2026-11-10T10:40:00.000Z', { failedAt: { lead: '2026-11-10T10:20:00.000Z' } }).map(([l]) => l), ['router2', 'sup: s1'], 'a failed restart rests 30 min');
+  assert.deepEqual(at('2026-11-10T10:51:00.000Z', { failedAt: { lead: '2026-11-10T10:20:00.000Z' } }).map(([l]) => l), ['lead', 'router2', 'sup: s1'], 'then is retried (W-879)');
   assert.deepEqual(at('2026-11-10T10:05:00.000Z', { enabled: false }), []);
   assert.deepEqual(at('2026-11-10T10:30:00.000Z', { done: { lead: '2026-11-10', router2: '2026-11-09' } }).map(([l]) => l), ['router2', 'sup: s1'], 'once per seat per day');
   const busy = { messages: { 'M-1': { to: 'router2', ackedAt: null }, 'M-2': { to: 'lead', ackedAt: 'x' } },
@@ -138,7 +142,7 @@ test("a seat whose role's board tools changed restarts at its next idle gap, out
   const agents = [{ label: 'board lead', ref: 'p1', status: 'idle' }, { label: 'sup: s1', ref: 'p2', status: 'idle' }, { label: 'local-head', ref: 'p3', status: 'idle' }];
   const state = { messages: {}, work: { 'W-1': { id: 'W-1', stream: 'sup: s1', assignments: [{ id: 'R1', status: 'started' }] } } };
   const toolsOf = s => ({ 'factory-lead': 'a', 'stream-supervisor': 'b2' })[s.role] || 'x';
-  const plan = (st, toolsDone) => planSeatRestarts(seats, agents, st, { now: '2026-11-11T23:00:00.000Z', hourUtc: 10, enabled: true, toolsOf, toolsDone }).map(r => r.seat.label);
+  const plan = (st, toolsDone) => planSeatRestarts(seats, agents, st, { now: '2026-11-11T23:00:00.000Z', hourUtc: 10, enabled: true, toolsOf, toolsDone, done: { 'board lead': '2026-11-11', 'sup: s1': '2026-11-11' } }).map(r => r.seat.label);
   assert.deepEqual(plan(state, { 'board lead': 'a', 'sup: s1': 'b1' }), [], 'the supervisor is mid-job, so it waits');
   assert.deepEqual(plan({ ...state, work: {} }, { 'board lead': 'a', 'sup: s1': 'b1' }), ['sup: s1'], 'free: restarts for its new tools');
   assert.deepEqual(plan({ ...state, work: {} }, { 'board lead': 'a', 'sup: s1': 'b2' }), [], 'once');
@@ -190,9 +194,9 @@ test('a seat switched to Codex while Claude still runs in its pane is reported, 
 test('the seat restart switches a seat to its configured agent at its next gap (W-557)', () => {
   const seats = [{ label: 'router', kind: 'codex', role: 'questions-router' }];
   const agents = [{ label: 'router', status: 'idle', ref: 'p1', agent: 'claude' }];
-  const at = agentsNow => planSeatRestarts(seats, agentsNow, { messages: {}, work: {} }, { now: '2026-11-18T19:00:00.000Z', hourUtc: 10, enabled: true, done: {} }).map(r => r.seat.label);
+  const at = agentsNow => planSeatRestarts(seats, agentsNow, { messages: {}, work: {} }, { now: '2026-11-18T19:00:00.000Z', hourUtc: 10, enabled: true, done: { router: '2026-11-18' } }).map(r => r.seat.label);
   assert.deepEqual(at(agents), ['router']);
-  assert.deepEqual(at([{ ...agents[0], agent: 'codex' }]), [], 'already on Codex: nothing to do outside the daily hour');
+  assert.deepEqual(at([{ ...agents[0], agent: 'codex' }]), [], 'already on Codex and restarted today: nothing to do');
 });
 
 test('a fresh Codex seat starts with its role, and a stop quits the agent actually running (W-557)', async () => {
@@ -249,4 +253,13 @@ test('a resumed Claude seat whose session recorded its role is running in role; 
   assert.equal(head('local-head'), 'none');
   assert.equal(head('stream-supervisor'), 'report-role');
   assert.equal(head(null), 'report-role');
+});
+
+test('a restarted seat counts as up only while its agent still runs after boot (W-879: the success date was written before the restart)', async () => {
+  const { seatUp } = await import('../fleet/factory.mjs');
+  const herdr = argv => async () => ({ process_info: { foreground_processes: [{ argv }] } });
+  assert.equal(await seatUp({ kind: 'codex' }, 'p', herdr(['codex', 'resume']), 0), true);
+  assert.equal(await seatUp({ kind: 'codex' }, 'p', herdr(['-zsh']), 0), false, 'back at the shell: the agent died at boot');
+  assert.equal(await seatUp({ kind: 'claude' }, 'p', herdr(['codex']), 0), false, 'the wrong agent');
+  assert.match(readFileSync(new URL('../bin/live.mjs', import.meta.url), 'utf8'), /if \(started\) \{ restartedOn\[seat\.label\]/, 'the date is written only on a verified start');
 });
