@@ -277,7 +277,9 @@
   "seatRecycle": {
     "_doc": "Restart idle Claude seats (not stays) fresh once a day in this UTC hour; sbx workers use recycle instead.",
     "hourUtc": 10,
-    "enabled": true
+    "enabled": true,
+    "contextTokens": { "stream-supervisor": 100000 },
+    "_contextTokens": "W-879 (Alex 12-07, 100k supervisor trial): a seat whose last request's context passed its role's limit restarts at its next safe gap (idle, nothing unacked, stream not busy), once per session. Stays and resume seats are never restarted by it."
   },
   "recycle": {
     "enabled": true,

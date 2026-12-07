@@ -117,7 +117,7 @@ export async function slotFor(seat, herdr, cwd = seat.cwd) {
  * @param agents [{label, ref, status}] from the fleet read @param state {messages, work}
  * @param opts {now, hourUtc, enabled, done: {label: 'YYYY-MM-DD' last restarted}} @returns [{seat, pane}]
  */
-export function planSeatRestarts(seats, agents, state, { now, hourUtc = 10, enabled = false, done = {}, toolsOf = null, toolsDone = {}, failedAt = {}, retryMs = 1800000 }) {
+export function planSeatRestarts(seats, agents, state, { now, hourUtc = 10, enabled = false, done = {}, toolsOf = null, toolsDone = {}, failedAt = {}, retryMs = 1800000, context = {}, contextTokens = {}, contextDone = {} }) {
   // From the quiet hour on, so a seat busy through it restarts at its first idle gap that day (W-879).
   const day = String(now).slice(0, 10), daily = new Date(now).getUTCHours() >= hourUtc;
   if (!enabled) return [];
@@ -125,7 +125,9 @@ export function planSeatRestarts(seats, agents, state, { now, hourUtc = 10, enab
   // A seat whose role's board tools changed since it started (W-431) restarts at its next gap, whatever the hour.
   // So does a seat whose pane runs the other agent (W-557: switched in config).
   const switched = s => { const a = agents.find(x => x.label === s.label); return !!a?.agent && a.agent !== s.kind; };
-  const due = s => (daily && done[s.label] !== day) || (!!toolsOf && toolsDone[s.label] !== toolsOf(s)) || switched(s);
+  const due = s => (daily && done[s.label] !== day) || (!!toolsOf && toolsDone[s.label] !== toolsOf(s)) || switched(s) || overContext(s);
+  // W-879: a seat whose context passed its role's limit rolls over at its next safe gap, once per session.
+  const overContext = s => { const c = context[s.label], lim = contextTokens[s.role]; return !!(lim && c?.tokens >= lim && contextDone[s.label] !== c.sid); };
   // A restart that left its pane at the shell (W-879): the fleet no longer lists the seat, so start it again, start only.
   const down = seats.filter(s => failedAt[s.label]?.pane && !resting(s) && !agents.some(a => a.label === s.label && a.agent)).map(seat => ({ seat, pane: failedAt[seat.label].pane, startOnly: true }));
   return [...down, ...seats.filter(s => isAgent(s) && !s.resume && !s.stays && due(s) && !resting(s)).flatMap(seat => {

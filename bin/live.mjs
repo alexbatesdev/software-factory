@@ -47,6 +47,7 @@ import { autoReadyTick } from '../effects/pr-ready.mjs';
 import { planRecycles, toollessWorkers, releaseFinished, blockKey, diskNote, hungWorkers, execDetail } from '../core/recycle.mjs';
 import { retainArtifacts, unretainedStreams, storeBytes, looksSecret } from '../core/artifacts.mjs';
 import { readReport, readUsage } from '../hosts/sbx.mjs';
+import { contextTokens } from '../fleet/context.mjs';
 import { readFile } from 'node:fs/promises';
 import { backup, backupPlan, verifyBackup } from './backup.mjs';
 import { createRuntimeLog } from '../core/runtime-log.mjs';
@@ -830,18 +831,24 @@ const restartedOn = (() => { try { return JSON.parse(readFileSync(RESTARTED, 'ut
 const SEAT_TOOLS = join(dirname(DB), 'seat-tools.json');
 const toolsDone = (() => { try { return JSON.parse(readFileSync(SEAT_TOOLS, 'utf8')); } catch { return {}; } })();
 const toolsOf = seat => toolsFor(roleOf(config, seat.label)).map(t => t.name).sort().join(',');
-const seatFailedAt = {};
+const seatFailedAt = {}, contextDone = {};
+// W-879: context size for seats whose role has a limit (config seatRecycle.contextTokens); read from each session log's tail.
+const seatContext = agents => Object.fromEntries(seatsOf(config).filter(s => config.seatRecycle?.contextTokens?.[s.role]).flatMap(s => {
+  const a = agents.find(x => x.label === s.label), tokens = a?.session && a.agent ? (() => { try { return contextTokens(a.agent, a.session); } catch { return null; } })() : null;
+  return tokens ? [[s.label, { sid: a.session, tokens }]] : [];
+}));
 async function seatRestartTick() {
   if (!fleet) return;
   const agents = [...fleet.others, ...fleet.units.flatMap(u => [u.supervisor, u.worker].filter(Boolean))];
-  for (const { seat, pane, startOnly } of planSeatRestarts(seatsOf(config), agents, store.state, { now: now(), ...config.seatRecycle, done: restartedOn, toolsOf, toolsDone, failedAt: seatFailedAt })) {
+  for (const { seat, pane, startOnly } of planSeatRestarts(seatsOf(config), agents, store.state, { now: now(), ...config.seatRecycle, done: restartedOn, toolsOf, toolsDone, failedAt: seatFailedAt, context: seatContext(agents), contextDone })) {
     const a = agents.find(x => x.label === seat.label);
-    const why = startOnly ? 'its last restart left it at the shell' : a?.agent && a.agent !== seat.kind ? `switching from ${a.agent} to ${seat.kind}` : toolsDone[seat.label] !== toolsOf(seat) ? 'its factory tools changed' : 'daily fresh start';
+    const ctx = seatContext(agents)[seat.label], over = ctx && config.seatRecycle?.contextTokens?.[seat.role] <= ctx.tokens && contextDone[seat.label] !== ctx.sid;
+    const why = startOnly ? 'its last restart left it at the shell' : over ? `its context reached ${Math.round(ctx.tokens / 1000)}k` : a?.agent && a.agent !== seat.kind ? `switching from ${a.agent} to ${seat.kind}` : toolsDone[seat.label] !== toolsOf(seat) ? 'its factory tools changed' : 'daily fresh start';
     if (DRY) { once(`dry run: would restart ${seat.label}`); continue; }
     const stopped = startOnly || await stopSeat(seat, pane, herdrRaw).catch(e => { log(`seat restart ${seat.label}: ${e.message}`); return false; });
     const started = stopped && await startSeat(seat, pane, herdrRaw).then(() => seatUp(seat, pane, herdrRaw), e => { log(`seat restart ${seat.label}: start failed: ${e.message}`); return false; });
     // Recorded done only once the fresh agent is verified up; a failure retries after seatFailedAt's rest (W-879).
-    if (started) { restartedOn[seat.label] = now().slice(0, 10); toolsDone[seat.label] = toolsOf(seat); delete seatFailedAt[seat.label]; writeFileSync(RESTARTED, JSON.stringify(restartedOn)); writeFileSync(SEAT_TOOLS, JSON.stringify(toolsDone)); }
+    if (started) { restartedOn[seat.label] = now().slice(0, 10); toolsDone[seat.label] = toolsOf(seat); delete seatFailedAt[seat.label]; if (ctx) contextDone[seat.label] = ctx.sid; writeFileSync(RESTARTED, JSON.stringify(restartedOn)); writeFileSync(SEAT_TOOLS, JSON.stringify(toolsDone)); }
     else seatFailedAt[seat.label] = { at: now(), pane: stopped ? pane : null };
     log(`seat restart ${seat.label} (${why}): ${started ? 'fresh session, verified up' : stopped ? 'at its shell, NOT STARTED: started again in 30 min, or run factory.mjs up' : 'did not exit; left running; retried in 30 min'}`);
     // W-791: a fresh supervisor forgets what its last session acked; tell it what's still its to start.

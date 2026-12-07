@@ -1,0 +1,46 @@
+// W-879: how full a seat's context is now: the last request's input tokens (cache included), never the session's total.
+import { openSync, readSync, closeSync, fstatSync, readdirSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import os from 'node:os';
+
+/** The last request's context size in a session log's tail, or null. Pure. */
+export function lastContext(kind, tail) {
+  const lines = String(tail).split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].includes(kind === 'codex' ? '"token_count"' : '"usage"')) continue;
+    let e; try { e = JSON.parse(lines[i]); } catch { continue; }
+    if (kind === 'codex') { const n = e.payload?.info?.last_token_usage?.input_tokens; if (n) return n; continue; }
+    const u = e.message?.usage;
+    if (e.type === 'assistant' && u && !e.isSidechain) return (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+  }
+  return null;
+}
+
+const found = new Map();
+/** A session's log file: Codex under ~/.codex/sessions/YYYY/MM/DD, Claude under ~/.claude/projects/<dir>. */
+export function sessionFile(kind, sid, home = os.homedir()) {
+  const key = `${kind}:${sid}`;
+  if (found.has(key) && existsSync(found.get(key))) return found.get(key);
+  const dirs = kind === 'codex'
+    ? (() => { const root = join(home, '.codex/sessions'), out = []; const ls = d => { try { return readdirSync(d).sort().reverse(); } catch { return []; } };
+      for (const y of ls(root).slice(0, 2)) for (const m of ls(join(root, y)).slice(0, 3)) for (const d of ls(join(root, y, m))) out.push(join(root, y, m, d)); return out; })()
+    : (() => { const root = join(home, '.claude/projects'); try { return readdirSync(root).map(d => join(root, d)); } catch { return []; } })();
+  for (const d of dirs) {
+    let names; try { names = readdirSync(d); } catch { continue; }
+    const n = names.find(f => kind === 'codex' ? f.endsWith(`${sid}.jsonl`) : f === `${sid}.jsonl`);
+    if (n) { found.set(key, join(d, n)); return join(d, n); }
+  }
+  return null;
+}
+
+/** The seat's context size now, from the last 512 KB of its session log; null when there's no log or no reading. */
+export function contextTokens(kind, sid, home) {
+  const f = sid && sessionFile(kind, sid, home);
+  if (!f) return null;
+  const fd = openSync(f, 'r');
+  try {
+    const size = fstatSync(fd).size, len = Math.min(size, 1 << 19), buf = Buffer.alloc(len);
+    readSync(fd, buf, 0, len, size - len);
+    return lastContext(kind, buf.toString('utf8'));
+  } finally { closeSync(fd); }
+}

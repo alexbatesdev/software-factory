@@ -275,3 +275,26 @@ test("the bridge line is typed only into a pane at a plain shell, never into a l
   assert.equal(atShellArgv(''), false, 'a failed process read is not a shell');
   assert.match(readFileSync(new URL('../bin/factory.mjs', import.meta.url), 'utf8'), /if \(!atShellArgv\(argv\)\) throw/);
 });
+
+test("a stream supervisor past its context limit restarts at its next safe gap, once per session, and never mid-job (W-879: Alex's 100k trial)", () => {
+  const seats = [{ label: 'sup: s1', kind: 'codex', role: 'stream-supervisor' }, { label: 'lead', kind: 'claude', role: 'factory-lead' }, { label: 'local-head', kind: 'claude', role: 'local-head', stays: true }];
+  const agents = seats.map(s => ({ label: s.label, status: 'idle', ref: `p-${s.label}`, agent: s.kind }));
+  const context = { 'sup: s1': { sid: 'a', tokens: 120000 }, lead: { sid: 'b', tokens: 300000 }, 'local-head': { sid: 'c', tokens: 400000 } };
+  const done = { 'sup: s1': '2026-12-07', lead: '2026-12-07', 'local-head': '2026-12-07' };
+  const plan = (extra = {}) => planSeatRestarts(seats, agents, extra.state || { messages: {}, work: {} }, { now: '2026-12-07T23:00:00.000Z', hourUtc: 10, enabled: true, done, context, contextTokens: { 'stream-supervisor': 100000 }, ...extra }).map(r => r.seat.label);
+  assert.deepEqual(plan(), ['sup: s1'], 'only roles with a limit; a stays seat never');
+  assert.deepEqual(plan({ context: { 'sup: s1': { sid: 'a', tokens: 90000 } } }), [], 'under the limit');
+  assert.deepEqual(plan({ contextDone: { 'sup: s1': 'a' } }), [], 'once per session, even if herdr still names the old one');
+  assert.deepEqual(plan({ state: { messages: {}, work: { 'W-1': { stream: 'sup: s1', assignments: [{ id: 'R1', status: 'started' }] } } } }), [], 'its worker is mid-job: wait for the gap');
+});
+
+test("a seat's context is the last request's input, not the session total (W-879)", async () => {
+  const { lastContext } = await import('../fleet/context.mjs');
+  const codex = [JSON.stringify({ payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 4530357 }, last_token_usage: { input_tokens: 90000 } } } }),
+    JSON.stringify({ payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 4630357 }, last_token_usage: { input_tokens: 102526 } } } }), '{"partial'].join('\n');
+  assert.equal(lastContext('codex', codex), 102526);
+  const claude = [JSON.stringify({ type: 'assistant', message: { usage: { input_tokens: 5, cache_read_input_tokens: 200000, cache_creation_input_tokens: 1000 } } }),
+    JSON.stringify({ type: 'assistant', isSidechain: true, message: { usage: { input_tokens: 9, cache_read_input_tokens: 9 } } })].join('\n');
+  assert.equal(lastContext('claude', claude), 201005, 'a subagent turn is not the seat');
+  assert.equal(lastContext('codex', 'nothing'), null);
+});
