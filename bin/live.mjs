@@ -169,8 +169,8 @@ function autoDispatchTick() {
     const key = `${p.id}/${p.assignmentId}/v${p.version}`;
     if (resumeTold(store.state.work, store.state.messages, key, p.to)) continue;
     const moved = p.from ? [{ kind: 'update', target: p.id, payload: { stream: p.to, owner: p.to } },
-      { kind: 'message', payload: { to: p.from, work: p.id, about: { resumedAway: key, fyi: true }, text: `[software factory, automated, not Alex] ${p.id} ${p.assignmentId} resumes on ${p.to}: your worker is busy and support goes first. Nothing to do.` } }] : [];
-    apply([...moved, { kind: 'message', payload: { to: p.to, work: p.id, about: { resume: key }, text: `[software factory] Resume ${p.id} ${p.assignmentId}: ${p.reason}. Brief a fresh worker from its handoff, then progress ${p.assignmentId} --stage started${p.from ? ` --owner "${config.routing.supervisors[p.to]?.worker || p.to}"` : ''}.` } },
+      { kind: 'message', payload: { to: p.from, work: p.id, about: { resumedAway: key, fyi: true }, text: `[software factory, automated, not Alex] ${p.id} ${p.assignmentId} resumes on ${p.to}: ${p.reason}. Nothing to do.` } }] : [];
+    apply([...moved, { kind: 'message', payload: { to: p.to, work: p.id, about: { resume: key }, text: `[software factory] Resume ${p.id} ${p.assignmentId}: ${p.reason}. Brief a fresh worker from its handoff, then progress ${p.assignmentId} --stage started${p.owner ? ` --owner "${p.owner}"` : ''}.` } },
       { kind: 'event', target: p.id, payload: { type: 'note', text: `Resume sent to ${p.to}: ${p.reason}.` } }], 'factory (auto-dispatch)');
     log(`resume ${p.id} ${p.assignmentId} -> ${p.to}`);
   }

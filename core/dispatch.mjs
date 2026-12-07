@@ -212,13 +212,17 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
     const p = (w.parked || []).find(x => x.cleared), own = routeOf(w, labels);
     if (!p || !own) continue;
     // A parked job isn't mid-flight, so support or priority work resumes on any free stream when its own is busy (W-313: W-671).
-    const elsewhere = busy.has(own) && first(w) && !w.streamPin
-      ? labels.find(l => !busy.has(l) && canTake(w, l, cfg.supervisors) && !(w.model && cfg.supervisors[l]?.agent === 'codex')) : null;
+    // W-882: a vendor safety stop resumes only on a Claude stream, whatever the record was pinned to.
+    const runs = l => !(p.safety && cfg.supervisors[l]?.agent === 'codex');
+    const moveOff = !runs(own) || (busy.has(own) && first(w) && !w.streamPin);
+    const elsewhere = moveOff ? labels.find(l => l !== own && !busy.has(l) && canTake(w, l, cfg.supervisors) && runs(l)) || null : null;
+    if (!runs(own) && !elsewhere) { out.push({ id: w.id, action: null, reason: `${p.why}; every Claude stream is busy, resumes on the next free one` }); continue; }
     const to = elsewhere || own;
     if (busy.has(to)) { out.push({ id: w.id, action: null, reason: `${p.waitingOn} cleared; ${to} is busy with ${busy.get(to)}, resumes next` }); continue; }
     busy.set(to, w.id); runningOn.set(to, w.id);
-    out.push({ id: w.id, action: 'resume', to, ...(elsewhere ? { from: own } : {}), assignmentId: p.assignmentId, version: p.version,
-      reason: `${p.why || `${p.waitingOn} cleared`}, ${to} is free${elsewhere ? ` (${own} is busy with ${busy.get(own)})` : ''}` });
+    const worker = cfg.supervisors[to]?.worker || to;
+    out.push({ id: w.id, action: 'resume', to, ...(elsewhere ? { from: own } : {}), ...(p.owner && p.owner !== worker ? { owner: worker } : {}), assignmentId: p.assignmentId, version: p.version,
+      reason: `${p.why || `${p.waitingOn} cleared`}, ${to} is free${elsewhere && busy.has(own) ? ` (${own} is busy with ${busy.get(own)})` : ''}` });
   }
   order.filter(w => !first(w)).forEach(place);
   // W-582: a round a supervisor queued for its own worker, with no worker live on the record, while its stream runs another

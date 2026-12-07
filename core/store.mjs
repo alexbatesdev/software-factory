@@ -25,6 +25,7 @@ export const emptyState = () => ({ work: {}, questions: {}, threads: {}, taskReq
 /** Support work (Alex's support week, 11-09): a support task's record, or one filed from, under or as the same work as one. */
 // From here a same-work link counts from either side of the relation (W-813); earlier events replay one-way, as recorded.
 const SAME_WORK_BOTH_FROM = '2026-12-04T19:45:00.000Z';
+export const SAFETY_STOP = /\bsafety stop\b/i;
 export const supportOf = (state, id, now = SAME_WORK_BOTH_FROM) => supportChain(state, id, new Set(), now).some(w => w.support);
 /** The record and those it was filed from, under or as the same work as, nearest first, stopping at a record marked not support: the one chain support follows. */
 export function supportChain(state, id, seen = new Set(), now = SAME_WORK_BOTH_FROM) {
@@ -71,8 +72,11 @@ export function derivedCtx(state, id, { prState = () => null, owner, now } = {})
       // Parked for its stream's disk recycle (the hard stop, W-550): cleared by the recycled notice after the park (W-571).
       const parkedAt = (a.history || []).at(-1)?.at || '';
       const recycle = /recycle/i.test(a.waitingOn) && Object.values(state.messages || {}).some(m => m.to === w.stream && m.about?.recycled && m.at > parkedAt);
-      return { assignmentId: a.id, version: a.version, waitingOn: a.waitingOn, ...(merged && { why: `${a.waitingOn} merged on GitHub` }), ...(recycle && { recycle: true, why: 'its stream was recycled' }),
-        cleared: QUESTION_ID.test(a.waitingOn) ? state.questions[a.waitingOn]?.status !== 'open' : /^W-\d+$/.test(a.waitingOn) ? W.SATISFIES_DEPS.includes(rec(a.waitingOn)?.phase) : merged || recycle };
+      // W-882: a vendor safety stop isn't waited out; the job moves to a stream whose agent can run it (Alex's W-880 grant).
+      const safety = SAFETY_STOP.test(a.waitingOn);
+      return { assignmentId: a.id, version: a.version, waitingOn: a.waitingOn, owner: a.owner || null, ...(merged && { why: `${a.waitingOn} merged on GitHub` }), ...(recycle && { recycle: true, why: 'its stream was recycled' }),
+        ...(safety && { safety: true, why: 'a vendor safety stop, so it moves to a Claude stream' }),
+        cleared: QUESTION_ID.test(a.waitingOn) ? state.questions[a.waitingOn]?.status !== 'open' : /^W-\d+$/.test(a.waitingOn) ? W.SATISFIES_DEPS.includes(rec(a.waitingOn)?.phase) : merged || recycle || safety };
     }),
   };
 }
