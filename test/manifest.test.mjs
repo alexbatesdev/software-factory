@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { openStore } from '../core/store.mjs';
 import { captureManifests, MANIFEST_FROM } from '../core/manifest.mjs';
 import { checkConfig } from '../core/preflight.mjs';
+import { toolsFor } from '../mcp/server.mjs';
 
 // Evolution phase 1 step 3: what a run actually ran with, kept so a later reader needn't trust today's files.
 const SUP = 'sup: stream-2', T = '2026-11-13T18:00:00.000Z';
@@ -114,4 +115,14 @@ test('a manifest written without a spec reader has no spec field, as before', as
   const store = started();
   await captureManifests(store, io(tmpdir()));
   assert.ok(!('spec' in store.state.manifests['W-1/R1/1']));
+});
+
+test('a supervisor can name the brief on assign, and that path is the one the manifest keeps', async () => {
+  const assign = toolsFor('stream-supervisor').find(t => t.name === 'assign');
+  assert.ok(assign.inputSchema.properties.brief, 'assign takes a brief path');
+  const root = mkdtempSync(join(tmpdir(), 'spamton-mf-'));
+  const store = started();
+  Object.assign(store.state.work['W-1'].assignments[0], { brief: '~/Code/plans/w1-r1-brief.md', evidence: 'Fixes F-1.' });
+  await captureManifests(store, io(root));
+  assert.equal(Object.values(store.state.manifests)[0].instructions.find(i => i.name === 'brief').sha256, sha('brief text'));
 });
