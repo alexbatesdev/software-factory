@@ -220,6 +220,10 @@
     "_doc": "W-420: the host AWS profile bin/sbx-obs-creds runs under on Alex's Approve (his Observer SSO login).",
     "profile": "Observer-Alex"
   },
+  "escalation": {
+    "enabled": false,
+    "_doc": "W-874 (Alex 12-07): request the week's support escalation dev (set with the dashboard's Escalation button) on every open, ready support PR, once. The prod-access reviewer comes from the repo's auto-assign workflow (team round robin). Off: only logs who it would request."
+  },
   "rerequest": {
     "_doc": "W-426 (Alex, 11-11): re-request a non-approving human reviewer once the author answered everything they said and the head moved, once per round; approvers, bots and the author never. Only rounds from the last maxAgeDays (Alex, 11-11: recent reviews only). W-816 (Alex, 12-04): not before cooldownHours after their latest review, open threads don't block, only fixed concerns count (every answer cites a commit made after their review), at most perTick per tick, oldest first. With enabled false it only logs \"re-request (off): would re-request\".",
     "enabled": false,

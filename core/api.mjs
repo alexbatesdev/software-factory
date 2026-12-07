@@ -23,6 +23,7 @@ import { escapes, needsPrApproval, awaitsPrApproval, wouldAwaitPrApproval, DEFAU
 import { resolveThreads } from '../effects/threads.mjs';
 import { toolsFor, readTool, READ_TOOLS, CHECKPOINTS_NAME, DECISIONS_NAME } from '../mcp/server.mjs';
 import { DECISION_ID } from './questions.mjs';
+import { validLogin, currentDev } from './escalation.mjs';
 
 const PAGE = new URL('../views/index.html', import.meta.url), PROJECTS_PAGE = new URL('../views/projects.html', import.meta.url), QUEUE_PAGE = new URL('../views/queue.html', import.meta.url);
 const VENDOR = ['marked-12.0.2.min.js', 'purify-3.1.6.min.js'];
@@ -251,7 +252,7 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
           awsRequests: Object.values(s.awsRequests || {}).filter(r => ['requested', 'approved', 'failed'].includes(r.status)).map(r => ({ ...r, title: s.work[r.work]?.title || null, support: supportOf(s, r.work) })),
           taskRequests: Object.values(s.taskRequests || {}).filter(t => ['requested', 'approved', 'failed'].includes(t.status)).map(t => ({ ...t, stuck: t.status === 'approved' && Date.parse(now()) - Date.parse(t.approvedAt) > STUCK_MS, waitsOnAlex: t.status === 'requested', support: supportOf(s, t.work) })),
           threads: Object.values(s.threads || {}).filter(t => !['resolved', 'dismissed'].includes(t.status)).map(t => ({ ...t, title: s.work[t.work]?.title || null, support: supportOf(s, t.work) })),
-          drain: Object.fromEntries(o.drain || []), disk, supportPause: s.supportPause || null, megamap: !!config.megamap, cards: boardView(s, { supervisors: Object.keys(config.routing?.supervisors || {}), prApproval: config.prApproval, githubOwner: config.githubOwner, ...o })
+          drain: Object.fromEntries(o.drain || []), disk, supportPause: s.supportPause || null, escalationDev: s.escalationDev ? { ...s.escalationDev, current: currentDev(s.escalationDev, now()) } : null, megamap: !!config.megamap, cards: boardView(s, { supervisors: Object.keys(config.routing?.supervisors || {}), prApproval: config.prApproval, githubOwner: config.githubOwner, ...o })
             .map(c => ({ ...c, map: (p => p ? `/megamap/?project=${encodeURIComponent(p.id)}` : null)(projectFor(config.megamap, s.work[c.id] || {})), prMap: prMapFor(config.megamap, s.work[c.id] || {}) })) });
       }
       if (req.method === 'GET' && url.pathname === '/api/escapes') {
@@ -275,6 +276,14 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
         const results = await resolveThreads(store, ids, gh, now);
         for (const w of new Set(ids.map(id => store.state.threads[id]?.work))) alexNote(w, note, 'Alex, resolving its review threads');
         return send(res, 200, { results });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/escalation-dev') {
+        if (req.headers['x-factory'] !== '1') return send(res, 403, { error: 'Missing x-factory header.' });
+        if (readOnly) return send(res, 405, { error: 'This factory does not write.' });
+        const login = String((await readBody(req)).login || '').trim().replace(/^@/, '');
+        if (login && !validLogin(login)) return send(res, 400, { error: `"${login}" isn't a GitHub login.` });
+        store.append({ kind: 'escalation_dev', payload: { login: login || null } }, { now: now(), by: 'Alex (dashboard)' });
+        return send(res, 200, { escalationDev: store.state.escalationDev });
       }
       if (req.method === 'POST' && url.pathname === '/api/support-pause') {
         if (req.headers['x-factory'] !== '1') return send(res, 403, { error: 'Missing x-factory header.' });

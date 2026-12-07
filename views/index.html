@@ -81,7 +81,7 @@ details summary { cursor: pointer; }
 #dside .md code { background: var(--bg); padding: 0 3px; border-radius: 3px; } #dside .md table { border-collapse: collapse; font-size: 13px; } #dside .md td, #dside .md th { border: 1px solid var(--line); padding: 3px 6px; }
 #dside .md h1, #dside .md h2, #dside .md h3 { font-size: 15px; margin: 10px 0 4px; }
 #deliverablesBtn.has { font-weight: 700; color: var(--you); border-color: var(--you); }
-#supportBtn { margin-left: auto; margin-right: 8px; } #supportBtn.on { font-weight: 700; color: var(--you); border-color: var(--you); } #approvalsBtn.has { font-weight: 700; color: var(--you); border-color: var(--you); }
+#escBtn { margin-left: auto; margin-right: 8px; } #escBtn.on { font-weight: 700; color: var(--you); border-color: var(--you); } #supportBtn { margin-right: 8px; } #supportBtn.on { font-weight: 700; color: var(--you); border-color: var(--you); } #approvalsBtn.has { font-weight: 700; color: var(--you); border-color: var(--you); }
 details.msgs { margin-top: 4px; font-size: 13px; }
 .msg { border: 1px solid var(--line); border-left: 3px solid var(--factory); border-radius: 6px; margin: 8px 0; background: var(--card); overflow: hidden; }
 .msg + .msg { margin-top: 10px; }
@@ -106,7 +106,7 @@ button:disabled { opacity: .5; cursor: default; }
 <script src="/vendor/purify-3.1.6.min.js"></script>
 </head>
 <body>
-<header><h1>Software Factory</h1><span class="mute" id="meta">loading…</span><button id="supportBtn" title="Pause: the factory leaves every support task alone (no dispatch, notices, auto-ready or reviewer re-requests) so you can work them with your own agent.">Pause support</button><button id="deliverablesBtn">Deliverables</button> <button id="approvalsBtn">Approvals</button><a href="/projects">Projects</a> <a href="/queue">Queue</a> <a href="/megamap/" id="megamapLink" target="_blank" hidden>Megamap</a></header>
+<header><h1>Software Factory</h1><span class="mute" id="meta">loading…</span><button id="escBtn" title="This week's support escalation dev: the factory requests them as a reviewer on every ready support PR (W-874). Click to set.">Escalation: unset</button><button id="supportBtn" title="Pause: the factory leaves every support task alone (no dispatch, notices, auto-ready or reviewer re-requests) so you can work them with your own agent.">Pause support</button><button id="deliverablesBtn">Deliverables</button> <button id="approvalsBtn">Approvals</button><a href="/projects">Projects</a> <a href="/queue">Queue</a> <a href="/megamap/" id="megamapLink" target="_blank" hidden>Megamap</a></header>
 <section class="you" id="you" hidden>
   <div class="head"><span class="big" id="youCount"></span><h2><span id="dqName"></span> waiting on you</h2><span class="mute" style="margin-left:10px">Ask local-head "what's waiting on me" to answer them.</span></div>
   <div class="groups" id="youGroups"></div>
@@ -228,6 +228,8 @@ async function render() {
   document.getElementById('twN').textContent = (b.taskRequests || []).length;
   document.getElementById('prN').textContent = (b.newPrs || []).length; document.getElementById('thrN').textContent = (b.threads || []).length;
   const pending = (b.newPrs || []).length + (b.threads || []).filter(t => t.status !== 'approved').length + (b.taskRequests || []).filter(t => t.waitsOnAlex).length + (b.awsRequests || []).filter(r => r.status !== 'approved').length, ab = document.getElementById('approvalsBtn');
+  const eb = document.getElementById('escBtn'), ed = b.escalationDev;
+  eb.textContent = ed?.current ? `Escalation: ${ed.current}` : ed?.login ? `Escalation: ${ed.login} (last week): set` : 'Escalation: unset'; eb.classList.toggle('on', !ed?.current); eb.dataset.login = ed?.current || '';
   const sb = document.getElementById('supportBtn'), sp = b.supportPause;
   sb.textContent = sp ? `Support paused since ${sp.at.slice(11, 16)}Z: resume` : 'Pause support'; sb.classList.toggle('on', !!sp); sb.dataset.paused = sp ? '1' : '';
   ab.textContent = `Approvals (${pending})`; ab.classList.toggle('has', pending > 0);
@@ -384,6 +386,13 @@ function awsPanel(list) {
 }
 document.getElementById('supportBtn').onclick = async e => {
   await fetch('/api/support-pause', { method: 'POST', headers: { 'content-type': 'application/json', 'x-factory': '1' }, body: JSON.stringify({ paused: !e.target.dataset.paused }) });
+  render();
+};
+document.getElementById('escBtn').onclick = async e => {
+  const login = prompt("This week's support escalation dev (GitHub login; empty clears it):", e.target.dataset.login || '');
+  if (login === null) return;
+  const r = await fetch('/api/escalation-dev', { method: 'POST', headers: { 'content-type': 'application/json', 'x-factory': '1' }, body: JSON.stringify({ login }) });
+  if (!r.ok) alert((await r.json()).error);
   render();
 };
 document.getElementById('approvalsBtn').onclick = () => { document.getElementById('side').hidden = false; };

@@ -60,6 +60,7 @@ import { checkConfig } from '../core/preflight.mjs';
 import { ROLES } from '../core/capabilities.mjs';
 import { gh as liveGh, reviewState, requestReview } from '../effects/github.mjs';
 import { rerequestPlan } from '../core/rerequest.mjs';
+import { escalationAsk, escalationPlan, openEscalationAsk, currentDev } from '../core/escalation.mjs';
 import { syncStandards } from '../hosts/standards.mjs';
 import { agentOf, seatAgent } from '../fleet/factory.mjs';
 
@@ -450,6 +451,23 @@ async function githubTick() {
   } catch (e) { log(`github: ${e.message}`); }
 }
 
+// W-874 (Alex 12-07): the week's support escalation dev on every ready support PR, asked for on weekdays while unset.
+// Off by default: with config.escalation.enabled false it only logs who it would request.
+async function escalationTick(prs) {
+  const s = store.state, t = now();
+  const ask = escalationAsk(s, t);
+  if (ask) apply([ask], 'factory (escalation)');
+  const open = currentDev(s.escalationDev, t) && openEscalationAsk(s, t);
+  if (open) apply([{ kind: 'question_close', target: open, payload: { note: `Set: ${s.escalationDev.login} (by ${s.escalationDev.by}).` } }], 'factory (escalation)');
+  const byWork = new Map(Object.values(s.work).filter(w => w.links?.pr).flatMap(w => { const p = prs.find(x => x.url === w.links.pr); return p ? [[w.id, p]] : []; }));
+  for (const r of escalationPlan(s, byWork, { isSupport: id => supportOf(s, id), now: t })) {
+    if (!config.escalation?.enabled || DRY) { once(`escalation (off): would request ${r.login} on ${r.pr} (${r.work})`); continue; }
+    const ok = await requestReview(r.pr, r.login).catch(e => { log(`escalation ${r.login} on ${r.pr}: ${e.message}`); return false; });
+    if (ok) apply([{ kind: 'event', target: r.work, payload: { type: 'escalation_requested', login: r.login, pr: r.pr } }], 'factory (escalation)');
+    else once(`escalation ${r.login} on ${r.pr}: GitHub doesn't show the request after the call`);
+  }
+}
+
 // W-426 (Alex, 11-11): re-request a non-approving reviewer once the author answered them and the head moved, once
 // per round, 2 hours after their review at the earliest and 3 per tick (W-816). Off by default: with config.rerequest.enabled false it only logs who it would ask.
 async function rerequestTick() {
@@ -460,6 +478,7 @@ async function rerequestTick() {
   for (let i = 0; i < urls.length; i += 8)
     for (const p of await Promise.all(urls.slice(i, i + 8).map(u => reviewState(u).catch(e => { once(`review state ${u}: ${e.message}`); return null; }))))
       if (p?.open && p.author === config.githubLogin) prs.push(p);
+  await escalationTick(prs);
   for (const r of rerequestPlan(s.work, prs, { maxAgeMs: (config.rerequest?.maxAgeDays ?? 7) * 86400000, coolMs: (config.rerequest?.cooldownHours ?? 2) * 3600000, limit: config.rerequest?.perTick ?? 3 })) {
     if (!config.rerequest?.enabled || DRY) { once(`re-request (off): would re-request ${r.reviewer} on ${r.pr} (${r.work}, ${r.state} at ${r.reviewAt})`); continue; }
     const ok = await requestReview(r.pr, r.reviewer).catch(e => { log(`re-request ${r.reviewer} on ${r.pr}: ${e.message}`); return false; });

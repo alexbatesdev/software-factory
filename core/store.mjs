@@ -147,6 +147,8 @@ export function fold(state, row, { supervisors = [] } = {}) {
   if (AWS_KINDS.includes(kind)) { const t = foldAwsRequest(state, row); state.seq = row.seq; return t; }
   if (ARTIFACT_KINDS.includes(kind)) { const t = foldArtifact(state, row); state.seq = row.seq; return t; }
   if (MANIFEST_KINDS.includes(kind)) { const t = foldManifest(state, row); state.seq = row.seq; return t; }
+  // W-874: the week's support escalation dev, a GitHub login Alex names (dashboard or local-head).
+  if (kind === 'escalation_dev') { state.escalationDev = payload.login ? { login: payload.login, at: observed.now, by: observed.by } : null; state.seq = row.seq; return null; }
   if (kind === 'support_pause') { state.supportPause = payload.paused ? { at: observed.now, by: observed.by } : null; state.seq = row.seq; return null; }
   if (kind === 'message' || kind === 'ack_message') { const m = foldMessage(state, row); state.seq = row.seq; return m; }
   if (['ask', 'answer', 'route', 'question_ack', 'question_verify', 'question_close', 'question_amend', 'question_thread', 'question_route', 'question_reply', 'question_supersede'].includes(kind)) {

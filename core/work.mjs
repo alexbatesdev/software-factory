@@ -1015,6 +1015,13 @@ export function applyEvent(work, e, ctx) {
       if (!e.text) fail('A note needs text.');
       note(w, ctx, e.text);
       break;
+    case 'escalation_requested': {
+      // W-874: the factory requested the week's support escalation dev on this record's PR.
+      if (!e.login || !e.pr) fail('escalation_requested needs login and pr.');
+      w.escalationRequests = [...(w.escalationRequests || []), { login: e.login, pr: e.pr, at: ctx.now }];
+      note(w, ctx, `Requested ${e.login} (this week's support escalation dev) as a reviewer on ${e.pr}.`);
+      break;
+    }
     default:
       fail(`Unknown event "${e.type}".`);
   }
