@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openStore, replayCheck } from '../core/store.mjs';
+import { openStore, replayCheck, readEvents } from '../core/store.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { statSync } from 'node:fs';
 import { headCommands } from '../core/observe.mjs';
@@ -438,4 +438,21 @@ test('W-840: the replay check names the first logged event this code refuses, an
   assert.deepEqual([r.ok, r.seq, r.target], [false, 2, id]);
   assert.match(r.error, /No request R11/);
   assert.equal(statSync(path).size, size);
+});
+
+test('W-884: the replay reads the log and lets go of it before folding, so the live server keeps writing meanwhile', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'sf-store-')), 'factory.db');
+  const s = openStore(path);
+  s.append(build, ctx()); s.append(build, ctx());
+  s.close();
+  const writer = new DatabaseSync(path);
+  writer.exec('PRAGMA busy_timeout = 0');
+  const write = () => writer.prepare('INSERT INTO events (at, by, kind, target, payload, ctx) VALUES (?, ?, ?, ?, ?, ?)').run(ctx().now, 'test', 'create', null, JSON.stringify(build.payload), JSON.stringify(ctx()));
+  // The failure mode: a reader still walking the log holds its lock, and the writer gets "database is locked".
+  const held = new DatabaseSync(path, { readOnly: true }), it = held.prepare('SELECT * FROM events').iterate();
+  it.next();
+  assert.throws(write, /locked/);
+  held.close();
+  for (const row of readEvents(path)) { assert.ok(row.seq); write(); }
+  writer.close();
 });
