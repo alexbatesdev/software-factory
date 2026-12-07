@@ -11,7 +11,7 @@ import path from 'node:path';
 import readline from 'node:readline/promises';
 import { herdrRaw as herdr } from '../fleet/herdr.mjs';
 import { toolsDrift } from '../fleet/stream-tools.mjs';
-import { seatsOf, planFactory, planStop, slotFor, startSeat, stopSeat, argvOf as argvIn, resumedSession, agentSettingIn } from '../fleet/factory.mjs';
+import { seatsOf, planFactory, planStop, slotFor, startSeat, stopSeat, argvOf as argvIn, resumedSession, agentSettingIn, atShellArgv } from '../fleet/factory.mjs';
 import { bridgeLine, adoptSandbox, sandboxOf, restoreBaseline, settleReconnected, warm } from '../hosts/sbx.mjs';
 import { openStore, replayCheck } from '../core/store.mjs';
 import { syncStandards } from '../hosts/standards.mjs';
@@ -58,7 +58,12 @@ async function remember(seen) {
 }
 
 // The plugin's own start line (HERDR_AGENT set, so herdr sees the agent's status); its start mode reuses an existing sandbox.
-const attach = async pane => herdr('pane', 'run', pane, await bridgeLine({ ref: pane }));
+// Typed only at a shell: into a live agent the bridge line lands as a prompt (W-652: sbx: stream-2 12-07 22:38Z ran it as a task).
+const attach = async pane => {
+  const argv = await argvOf(pane);
+  if (!atShellArgv(argv)) throw new Error(`not at a shell (${argv.slice(0, 80) || 'process unreadable'}), so the bridge line wasn't typed; run up again once it is`);
+  return herdr('pane', 'run', pane, await bridgeLine({ ref: pane }));
+};
 
 // Every agent starts on current context (Alex, 11-09): built-rails skills into ~/Code, Claude's skills into Codex,
 // Benny's standards into the mirror workers read. A failed step is reported; it never blocks the seats.

@@ -34,6 +34,8 @@ const running = (seat, argv) => ({
   codex: () => /(^|[\s/])codex\b/.test(argv),
   sbx: () => /\bsbx exec\b/.test(argv),
 })[seat.kind]();
+/** A pane whose foreground is a plain shell: something read, and no agent, bridge or sbx session in it. Pure. */
+export const atShellArgv = argv => !!argv && !/bridge\.mjs|\bsbx\b|(^|[\s/])(codex|claude|node)\b/.test(argv);
 /** Which agent a pane is running, whatever its seat says (a seat can switch between them, W-557). */
 const agentIn = argv => /(^|[\s/])codex\b/.test(argv) ? 'codex' : /(^|[\s/])claude\b/.test(argv) ? 'claude' : null;
 const isAgent = seat => ['claude', 'codex'].includes(seat.kind);
@@ -119,18 +121,20 @@ export function planSeatRestarts(seats, agents, state, { now, hourUtc = 10, enab
   // From the quiet hour on, so a seat busy through it restarts at its first idle gap that day (W-879).
   const day = String(now).slice(0, 10), daily = new Date(now).getUTCHours() >= hourUtc;
   if (!enabled) return [];
-  const resting = s => failedAt[s.label] && Date.parse(now) - Date.parse(failedAt[s.label]) < retryMs;
+  const resting = s => failedAt[s.label] && Date.parse(now) - Date.parse(failedAt[s.label].at) < retryMs;
   // A seat whose role's board tools changed since it started (W-431) restarts at its next gap, whatever the hour.
   // So does a seat whose pane runs the other agent (W-557: switched in config).
   const switched = s => { const a = agents.find(x => x.label === s.label); return !!a?.agent && a.agent !== s.kind; };
   const due = s => (daily && done[s.label] !== day) || (!!toolsOf && toolsDone[s.label] !== toolsOf(s)) || switched(s);
-  return seats.filter(s => isAgent(s) && !s.resume && !s.stays && due(s) && !resting(s)).flatMap(seat => {
+  // A restart that left its pane at the shell (W-879): the fleet no longer lists the seat, so start it again, start only.
+  const down = seats.filter(s => failedAt[s.label]?.pane && !resting(s) && !agents.some(a => a.label === s.label && a.agent)).map(seat => ({ seat, pane: failedAt[seat.label].pane, startOnly: true }));
+  return [...down, ...seats.filter(s => isAgent(s) && !s.resume && !s.stays && due(s) && !resting(s)).flatMap(seat => {
     const a = agents.find(x => x.label === seat.label);
     if (!a || !['idle', 'done'].includes(a.status)) return [];
     if (Object.values(state.messages).some(m => m.to === seat.label && !m.ackedAt)) return [];
     if (seat.role === 'stream-supervisor' && streamBusy(state.work, seat.label)) return [];
     return [{ seat, pane: a.ref }];
-  });
+  })];
 }
 
 const pause = ms => new Promise(r => setTimeout(r, ms));

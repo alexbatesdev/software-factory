@@ -112,8 +112,11 @@ test('once a day at the quiet hour, idle Claude seats with nothing waiting resta
   assert.deepEqual(at('2026-11-10T10:05:00.000Z'), [['lead', 'p-lead'], ['router2', 'p-router2'], ['sup: s1', 'p-sup: s1']]);
   assert.deepEqual(at('2026-11-10T09:05:00.000Z'), [], 'not before the quiet hour');
   assert.deepEqual(at('2026-11-10T15:05:00.000Z').map(([l]) => l), ['lead', 'router2', 'sup: s1'], 'a seat that missed the hour catches up at its next idle gap that day (W-879)');
-  assert.deepEqual(at('2026-11-10T10:40:00.000Z', { failedAt: { lead: '2026-11-10T10:20:00.000Z' } }).map(([l]) => l), ['router2', 'sup: s1'], 'a failed restart rests 30 min');
-  assert.deepEqual(at('2026-11-10T10:51:00.000Z', { failedAt: { lead: '2026-11-10T10:20:00.000Z' } }).map(([l]) => l), ['lead', 'router2', 'sup: s1'], 'then is retried (W-879)');
+  assert.deepEqual(at('2026-11-10T10:40:00.000Z', { failedAt: { lead: { at: '2026-11-10T10:20:00.000Z', pane: null } } }).map(([l]) => l), ['router2', 'sup: s1'], 'a failed restart rests 30 min');
+  assert.deepEqual(at('2026-11-10T10:51:00.000Z', { failedAt: { lead: { at: '2026-11-10T10:20:00.000Z', pane: null } } }).map(([l]) => l), ['lead', 'router2', 'sup: s1'], 'then is retried (W-879)');
+  const gone = agents.filter(a => a.label !== 'lead'), downAt = { lead: { at: '2026-11-10T10:20:00.000Z', pane: 'p-lead' } };
+  assert.deepEqual(planSeatRestarts(seats, gone, state, { now: '2026-11-10T10:40:00.000Z', hourUtc: 10, enabled: true, failedAt: downAt }).filter(r => r.startOnly), [], 'a seat left at its shell rests too');
+  assert.deepEqual(planSeatRestarts(seats, gone, state, { now: '2026-11-10T10:51:00.000Z', hourUtc: 10, enabled: true, failedAt: downAt }).filter(r => r.startOnly).map(r => [r.seat.label, r.pane]), [['lead', 'p-lead']], 'then is started again in its pane, with no quit typed into the shell');
   assert.deepEqual(at('2026-11-10T10:05:00.000Z', { enabled: false }), []);
   assert.deepEqual(at('2026-11-10T10:30:00.000Z', { done: { lead: '2026-11-10', router2: '2026-11-09' } }).map(([l]) => l), ['router2', 'sup: s1'], 'once per seat per day');
   const busy = { messages: { 'M-1': { to: 'router2', ackedAt: null }, 'M-2': { to: 'lead', ackedAt: 'x' } },
@@ -262,4 +265,13 @@ test('a restarted seat counts as up only while its agent still runs after boot (
   assert.equal(await seatUp({ kind: 'codex' }, 'p', herdr(['-zsh']), 0), false, 'back at the shell: the agent died at boot');
   assert.equal(await seatUp({ kind: 'claude' }, 'p', herdr(['codex']), 0), false, 'the wrong agent');
   assert.match(readFileSync(new URL('../bin/live.mjs', import.meta.url), 'utf8'), /if \(started\) \{ restartedOn\[seat\.label\]/, 'the date is written only on a verified start');
+});
+
+test("the bridge line is typed only into a pane at a plain shell, never into a live agent or an unreadable pane (W-652: stream-2 ran it as a task, 12-07 22:38Z)", async () => {
+  const { atShellArgv } = await import('../fleet/factory.mjs');
+  assert.equal(atShellArgv('-zsh'), true);
+  assert.equal(atShellArgv('sbx exec --interactive herdr-x -- codex -m gpt | /opt/homebrew/bin/node /x/src/bridge.mjs start'), false);
+  assert.equal(atShellArgv('codex --dangerously-bypass'), false);
+  assert.equal(atShellArgv(''), false, 'a failed process read is not a shell');
+  assert.match(readFileSync(new URL('../bin/factory.mjs', import.meta.url), 'utf8'), /if \(!atShellArgv\(argv\)\) throw/);
 });
