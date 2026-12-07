@@ -73,6 +73,13 @@ function mergeMiss(w, pr, stale) {
   return coming ? `a change is coming (${coming.id})` : null;
 }
 
+/** The checks red at an open PR's current head (W-883), or null. A read for an older head says nothing. */
+function redAtHead(w, prs, prChecks) {
+  const url = w.links?.pr, c = url && prChecks.get(url), pr = prs.get(url);
+  if (!c?.failing?.length || pr?.state && pr.state !== 'OPEN' || (pr?.head && pr.head !== c.head)) return null;
+  return c;
+}
+
 // What a card waits on when a person must act: Alex's decisions first, then a ready PR's approvals and merge.
 function personWait(w, state, prs, stale) {
   const stated = [w.waitingOn && [w.waitingOn.who, w.waitingOn.what, w.waitingOn.actor], ...(w.assignments || []).filter(a => a.status === 'blocked' && a.waitingOn).map(a => [a.waitingOn, `${a.id} is blocked`, a.waitingActor])].filter(Boolean);
@@ -100,7 +107,7 @@ function personWait(w, state, prs, stale) {
   return null;
 }
 
-export function boardView(state, { supervisors = [], units = [], prs = new Map(), idleSince = {}, graceMs = 300000, queue = [], prApproval, prsReadAt = null, now = Date.now(), githubOwner = null } = {}) {
+export function boardView(state, { supervisors = [], units = [], prs = new Map(), prChecks = new Map(), idleSince = {}, graceMs = 300000, queue = [], prApproval, prsReadAt = null, now = Date.now(), githubOwner = null } = {}) {
   // A PR read older than three polls can't vouch for a merge (W-317): it never shows ready.
   const stale = prsReadAt && now - prsReadAt > 15 * 60000 ? `GitHub not read since ${new Date(prsReadAt).toISOString().slice(11, 16)}Z` : null;
   // Auto-dispatch decides why ready work waits; its reason is the card's waiting line, and its order is the queue.
@@ -153,7 +160,12 @@ export function boardView(state, { supervisors = [], units = [], prs = new Map()
     const q = queued.get(w.id), started = (w.assignments || []).find(a => a.status === 'started');
     // The scheduler is the authority on queue place; only a record-level stated wait outranks it.
     const person = personWait(w, state, prs, stale);
-    if (person && st.waiting?.who !== 'you') st.waiting = person;
+    // W-883: a PR red at its head says so and never reads as waiting on reviewers or mergeable, whatever its findings say.
+    const red = redAtHead(w, prs, prChecks);
+    if (red && st.waiting?.who !== 'you') {
+      st.waiting = { who: 'ci', text: `CI is red on #${w.links.pr.split('/pull/')[1]} at ${red.head.slice(0, 7)}: ${red.failing.join(', ')}` };
+      if (['ready_for_human', 'awaiting_human_approval'].includes(w.phase)) st.label = 'CI is red';
+    } else if (person && st.waiting?.who !== 'you') st.waiting = person;
     else if (q && st.waiting?.who !== 'you' && !w.waitingOn) st.waiting = { who: 'factory', text: q.position ? `In queue, #${q.position}: the next free stream takes #1` : `Gated: ${q.reason}` };
     // W-822 (Alex 12-04): a ready record a dispatch gate holds reads "Gated", never "Ready", which reads as running.
     const gated = q && !q.position && ['ready', 'queued'].includes(w.phase) && !w.waitingOn;

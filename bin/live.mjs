@@ -99,7 +99,7 @@ if (CONFIG_PROBLEMS.length && !DRY) { const key = createHash('sha256').update(CO
 // Intake triage covers records created since the final import, the moment V2 became the system of record.
 const LIVE_SINCE = store.rows()[0]?.at || now();
 
-let fleet = null, watches = {}, woken = {}, openPrs = new Map(), prsReadAt = null, lastPlan = [], ownPrs = new Map(), heldRequests = new Set(), projectNotes = {}, lastBusy = [];
+let fleet = null, watches = {}, woken = {}, openPrs = new Map(), prChecks = new Map(), prsReadAt = null, lastPlan = [], ownPrs = new Map(), heldRequests = new Set(), projectNotes = {}, lastBusy = [];
 // Projects (Alex, 11-16): the planning repo and each active project's Teamwork tree, read every 30 min and kept for a restart.
 const PROJECTS_CACHE = join(ROOT, 'data/projects-cache.json');
 // What spec resolution reads: the last planning read (null until there is one) and the project trees.
@@ -391,6 +391,8 @@ async function githubTick() {
     ownPrs = prs;
     const health = await readPrHealth([...own], owner, undefined, config.githubLogin, COMMENTS_FROM);
     prBodyTasks = new Map([...health].filter(([, h]) => h.bodyTasks).map(([k, h]) => [k, h.bodyTasks]));
+    // W-883: the checks red at each own PR's head, for its card.
+    prChecks = new Map([...health].map(([k, h]) => [`https://github.com/${owner}/${k.replace(':', '/pull/')}`, { head: h.head, failing: h.failing }]));
     const main = await readMain([...new Set([...own].map(k => k.split(':')[0]))], owner).catch(e => { once(`main CI read: ${e.message}`); return new Map(); });
     const mainGreen = new Map([...main].map(([r, m]) => [r, m.green])), mainFailing = new Map([...main].map(([r, m]) => [r, m.failing])), mainPassing = new Map([...main].map(([r, m]) => [r, m.passing]));
     const ciCompare = await compareCi(health, mainFailing, prs, owner), ciTests = await readCiTests(health, prs, owner);
@@ -656,7 +658,7 @@ http.createServer(createApi({ store, config, artifactRoot: ARTIFACTS, mounts: [m
   const git = await mainGit(repo);
   return !git || git('cat-file', '-e', `origin/main:${path}`).then(() => true, () => false);
 }, awsHost: DRY ? null : (await import('../hosts/sbx.mjs')).obsAccess(config.aws?.profile), readPr: async url => (await readPrs([url]))[0] || null,
-  observed: () => ({ planning: () => ({ planning: projectsRead.planning || [], readAt: projectsRead.readAt }), specs: () => ({ ...specView(store.state, specRead()), readAt: projectsRead.readAt }), projects: () => ({ ...buildProjects({ ...projectsRead, works: store.state.work, prs: ownPrs, me: config.githubLogin, meName: config.teamworkName }), readAt: projectsRead.readAt, me: config.githubLogin }), units: fleet?.units || [], prs: openPrs, prsReadAt, idleSince: watches.idleQueues || {}, graceMs: config.notify?.idleQueueGraceMs ?? 300000, queue: lastPlan, busy: lastBusy, drain, health }) }))
+  observed: () => ({ planning: () => ({ planning: projectsRead.planning || [], readAt: projectsRead.readAt }), specs: () => ({ ...specView(store.state, specRead()), readAt: projectsRead.readAt }), projects: () => ({ ...buildProjects({ ...projectsRead, works: store.state.work, prs: ownPrs, me: config.githubLogin, meName: config.teamworkName }), readAt: projectsRead.readAt, me: config.githubLogin }), units: fleet?.units || [], prs: openPrs, prChecks, prsReadAt, idleSince: watches.idleQueues || {}, graceMs: config.notify?.idleQueueGraceMs ?? 300000, queue: lastPlan, busy: lastBusy, drain, health }) }))
   .listen(PORT, '127.0.0.1', () => { log(`API and page on http://127.0.0.1:${PORT}`); apply(restartCommands(store.state, { lead: LEAD, bootAt: now() }), 'factory (restart)'); });
 
 // The sandbox port (sbx workers on the board): MCP over HTTP only. The sandbox network policy allows this port and never

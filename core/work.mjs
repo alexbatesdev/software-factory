@@ -1058,6 +1058,16 @@ export function observeHead(work, { sha, via, isDraft, ancestry }, ctx) {
   return normalize(w, ctx);
 }
 
+/**
+ * W-883: the tests of a red-CI finding that were also red on another head of the same record. The same test red on two
+ * heads isn't a flake, so a flake verdict can't settle it. Unknown when the finding's tests weren't read.
+ */
+export function redBefore(w, f) {
+  const tests = Object.values(f?.source?.tests || {}).flat().filter(Boolean);
+  return (w.findings || []).filter(o => o.id !== f.id && o.source?.type === 'ci' && o.source.head && !sameSha(o.source.head, f.source.head))
+    .flatMap(o => tests.filter(t => Object.values(o.source.tests || {}).flat().includes(t)).map(test => ({ test, finding: o.id, head: o.source.head })));
+}
+
 // Steps a worker follows before touching code, so a red build from main or a flake is noted, never "fixed" (Alex, 2026-11-02).
 const HEALTH_TEXT = {
   conflict: (head, failing, base = 'main') => `Conflicts with ${base} at ${head.slice(0, 7)}. Merge origin/${base} into the branch (merge, never rebase or force push), resolve, run the specs for the files the conflict touched, push.`,

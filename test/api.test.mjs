@@ -683,3 +683,21 @@ test('W-881: triage sizes a stream-bound record before it is queued; a record a 
     assert.equal((await triage('W-2'))[0], 200);
   } finally { f.close(); }
 });
+
+test('W-883: a flake verdict is refused for a test that was also red on an earlier head; red on main still settles it', async () => {
+  const f = await serveWith({});
+  try {
+    f.store.appendAll([{ kind: 'create', payload: { title: 'Calendar fix', links: { pr: PRURL } } }, { kind: 'update', target: 'W-1', payload: { owner: S1, stream: S1 } }], { now: 'n', by: 'test' });
+    const T = 'spec/features/calendar_spec.rb::shows one level down', C = 'ci/circleci: feature-tests';
+    f.store.state.work['W-1'].head = 'b'.repeat(40);
+    f.store.state.work['W-1'].findings = [
+      { id: 'F1', text: 'red', status: 'accepted', note: 'flake', reviewHead: null, source: { type: 'ci', head: 'a'.repeat(40), tests: { [C]: [T] } } },
+      { id: 'F2', text: 'red', status: 'open', note: null, reviewHead: null, source: { type: 'ci', head: 'b'.repeat(40), tests: { [C]: [T, 'spec/other_spec.rb::other'] } } },
+      { id: 'F3', text: 'red', status: 'open', note: null, reviewHead: null, source: { type: 'ci', head: 'b'.repeat(40), tests: { [C]: ['spec/other_spec.rb::other'] } } }];
+    const settle = (findingId, note) => f.act(S1, 'settle_finding', { work: 'W-1', findingId, status: 'accepted', note });
+    const [code, body] = await settle('F2', `flake: ${T}`);
+    assert.equal(code, 409); assert.match(body.error, /also red at aaaaaaa \(F1\)/);
+    assert.equal((await settle('F3', 'flake: spec/other_spec.rb::other'))[0], 200, 'a test red only on this head can still be a flake');
+    assert.equal((await settle('F2', `red on main: ${T}`))[0], 200);
+  } finally { f.close(); }
+});

@@ -330,3 +330,20 @@ test('a ready record parked on an event reads as waiting in its phase label too,
   s.append({ kind: 'event', target: 'W-1', payload: { type: 'wait', who: 'the trial report', what: 'about 11-25', evidence: 'trial running' } }, ctx());
   assert.equal(card(s, 'W-1').phaseLabel, 'Waiting');
 });
+
+test('W-883: a PR red at its head shows red CI and never reads as waiting on reviewers or mergeable, findings settled or not', () => {
+  const s = openStore(':memory:'), c = { now: '2026-12-07T20:30:00.000Z', by: 'test' }, PR = 'https://github.com/o/r/pull/9228';
+  const id = s.append({ kind: 'create', payload: { title: 'Calendar fix', links: { pr: PR } } }, c).id;
+  s.state.work[id].phase = 'awaiting_human_approval';
+  const approved = { state: 'OPEN', isDraft: false, reviewDecision: 'APPROVED', approvedBy: ['qa', 'dev'], mergeState: 'CLEAN', base: 'main', unresolvedThreads: 0, head: 'c4d1a575', approvals: [{ by: 'qa', commit: 'c4d1a575' }, { by: 'dev', commit: 'c4d1a575' }] };
+  const card = (pr, checks) => boardView(s.state, { prs: new Map([[PR, pr]]), prChecks: new Map([[PR, checks]]) }).find(x => x.id === id);
+  const red = card(approved, { head: 'c4d1a575', failing: ['ci/circleci: regression-feature-tests'] });
+  assert.equal(red.label, 'CI is red');
+  assert.equal(red.waiting.who, 'ci');
+  assert.match(red.waiting.text, /^CI is red on #9228 at c4d1a57: ci\/circleci: regression-feature-tests/);
+  assert.notEqual(red.section, 'merge');
+  const waiting = card({ ...approved, reviewDecision: 'REVIEW_REQUIRED', approvals: [] }, { head: 'c4d1a575', failing: ['ci/circleci: regression-feature-tests'] });
+  assert.equal(waiting.label, 'CI is red', 'never "Waiting for review / approval" while red');
+  assert.match(card(approved, { head: 'older00', failing: ['ci/circleci: regression-feature-tests'] }).waiting.text, /^Maybe mergeable/, 'a red read of an older head says nothing about this one');
+  assert.match(card(approved, { head: 'c4d1a575', failing: [] }).waiting.text, /^Maybe mergeable/);
+});

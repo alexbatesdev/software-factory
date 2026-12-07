@@ -20,7 +20,7 @@ import { decideTaskRequests, STUCK_MS } from './task-requests.mjs';
 import { decideAwsRequests } from './aws-access.mjs';
 // W-826: where a support refusal sends a record Alex already called normal work (W-719's override).
 const NOT_SUPPORT = 'If Alex said it is not support (e.g. a checkpoint answered "a normal fix"), have the factory lead clear the mark: triage support: false with his quote (W-719); every support rule then lets it go.';
-import { escapes, needsPrApproval, awaitsPrApproval, wouldAwaitPrApproval, DEFAULT_REPO, TERMINAL, LIVE_ASSIGNMENT, isHotfixBranch, hotfixRepo } from './work.mjs';
+import { escapes, redBefore, sameSha, needsPrApproval, awaitsPrApproval, wouldAwaitPrApproval, DEFAULT_REPO, TERMINAL, LIVE_ASSIGNMENT, isHotfixBranch, hotfixRepo } from './work.mjs';
 import { resolveThreads } from '../effects/threads.mjs';
 import { toolsFor, readTool, READ_TOOLS, CHECKPOINTS_NAME, DECISIONS_NAME } from '../mcp/server.mjs';
 import { DECISION_ID } from './questions.mjs';
@@ -140,6 +140,11 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     if (sizing?.length) return [409, { error: `Size ${args.work} before it's queued: set ${sizing.join(' and ')} (model sonnet for well-scoped work against a clear spec, opus for design, subtle debugging, ambiguous scope or security- and correctness-critical logic; effort low | medium | high | xhigh to match; "default" keeps the stream's own). A Codex stream runs the effort and ignores the model.` }];
     // A new PR nobody asked for starts only after Alex's dashboard click (Alex, 11-09), whoever assigns it.
     if (action === 'assign' && args.kind !== 'review' && s.work[args.work] && needsPrApproval(prGateView(s, s.work[args.work]), config.prApproval)) return [409, { error: `${args.work} would open a new PR that no Teamwork task asked for: it waits for Alex's go on the dashboard (New PRs). Don't ask it as a question.` }];
+    // W-883: a flake verdict can't settle a test that was red on an earlier head too.
+    const fw = s.work[args.work], flakes = !fw ? [] : action === 'settle_finding' && args.status === 'accepted' && /\bflake\b/i.test(args.note || '') ? fw.findings.filter(f => f.id === args.findingId && f.source?.type === 'ci')
+      : action === 'done' && args.noChange && /\bflake\b/i.test(args.evidence || '') ? fw.findings.filter(f => f.status === 'open' && f.source?.type === 'ci' && sameSha(f.source.head, fw.head)) : [];
+    const repeat = flakes.flatMap(f => redBefore(fw, f).map(r => ({ ...r, of: f.id })))[0];
+    if (repeat) return [409, { error: `${repeat.of} can't be settled as a flake: ${repeat.test} was also red at ${repeat.head.slice(0, 7)} (${repeat.finding}). The same test red on two heads isn't a flake (W-883): fix it, or show it red on main ("red on main: <test>").` }];
     if (action === 'done' && args.noChange && supportOf(s, args.work)) args = { ...args, support: true };
     // A plan brought to Alex before any code (W-709): with his answer still open, the discovery round ends, not the record.
     if (action === 'done') args = { ...args, awaitsGo: !!(args.noChange && !args.support && s.work[args.work] && derivedCtx(s, args.work).openQuestions > 0) };
