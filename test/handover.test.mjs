@@ -52,3 +52,18 @@ test("a supervisor can't start or report a live round another stream holds unles
     assert.deepEqual(await act(S1, 'progress', { work: 'W-1', assignmentId: 'R6', stage: 'working', expectedVersion: 2, owner: 'sbx: stream-1' }), [200, undefined], 'a round the factory routed to this stream');
   } finally { server.close(); }
 });
+
+test('a job factory lead queued and the host supervisor handed to its worker keeps the next round on the host stream (W-911: W-106 R2)', async () => {
+  const { autoDispatchPlan } = await import('../core/dispatch.mjs');
+  const store = openStore(':memory:', { supervisors: ['sup: host'] });
+  const as = by => (action, args) => { for (const c of commandsFor(action, args)) store.append(c, { now: '2026-12-08T20:30:00.000Z', by }); };
+  as('local-head')('create', { title: 'Merge main into #72', by: 'local-head' });
+  as('local-head')('set_owner', { work: 'W-1', owner: 'sup: host', pin: true });
+  as('factory lead')('assign', { work: 'W-1', assignmentId: 'R1', kind: 'fixes', status: 'queued', evidence: 'Alex asked' });
+  as('sup: host')('progress', { work: 'W-1', assignmentId: 'R1', stage: 'started', expectedVersion: 1, owner: 'w106-r1-conflict' });
+  as('sup: host')('done', { work: 'W-1', assignmentId: 'R1', head: 'a'.repeat(40), expectedVersion: 2 });
+  assert.equal(store.state.work['W-1'].owner, 'w106-r1-conflict');
+  const place = autoDispatchPlan(Object.values(store.state.work), { supervisors: { 'sup: host': {} } }).find(p => p.id === 'W-1');
+  assert.equal(place?.request, 'W-1/R1');
+  assert.doesNotMatch(place.reason || '', /not a stream/);
+});

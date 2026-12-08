@@ -143,8 +143,8 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
     const pastQuestions = githubRound || job?.type === 'review';
     // A waiting round's derived wait names its stream picking it up, which is this queue, not a blocker; a question doesn't hold GitHub's round.
     if (w.waitingOn && !(job && (labels.includes(w.waitingOn.who) || workers.has(w.waitingOn.who))) && !(pastQuestions && QUESTION_ID.test(w.waitingOn.who))) { wait(`waiting on ${w.waitingOn.who}: ${w.waitingOn.what}`); return; }
-    // A host worker has a per-job label, so it counts as a worker when its stream's supervisor recorded it (W-602).
-    const briefedBy = l => (w.assignments || []).some(a => a.owner === w.owner && a.by === l);
+    // A host worker has a per-job label, so it counts as a worker when its stream's supervisor recorded it or handed it the job (W-602, W-911).
+    const briefedBy = l => (w.assignments || []).some(a => a.owner === w.owner && (a.by === l || a.ownedBy === l));
     if (w.owner && !labels.includes(w.owner) && !workers.has(w.owner) && !(labels.includes(w.stream) && briefedBy(w.stream))) { wait(`owned by ${w.owner}, not a stream`); return; }
     if (job?.type === 'review' && onPr(w)) {
       const mover = works.find(o => o.id !== w.id && onPr(o) === onPr(w) && !TERMINAL.includes(o.phase) && liveJob(o));

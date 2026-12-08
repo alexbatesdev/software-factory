@@ -520,6 +520,13 @@ test("a host worker's label as owner doesn't hold its record's next round from t
   assert.match(plan([hostRun('someone-else')])['W-599'].reason, /not a stream/);
 });
 
+test("a host worker the stream handed a lead-queued job doesn't hold the next round as \"not a stream\" (W-911: W-106 R2)", () => {
+  const run = ownedBy => w('W-106', { phase: 'review', owner: 'w106-r1-conflict', stream: S1, streamPin: { by: 'local-head' }, requests: [{ id: 'R2', type: 'review', at: 't', by: S1, ack: null }],
+    assignments: [{ id: 'R1', kind: 'fixes', owner: 'w106-r1-conflict', ownedBy, status: 'done', by: 'factory lead' }] });
+  assert.notEqual(plan([run(S1)])['W-106'].action, null, plan([run(S1)])['W-106'].reason);
+  assert.match(plan([run('someone-else')])['W-106'].reason, /not a stream/);
+});
+
 test("a round routed off its free stream names why, never \"busy with undefined\" (W-613: W-588 R3)", () => {
   const c = { ...cfg, supervisors: { [S1]: { agent: 'codex' }, [S2]: {} } };
   const review = loose('W-1', { phase: 'review', stream: S1, requests: [{ id: 'R3', type: 'review', at: 't', by: 'x', ack: null }] });
