@@ -154,7 +154,7 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     // DQ-332 a: a flake verdict while the PR is still red at its head names the one CircleCI run started to prove it.
     const checks = fw && observed().prChecks?.get(fw.links?.pr), redNow = checks && sameSha(checks.head, fw.head) && checks.failing?.length;
     const rerun = action === 'done' ? args.noChange?.rerun : args.rerun;
-    if (config.ciRerun?.enabled && flakes.length && redNow && !String(rerun || '').trim())
+    if (featureOn(s, config, 'ciRerun') && flakes.length && redNow && !String(rerun || '').trim())
       return [409, { error: `${flakes.map(f => f.id).join(', ')}: CI is still red at ${fw.head.slice(0, 7)} (${checks.failing.join(', ')}), so a flake verdict needs one CircleCI rerun (DQ-332). Start it with the circleci trigger_run tool on branch ${fw.links?.branch || "the PR's branch"} at ${fw.head.slice(0, 7)}, then pass its pipeline id as ${action === 'done' ? 'noChange.rerun' : 'rerun'}. The factory follows that run: green confirms the flake, red on the same test reopens the finding for a fix.` }];
     if (action === 'done' && args.noChange && supportOf(s, args.work)) args = { ...args, support: true };
     // A plan brought to Alex before any code (W-709): with his answer still open, the discovery round ends, not the record.

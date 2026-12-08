@@ -413,7 +413,7 @@ async function githubTick() {
     apply([...headCommands(s, heads, { owner, now: now(), standingWaiver: config.standingWaiver, ancestry }), ...healthCommands(s, health, { owner, now: now(), ...skipped(), mainGreen, mainFailing, mainPassing, ciTests, ciMessages, ciCompare, subtasks: subtasksOf(projectsRead.trees), branches: new Map([...prs].map(([id, p]) => [id, p.branch])) })], 'github');
     apply(sourceCommands(store.state, prs, 'pr', parseAcs, skipped()), 'poller');
     // DQ-332 a: follow each CircleCI rerun a flake verdict named; green confirms it, red reopens the finding.
-    if (config.ciRerun?.enabled && circleReady()) for (const d of rerunsDue(store.state)) try {
+    if (featureOn(store.state, config, 'ciRerun') && circleReady()) for (const d of rerunsDue(store.state)) try {
       const f = store.state.work[d.work].findings.find(x => x.id === d.finding), v = rerunVerdict(f, await readPipeline(d.id));
       if (v) apply([{ kind: 'event', target: d.work, payload: v }], 'circleci (rerun)');
     } catch (e) { once(`rerun ${d.work} ${d.finding} (${d.id}): ${e.message}`); }
@@ -468,13 +468,13 @@ async function githubTick() {
 // Off by default: with config.escalation.enabled false it only logs who it would request.
 async function escalationTick(prs) {
   const s = store.state, t = now();
-  const ask = escalationAsk(s, t, config.escalation?.enabled);
+  const escalationOn = featureOn(s, config, 'escalation'), ask = escalationAsk(s, t, escalationOn);
   if (ask) apply([ask], 'factory (escalation)');
   const open = currentDev(s.escalationDev, t) && openEscalationAsk(s, t);
   if (open) apply([{ kind: 'question_close', target: open, payload: { note: `Set: ${s.escalationDev.login} (by ${s.escalationDev.by}).` } }], 'factory (escalation)');
   const byWork = new Map(Object.values(s.work).filter(w => w.links?.pr).flatMap(w => { const p = prs.find(x => x.url === w.links.pr); return p ? [[w.id, p]] : []; }));
   for (const r of escalationPlan(s, byWork, { isSupport: id => supportOf(s, id), now: t })) {
-    if (!config.escalation?.enabled || DRY) { once(`escalation (off): would request ${r.login} on ${r.pr} (${r.work})`); continue; }
+    if (!escalationOn || DRY) { once(`escalation (off): would request ${r.login} on ${r.pr} (${r.work})`); continue; }
     const ok = await requestReview(r.pr, r.login).catch(e => { log(`escalation ${r.login} on ${r.pr}: ${e.message}`); return false; });
     if (ok) apply([{ kind: 'event', target: r.work, payload: { type: 'escalation_requested', login: r.login, pr: r.pr } }], 'factory (escalation)');
     else once(`escalation ${r.login} on ${r.pr}: GitHub doesn't show the request after the call`);
@@ -493,7 +493,7 @@ async function rerequestTick() {
       if (p?.open && p.author === config.githubLogin) prs.push(p);
   await escalationTick(prs);
   for (const r of rerequestPlan(s.work, prs, { maxAgeMs: (config.rerequest?.maxAgeDays ?? 7) * 86400000, coolMs: (config.rerequest?.cooldownHours ?? 2) * 3600000, limit: config.rerequest?.perTick ?? 3 })) {
-    if (!config.rerequest?.enabled || DRY) { once(`re-request (off): would re-request ${r.reviewer} on ${r.pr} (${r.work}, ${r.state} at ${r.reviewAt})`); continue; }
+    if (!featureOn(store.state, config, 'rerequest') || DRY) { once(`re-request (off): would re-request ${r.reviewer} on ${r.pr} (${r.work}, ${r.state} at ${r.reviewAt})`); continue; }
     const ok = await requestReview(r.pr, r.reviewer).catch(e => { log(`re-request ${r.reviewer} on ${r.pr}: ${e.message}`); return false; });
     if (ok) apply([{ kind: 'event', target: r.work, payload: { type: 'reviewer_rerequested', reviewer: r.reviewer, reviewAt: r.reviewAt, head: r.head, state: r.state } }], 'factory (re-request)');
     else once(`re-request ${r.reviewer} on ${r.pr}: GitHub doesn't show the request after the call`);
