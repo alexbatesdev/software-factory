@@ -44,6 +44,14 @@ test('a wake into a pane holding unsent text waits, and goes through once the bo
   assert.equal(holdForInput(pane('❯ half a sentence'), 15 * 60000), false, 'a box stuck with text cannot hold notices forever');
 });
 
+test("an idle nudge to the factory developer waits while Alex types in its pane, like local-head (W-798, 12-08 21:52Z)", async () => {
+  const { waitsForInput } = await import('../core/wake.mjs');
+  const config = { factory: { seats: [{ label: 'local-head', stays: true }, { label: 'factory-developer', stays: true }, { label: 'factory lead' }] } };
+  assert.equal(waitsForInput(config, 'factory-developer'), true);
+  assert.equal(waitsForInput(config, 'local-head'), true);
+  assert.equal(waitsForInput(config, 'factory lead'), false, 'a seat Alex does not talk to is not held');
+});
+
 test("a peer's message to local-head goes through the factory's wake, which waits while Alex is typing there (W-806)", async () => {
   const { refusal } = await import('../core/capabilities.mjs');
   const { wakePlan, waitsForInput, holdForInput } = await import('../core/wake.mjs');
