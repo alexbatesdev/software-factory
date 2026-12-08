@@ -253,6 +253,10 @@ function finish(state, row, observed, touched, supervisors) {
   const live = started && t?.assignments?.find(a => a.id === p.assignmentId && ['started', 'blocked'].includes(a.status));
   if (live && t.stream && t.stream !== observed.by && !t.streamPin && (observed.supervisors || []).includes(observed.by) && observed.now >= STREAM_FOLLOWS_FROM)
     state.work[touched] = { ...t, stream: observed.by, updates: [...t.updates, { at: observed.now, by: 'board', text: `Stream moved from ${t.stream} to ${observed.by}: it started ${live.id} there.` }] };
+  // A record waiting on another W-n is released once that record is done or cancelled, as an answered question releases (W-375).
+  if (t && W.TERMINAL.includes(t.phase) && observed.now >= RECORD_RELEASES_FROM)
+    for (const r of Object.values(state.work)) if (r.waitingOn?.who === t.id)
+      state.work[r.id] = { ...r, waitingOn: null, updates: [...r.updates, { at: observed.now, by: observed.by, text: `No longer waiting on ${t.id}: it is ${t.phase}.` }] };
   // Ready labels drop as soon as a dependency regresses, not only on the item's own events. Never pass on this row's observations.
   for (const [wid, w] of Object.entries(state.work)) {
     if (['ready_for_human', 'awaiting_human_approval'].includes(w.phase)) state.work[wid] = W.normalize(w, { now: observed.now, by: 'board', ...derivedCtx(state, wid, { now: observed.now }) });
@@ -290,6 +294,7 @@ function sharePrReview(state, id, e, ctx) {
 // A task or PR seen by a poller: refresh its record, attach it to the record that carries it, or open a new one.
 // From here a live record that links a Teamwork task URL is that task's record (W-353: W-352 and W-354 were one task). Gated for replay.
 const ANSWER_RELEASES_FROM = '2026-11-10T22:45:00.000Z';
+const RECORD_RELEASES_FROM = '2026-12-08T23:30:00.000Z';
 const TW_LINK_FROM = '2026-11-10T19:15:00.000Z';
 const twLinked = (state, item) => item.kind === 'task' && Object.values(state.work).find(w => !W.TERMINAL.includes(w.phase) && !w.source?.key?.startsWith('tw-')
   && `tw-${String(w.links?.source || '').match(/teamwork\.com\/app\/tasks\/(\d+)/)?.[1]}` === item.id);

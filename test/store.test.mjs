@@ -356,6 +356,21 @@ test("an answered question releases a record wait that names it (W-375: W-316 st
   assert.equal(s.state.work[id].waitingOn, null);
 });
 
+test("a record parked on another W-n is released when that record is resolved (W-891, W-892 still waited on W-879 after it was done)", async () => {
+  const { commandsFor } = await import('../core/actions.mjs');
+  const s = openStore(':memory:'), c = { now: '2026-12-08T23:40:00.000Z', by: 'factory-developer' };
+  const a = s.append({ kind: 'create', payload: { title: 'Context rollover', kind: 'factory' } }, c).id;
+  const b = s.append({ kind: 'create', payload: { title: 'Agent interchangeable', kind: 'factory' } }, c).id;
+  const other = s.append({ kind: 'create', payload: { title: 'Unrelated' } }, c).id;
+  s.append({ kind: 'event', target: b, payload: { type: 'wait', who: a, what: 'queued behind it', evidence: 'x' } }, c);
+  s.append({ kind: 'event', target: other, payload: { type: 'wait', who: 'Alex', what: 'his call', evidence: 'x' } }, c);
+  s.appendAll(commandsFor('resolve', { work: a, note: 'done in abc123' }), c);
+  assert.equal(s.state.work[a].phase, 'done');
+  assert.equal(s.state.work[b].waitingOn, null);
+  assert.match(s.state.work[b].updates.at(-1).text, new RegExp(`No longer waiting on ${a}: it is done`));
+  assert.equal(s.state.work[other].waitingOn.who, 'Alex', 'a wait on anything else stays');
+});
+
 test('a shared PR passing internal review on one record settles that review round on its same-work partner (W-438: W-44 stuck in fixes after W-74 passed on #8301)', async () => {
   const { commandsFor } = await import('../core/actions.mjs');
   const s = openStore();
