@@ -129,7 +129,7 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
   const place = w => {
     const job = waitingRequest(w, told);
     const wait = reason => out.push({ id: w.id, action: null, reason, ...(job ? { request: `${w.id}/${job.id}` } : {}) });
-    const holds = w.priority === 1 || isHotfix(w) ? runningOn : busy;
+    const holds = w.kind !== 'scout' && (w.priority === 1 || isHotfix(w)) ? runningOn : busy;
     const track = trackOf(w, cfg);
     if (track === 'excluded') { wait('Excluded in config.autoDispatch.exclude'); return; }
     if (track === 'trusted-review') { wait('a trusted review, not stream work'); return; }
@@ -206,36 +206,48 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
   };
   // Priority and support work go before any job not mid-flight, a parked job's resume included (Alex, 11-09); support first (W-680).
   const first = w => w.priority === 1 || w.support || isHotfix(w);
-  order.filter(first).forEach(place);
   // A job the factory paused for a disk recycle resumes before other parked work (W-571): it was stopped mid-round.
-  for (const w of works.filter(parkedOnly).sort((a, b) => (b.parked || []).some(x => x.cleared && x.recycle) - (a.parked || []).some(x => x.cleared && x.recycle))) {
+  const parkedJobs = works.filter(parkedOnly).sort((a, b) => (b.parked || []).some(x => x.cleared && x.recycle) - (a.parked || []).some(x => x.cleared && x.recycle));
+  const resume = w => {
     const p = (w.parked || []).find(x => x.cleared), own = routeOf(w, labels);
-    if (!p || !own) continue;
+    if (!p || !own) return;
     // A parked job isn't mid-flight, so support or priority work resumes on any free stream when its own is busy (W-313: W-671).
     const moveOff = busy.has(own) && first(w) && !w.streamPin;
     const elsewhere = moveOff ? labels.find(l => l !== own && !busy.has(l) && canTake(w, l, cfg.supervisors)) || null : null;
     const to = elsewhere || own;
-    if (busy.has(to)) { out.push({ id: w.id, action: null, reason: `${p.waitingOn} cleared; ${to} is busy with ${busy.get(to)}, resumes next` }); continue; }
+    if (busy.has(to)) { out.push({ id: w.id, action: null, reason: `${p.waitingOn} cleared; ${to} is busy with ${busy.get(to)}, resumes next` }); return; }
     busy.set(to, w.id); runningOn.set(to, w.id);
     const worker = cfg.supervisors[to]?.worker || to;
     out.push({ id: w.id, action: 'resume', to, ...(elsewhere ? { from: own } : {}), ...(p.owner && p.owner !== worker ? { owner: worker } : {}), assignmentId: p.assignmentId, version: p.version,
       reason: `${p.why || `${p.waitingOn} cleared`}, ${to} is free${elsewhere && busy.has(own) ? ` (${own} is busy with ${busy.get(own)})` : ''}` });
-  }
-  order.filter(w => !first(w)).forEach(place);
+  };
   // W-582: a round a supervisor queued for its own worker, with no worker live on the record, while its stream runs another
   // record's job: after the fallback wait it's offered to a free stream that can take it.
   const workerStream = new Map(Object.entries(cfg.supervisors || {}).filter(([, v]) => v?.worker).map(([l, v]) => [v.worker, l]));
   const wait = cfg.agentFallbackMs ?? FALLBACK_MS, nowMs = cfg.now ? Date.parse(cfg.now) : null;
-  if (nowMs != null) for (const w of works) {
-    if (TERMINAL.includes(w.phase) || liveJob(w) || w.streamPin || out.some(x => x.id === w.id && x.action)) continue;
+  const offer = w => {
+    if (TERMINAL.includes(w.phase) || liveJob(w) || w.streamPin || out.some(x => x.id === w.id && x.action)) return;
     const a = (w.assignments || []).find(x => x.status === 'queued' && workerStream.get(x.owner) === w.stream);
     const runner = a && works.find(o => o.id !== w.id && o.stream === w.stream && liveJob(o));
-    if (!runner || !(nowMs - Date.parse(a.at || 0) >= wait)) continue;
+    if (!runner || !(nowMs - Date.parse(a.at || 0) >= wait)) return;
     const to = labels.find(l => l !== w.stream && !busy.has(l) && canTake(w, l, cfg.supervisors));
-    if (!to) continue;
+    if (!to) return;
     busy.set(to, w.id);
     out.push({ id: w.id, action: 'offer', to, from: w.stream, assignmentId: a.id, version: a.version, kind: a.kind, evidence: a.evidence || null,
       reason: `${a.id} (${a.kind}) has waited since ${a.at} for ${a.owner}, and ${w.stream} is busy with ${runner.id}; ${to} is free` });
+  };
+  // A scout only takes capacity left after delivery, including a resume or an overdue offer (W-908).
+  for (const scouting of [false, true]) {
+    // Delivery can displace discovery; a second scout cannot take a worker already committed to scouting.
+    if (scouting) for (const w of works) {
+      const to = routeOf(w, labels);
+      if (to && w.kind === 'scout' && !TERMINAL.includes(w.phase) && (isRunning(w) || active(told)(w)) && !busy.has(to)) busy.set(to, w.id);
+    }
+    const eligible = w => (w.kind === 'scout') === scouting;
+    order.filter(w => eligible(w) && first(w)).forEach(place);
+    parkedJobs.filter(eligible).forEach(resume);
+    order.filter(w => eligible(w) && !first(w)).forEach(place);
+    if (nowMs != null) works.filter(eligible).forEach(offer);
   }
   return out;
 }

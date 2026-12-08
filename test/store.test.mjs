@@ -322,11 +322,14 @@ test('the board developer settles a finding by hand with a note (resolved or acc
 });
 
 test('a scout is created ready, its dispatch reaches its stream, it proposes build work linked back, and closes with no change', async () => {
+  const { scoutPlan } = await import('../core/scout.mjs');
   const { commandsFor } = await import('../core/actions.mjs');
   const { eligibleRequests } = await import('../core/notifier.mjs');
   const S = 'sup: stream-1', s = openStore(':memory:', { supervisors: [S] });
   const act = (action, args) => s.appendAll(commandsFor(action, args), ctx({ by: S }));
-  const { id } = s.append({ kind: 'create', payload: { title: 'Sentry scout', kind: 'scout', owner: S, phase: 'ready', priority: 4 } }, ctx());
+  const cfg = { supervisors: { [S]: {} }, scout: { projects: ['app'], maxProposals: 3, maxUntriaged: 5 } };
+  const first = scoutPlan([], [], cfg, ctx().now).create;
+  const { id } = s.append({ kind: 'create', payload: first }, ctx());
   assert.deepEqual([s.state.work[id].phase, s.state.work[id].stream], ['ready', S]);
   s.append(ev(id, { type: 'transition', to: 'queued' }), ctx());
   s.append(ev(id, { type: 'request', request: 'dispatch' }), ctx());
@@ -336,8 +339,11 @@ test('a scout is created ready, its dispatch reaches its stream, it proposes bui
   act('progress', { work: id, discovery: 'NoMethodError in people_controller.rb:88', text: 'Sentry link, reproduced' });
   const proposed = Object.values(s.state.work).find(x => x.proposedFrom === id);
   assert.deepEqual([proposed.kind, proposed.phase], ['build', 'proposed']);
-  act('done', { work: id, assignmentId: 'A1', expectedVersion: 1, noChange: { verifiedOn: 'abc1234', evidence: '1 filed, 2 skipped' } });
+  act('done', { work: id, assignmentId: 'A1', expectedVersion: 1, noChange: { verifiedOn: 'abc1234', evidence: 'Coverage: complete\n1 filed, 2 skipped' } });
   assert.equal(s.state.work[id].phase, 'done');
+  const replay = s.replay();
+  assert.deepEqual(replay.work[id].source.scan, first.source.scan);
+  assert.equal(scoutPlan(Object.values(replay.work), [], cfg, ctx().now).create.source.scan.pass, 'other');
 });
 
 test("an answered question releases a record wait that names it (W-375: W-316 still showed TB-210)", async () => {

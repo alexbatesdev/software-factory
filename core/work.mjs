@@ -87,7 +87,7 @@ export const hotfixRepo = w => (w.repo || DEFAULT_REPO) === DEFAULT_REPO;
 export const isHotfix = w => !!w.hotfix || isHotfixBranch(w.links?.branch);
 // Support goes ahead of every non-support job, Alex-prioritised ones included (Alex, 11-30, W-680); within a rank, priority then oldest.
 const rank = w => isHotfix(w) ? 0 : w.support ? 1 : (w.findings || []).some(isBlocker) ? 2 : 2 + (w.priority ?? 3);
-export const queueOrder = (a, b) => rank(a) - rank(b) || (a.priority ?? 3) - (b.priority ?? 3) || Number(a.id.slice(2)) - Number(b.id.slice(2));
+export const queueOrder = (a, b) => Number(a.kind === 'scout') - Number(b.kind === 'scout') || rank(a) - rank(b) || (a.priority ?? 3) - (b.priority ?? 3) || Number(a.id.slice(2)) - Number(b.id.slice(2));
 // A dependency counts as finished once its work is through internal review.
 export const SATISFIES_DEPS = ['ready_for_human', 'awaiting_human_approval', 'awaiting_confirmation', 'done'];
 const UPDATABLE = ['title', 'objective', 'priority', 'deps', 'owner', 'stream', 'streamPin', 'parent', 'links', 'kind', 'checksApplicable', 'requiredChecks', 'repo', 'externalDeps', 'aliases', 'support', 'model', 'effort', 'alexAsked', 'designCheck'];

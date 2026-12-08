@@ -157,8 +157,8 @@ test('a host stream also takes records on the branches it names, so Mutation wor
   assert.notEqual(p['W-3'].to, H);
 });
 
-import { scoutPlan, sentryCited } from '../core/scout.mjs';
-const SC = { maxProposals: 3, gapHours: 6, maxUntriaged: 5, projects: ['web', 'app-eu'] };
+import { scoutPlan, sentryCited, sentryTracked } from '../core/scout.mjs';
+const SC = { maxProposals: 3, retryHours: 6, maxUntriaged: 5, projects: ['web', 'app-eu'] };
 const scfg = { ...cfg, scout: SC };
 const NOW = '2026-11-09T12:00:00.000Z';
 const scout = (id, over = {}) => w(id, { kind: 'scout', phase: 'done', completion: { at: '2026-11-09T05:00:00.000Z' }, assignments: [{ id: 'R1', status: 'done' }], ...over });
@@ -167,18 +167,19 @@ test('an idle stream with nothing to dispatch gets a Sentry scout that skips iss
   const works = [w('W-1', { phase: 'implementation' }), loose('W-2', { owner: null, phase: 'done', links: { sentry: 'https://acmeapp.sentry.io/issues/6012345678/' }, updates: [{ text: 'Seen as APP-EU-2K4 too' }] })];
   const p = scoutPlan(works, autoDispatchPlan(works, scfg), scfg, NOW);
   assert.equal(p.to, S2, 'the free stream, not the one building W-1');
-  assert.deepEqual([p.create.kind, p.create.owner, p.create.phase, p.create.title], ['scout', S2, 'ready', 'Sentry scout 2026-11-09 12:00Z']);
+  assert.deepEqual([p.create.kind, p.create.owner, p.create.phase, p.create.source.scan.pass], ['scout', S2, 'ready', 'enterprise']);
   assert.match(p.create.objective, /6012345678, APP-EU-2K4/);
-  assert.match(p.create.objective, /web, app-eu/);
+  assert.match(p.create.objective, /Project web only/);
   assert.match(p.create.objective, /at most 3/);
   assert.match(p.create.objective, /actually broken and actually matters/);
 });
 
-test('no scout while work dispatches, a scout is open, the last closed under 6 h ago, or 5 of its proposals wait for triage', () => {
+test('use leftover capacity after delivery, respecting open scouts and the untriaged proposal limit', () => {
   const none = (works, now = NOW) => scoutPlan(works, autoDispatchPlan(works, scfg), scfg, now).to;
-  assert.equal(none([w('W-1')]), undefined, 'a ready record takes the stream instead');
+  assert.equal(none([w('W-1')]), S2, 'a ready record takes S1 first');
+  assert.equal(none([w('W-1'), w('W-2', { owner: S2 })]), undefined);
   assert.equal(none([scout('W-1', { phase: 'queued' })]), undefined);
-  assert.equal(none([scout('W-1')], '2026-11-09T10:59:00.000Z'), undefined);
+  assert.equal(none([scout('W-1')], '2026-11-09T10:59:00.000Z'), S1, 'a legacy unscoped run does not suppress the new targeted search');
   assert.equal(none([scout('W-1')]), S1);
   const proposals = n => Array.from({ length: n }, (_, i) => loose(`W-${i + 2}`, { owner: null, phase: i % 2 ? 'intake' : 'proposed', proposedFrom: 'W-1' }));
   assert.equal(none([scout('W-1'), ...proposals(5)]), undefined);
@@ -200,7 +201,67 @@ test('a scout dropped or expired before any stream started it starts no gap: the
   const none = works => scoutPlan(works, autoDispatchPlan(works, scfg), scfg, NOW).to;
   const dropped = scout('W-1', { phase: 'cancelled', completion: { at: '2026-11-09T11:59:00.000Z' }, assignments: [] });
   assert.equal(none([dropped]), S1);
-  assert.equal(none([{ ...dropped, assignments: [{ id: 'R1', status: 'done' }] }]), undefined, 'a scout that ran still spaces the next');
+  const scoped = { ...dropped, source: { scan: { project: 'web', pass: 'enterprise', start: '2026-10-26T12:00:00.000Z', end: NOW } } };
+  assert.equal(scoutPlan([scoped], [], scfg, NOW).create.source.scan.project, 'web', 'never run: reclaim the same search');
+  assert.equal(scoutPlan([{ ...scoped, assignments: [{ id: 'R1', status: 'done' }] }], [], scfg, NOW).create.source.scan.project, 'app-eu', 'a scout that ran spaces only its own search');
+});
+
+test('W-908: distinct priority searches precede general errors, and only fully covered windows advance', () => {
+  const history = [];
+  const next = (now = NOW) => scoutPlan(history, [], scfg, now).create;
+  for (const [pass, project, evidence] of [
+    ['enterprise', 'web', 'Coverage: incomplete\nHTTP 403'],
+    ['enterprise', 'app-eu', 'Coverage: complete\nZero matches, read all pages'],
+    ['other', 'web', 'Coverage: incomplete\nPage cap'],
+    ['other', 'app-eu', 'No coverage receipt'],
+  ]) {
+    const run = next(), { scan } = run.source;
+    assert.deepEqual([scan.pass, scan.project, scan.end], [pass, project, NOW]);
+    assert.match(run.objective, /Zero matches.*exhausted pagination/);
+    history.push(scout('W-' + (history.length + 1), { source: run.source, completion: { at: NOW, kind: 'no-change', evidence } }));
+  }
+  assert.equal(next('2026-11-09T12:59:00.000Z'), undefined, 'no unchanged window is searched again');
+  const delta = next('2026-11-09T13:01:00.000Z').source.scan;
+  assert.deepEqual([delta.project, delta.pass, delta.start, delta.end], ['app-eu', 'enterprise', NOW, '2026-11-09T13:00:00.000Z']);
+  const retry = next('2026-11-09T18:01:00.000Z').source.scan;
+  assert.equal(retry.previous, 'W-1');
+  assert.deepEqual([retry.start, retry.end], [history[0].source.scan.start, NOW], 'resume the identical filters so a saved cursor remains valid');
+  history.push(scout('W-5', { source: { scan: retry }, completion: { at: '2026-11-09T18:10:00.000Z', kind: 'no-change', evidence: 'Coverage: complete\nExhausted remaining pages' } }));
+  const resumed = scoutPlan(history.filter(w => w.source.scan.project === 'web' && w.source.scan.pass === 'enterprise'), [], { ...scfg, scout: { ...SC, projects: ['web'] } }, '2026-11-09T18:11:00.000Z');
+  assert.equal(resumed.create.source.scan.pass, 'other', 'the remaining untouched scope runs first');
+  const coveredHistory = history.filter(w => w.source.scan.project === 'web');
+  coveredHistory.push(scout('W-6', { source: { scan: resumed.create.source.scan }, completion: { at: '2026-11-09T18:15:00.000Z', evidence: 'Coverage: complete' } }));
+  const afterRetry = scoutPlan(coveredHistory, [], { ...scfg, scout: { ...SC, projects: ['web'] } }, '2026-11-09T18:16:00.000Z').create.source.scan;
+  assert.deepEqual([afterRetry.previous, afterRetry.start], ['W-5', NOW]);
+});
+
+test('W-908: an older ready scout yields to queued delivery even at equal priority; a draining stream cannot scout', () => {
+  const works = [w('W-1', { kind: 'scout', priority: 4 }), w('W-2', { priority: 4, phase: 'queued' })];
+  const planned = plan(works);
+  assert.equal(planned['W-2'].action, 'request');
+  assert.equal(planned['W-1'].action, null);
+  assert.equal(scoutPlan([], [{ id: 'W-2', action: 'request', to: S1 }], { ...scfg, drain: new Map([[S2, 'offline']]) }, NOW).create, undefined);
+});
+
+test('W-908: a second idle sandbox can search a distinct project, while an unscoped scout reserves both', () => {
+  const first = scoutPlan([], [], scfg, NOW).create;
+  const running = w('W-1', { ...first, phase: 'implementation', assignments: [{ id: 'R1', status: 'started' }] });
+  const second = scoutPlan([running], [], scfg, NOW);
+  assert.deepEqual([second.to, second.create.source.scan.project, second.create.source.scan.pass], [S2, 'app-eu', 'enterprise']);
+  const queued = loose('W-2', second.create);
+  assert.equal(plan([running, queued])['W-2'].to, S2, 'the ordinary dispatcher also reserves the running scout worker');
+  assert.equal(scoutPlan([running, queued], [], scfg, NOW).create, undefined);
+  assert.equal(scoutPlan([{ ...running, source: { type: 'manual' } }], [], scfg, NOW).create, undefined);
+});
+
+test('scout inventories and classification samples do not block filing an untracked issue; a real record still does', () => {
+  const works = [
+    { id: 'W-1', kind: 'factory', updates: [{ text: 'Verified classification on WEB-A' }] },
+    { id: 'W-2', kind: 'scout', updates: [{ text: 'WEB-A last seen yesterday' }] },
+    { id: 'W-3', kind: 'build', objective: 'WEB-B fails at checkout' },
+  ];
+  assert.deepEqual(sentryCited(works, SC.projects), ['WEB-B']);
+  assert.deepEqual(sentryTracked(works, SC.projects, 'WEB-A and WEB-B'), { 'WEB-B': ['W-3'] });
 });
 
 test("the scout re-checks held scout proposals whose review is due, posting Sentry counts on each (W-787: 16 held proposals, no Sentry at the factory lead's seat)", () => {

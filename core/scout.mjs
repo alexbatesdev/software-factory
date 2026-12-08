@@ -1,7 +1,7 @@
 // The Sentry scout (Alex, 11-09): a free stream with nothing to dispatch looks in Sentry for errors worth a small fix.
 // Pure: the server creates the record the plan names, and auto-dispatch sends it like any job.
 import { busyStreams, canTake } from './dispatch.mjs';
-import { TERMINAL, DEFAULT_REPO } from './work.mjs';
+import { TERMINAL, DEFAULT_REPO, isFactoryWork } from './work.mjs';
 
 /** Sentry issue ids (from issue URLs) and short ids of the scanned projects in a text. */
 function sentryIds(text, projects) {
@@ -13,31 +13,66 @@ function sentryIds(text, projects) {
 }
 const textOf = w => [w.title, w.objective, ...Object.values(w.links || {}), ...(w.updates || []).map(u => u.text)].join('\n');
 
-/** Sentry issue ids (from issue URLs) and short ids of the scanned projects cited anywhere on the board. */
+// An inventory entry or a classification example in a factory policy note is evidence, not a product issue claim.
+function trackedIds(w, projects) {
+  if (w.kind === 'scout') return [];
+  const text = isFactoryWork(w) ? [w.title, ...Object.values(w.links || {})].join('\n') : textOf(w);
+  return sentryIds(text, projects);
+}
 export function sentryCited(works, projects) {
-  return [...new Set(works.flatMap(w => sentryIds(textOf(w), projects)))].sort();
+  return [...new Set(works.flatMap(w => trackedIds(w, projects)))].sort();
 }
 
 /** W-608: each Sentry id in `text` that a record other than a scout already cites, with the records citing it. */
 export function sentryTracked(works, projects, text) {
   const ids = new Set(sentryIds(text, projects)), out = {};
-  for (const w of works) if (w.kind !== 'scout') for (const id of sentryIds(textOf(w), projects)) if (ids.has(id)) out[id] = [...new Set([...(out[id] || []), w.id])];
+  for (const w of works) for (const id of trackedIds(w, projects)) if (ids.has(id)) out[id] = [...new Set([...(out[id] || []), w.id])];
   return out;
 }
 
 /** The scout's brief, one template. */
-export function scoutBrief({ projects, maxProposals }, skip, recheck = []) {
+export function scoutBrief({ projects, maxProposals }, skip, recheck = [], scan) {
+  const scope = scan ? `Project ${scan.project} only. Search unresolved production issues with lastSeen >= ${scan.start} and lastSeen < ${scan.end} (UTC).` : `Search unresolved production issues seen in the last 14 days in ${projects.join(', ')}.`;
+  const priority = 'Enterprise Client Error. Read the classification evidence on W-908 from the W-909 supervised scout. Use the exact logger, exception type, tag key/value or title verified on an actual issue/event, citing its short ID. If the field is still unknown, inspect candidate issue metadata with the existing read access. A title search alone cannot establish absence.';
+  const pass = scan?.pass === 'other' ? 'Search other fixable errors. Exclude verified Enterprise Client Error matches already covered by the priority pass.' : `Check ${priority}${scan ? ' This pass covers that class only.' : ' Check this class across the configured projects before other fixable errors.'}`;
   return [
     `Sentry scout: find up to ${maxProposals} production errors worth a small, safe fix in built-rails. No code, no branch, no PR.`,
-    `1. List unresolved issues seen in the last 14 days in the Sentry projects ${projects.join(', ')} (no other project), ranked by users affected, then event count.`,
+    `1. ${scope} ${pass} Rank by users affected, then event count. Compare short ID, last seen, counts and customer impact against prior scout evidence. Revisit a skipped candidate only for new activity or evidence.`,
     `2. Skip issues the factory already tracks: ${skip.length ? skip.join(', ') : 'none yet'}.`,
     `3. WWBD: "Before building, confirm the thing is actually broken and actually matters." For at most ${maxProposals} candidates, trace the stack to the failing frame (file:line), try to reproduce it, and decide whether a small, safe fix exists. Skip noise (bots, third-party, already fixed on main) and anything too big to be small.`,
     `Read and reproduce in a fresh worktree off origin/main, never the clone's base checkout (it may be on production, with different gems); run any spec there, after bundle install if Bundler asks.`,
     `4. File each as a progress discovery on this record. discovery: one line naming the error and its file:line. text: the Sentry link, events and users affected, first and last seen, the failing frame file:line, the root cause labelled "reproduced" or "not reproduced", and the proposed fix scope.`,
-    `5. Finish with a progress note: how many you filed and why each other candidate was skipped.`,
+    `5. Report project, exact filters, UTC bounds, pages/cursors, result counts, proposals and skip reasons. "Zero matches" requires an authorized, successful search with verified filters and exhausted pagination. A denial, unsupported filter, missing classification, timeout or unexamined tail is incomplete coverage. Record the last successful page, remaining cursor and any access decision for Alex. Use read-only access and omit customer payloads.`,
+    ...(scan ? [`Start the final noChange.evidence with its own line "Coverage: complete" only when this scope was fully searched, otherwise "Coverage: incomplete".${scan.previous ? ` Consult ${scan.previous} for previous coverage, reviewed IDs and continuation details.` : ''}`] : []),
     // W-787: only a sandbox reads Sentry, so the scout refreshes held proposals whose review came due.
     ...(recheck.length ? [`6. Re-check these held scout proposals (their hold waits on Sentry reach): ${recheck.join('; ')}. For each, read its issue's users and events over the last 14 days and its last seen, and post a progress note on that W-n (not this record) saying the counts and whether they grew since the last count in its notes.`] : []),
   ].join('\n');
+}
+
+// Give each project and search pass its own watermark. A failed or partial scan is an attempt, never a watermark.
+function nextScan(scouts, sc, now, occupied) {
+  const hour = 3600000, time = Date.parse(now), end = new Date(Math.floor(time / hour) * hour).toISOString();
+  const oldest = new Date(Date.parse(end) - 14 * 24 * hour).toISOString();
+  const finishedAt = w => w.completion?.at || w.updatedAt;
+  const choices = [];
+  for (const pass of ['enterprise', 'other']) for (const project of sc.projects) {
+    if (occupied.has(project)) continue;
+    const history = scouts.filter(w => w.source?.scan?.project === project && w.source.scan.pass === pass && w.assignments?.length)
+      .sort((a, b) => finishedAt(b).localeCompare(finishedAt(a)) || Number(b.id.slice(2)) - Number(a.id.slice(2)));
+    const last = history[0];
+    const covered = history.find(w => w.phase === 'done' && /^Coverage: complete\s*(?:\n|$)/i.test(w.completion?.evidence || ''));
+    if (last?.source.scan.end >= end) continue;
+    const retry = last && last !== covered;
+    if (retry && time - Date.parse(finishedAt(last)) < (sc.retryHours ?? 6) * hour) continue;
+    const start = covered?.source.scan.end > oldest ? covered.source.scan.end : oldest;
+    const bounds = retry ? { start: last.source.scan.start, end: last.source.scan.end } : { start, end };
+    choices.push({ project, pass, ...bounds, ...(last && { previous: last.id }), attempted: last?.source.scan.end || '' });
+  }
+  // Finish unsearched scopes first; ties retain the enterprise-first project order.
+  choices.sort((a, b) => a.attempted.localeCompare(b.attempted));
+  if (!choices.length) return null;
+  const { attempted, ...scan } = choices[0];
+  return scan;
 }
 
 /** W-787: open scout proposals whose review hold is due by today, each as "W-n (Sentry ids)". */
@@ -48,30 +83,38 @@ export function recheckDue(works, scoutIds, now, projects) {
 }
 
 /**
- * @param plan this tick's autoDispatchPlan @param cfg {supervisors, drain, scout: {projects, maxProposals, gapHours, maxUntriaged}}
+ * @param plan this tick's autoDispatchPlan @param cfg {supervisors, drain, scout: {projects, maxProposals, retryHours, maxUntriaged}}
  * @returns {to, create} for the record to create, or {reason} why no scout runs now
  */
 export function scoutPlan(works, plan, cfg, now) {
   const sc = cfg.scout;
   if (!sc) return { reason: 'no scout config' };
-  if (plan.some(p => p.action)) return { reason: 'work is being dispatched' };
   const scouts = works.filter(w => w.kind === 'scout');
-  const open = scouts.find(w => !TERMINAL.includes(w.phase));
+  const open = scouts.filter(w => !TERMINAL.includes(w.phase));
   // W-786: a scout no stream ever started (W-664 sat unacked 11 days) gives way to a fresh one.
   const staleMs = (sc.staleHours ?? 6) * 3600000;
-  if (open && !(open.assignments || []).length && Date.parse(now) - Date.parse(open.createdAt) >= staleMs)
-    return { reason: `${open.id} expired`, expire: { kind: 'event', target: open.id, payload: { type: 'withdraw', note: `No stream started this scout within ${staleMs / 3600000} hours; the next free stream gets a fresh one (W-786).` } } };
-  if (open) return { reason: `${open.id} is open` };
-  // A scout that never ran (dropped or expired with no assignment) starts no gap (W-786).
-  const last = scouts.filter(w => (w.assignments || []).length).map(w => w.completion?.at || w.updatedAt).sort().at(-1);
-  if (last && Date.parse(now) - Date.parse(last) < sc.gapHours * 3600000) return { reason: `the last scout closed at ${last}` };
+  const stale = open.find(w => !w.assignments?.length && Date.parse(now) - Date.parse(w.createdAt) >= staleMs && !plan.some(p => p.id === w.id && p.action));
+  if (stale) return { reason: `${stale.id} expired`, expire: { kind: 'event', target: stale.id, payload: { type: 'withdraw', note: `No stream started this scout within ${staleMs / 3600000} hours; the next free stream gets a fresh one (W-786).` } } };
+  // Legacy and supervised scouts can cover every configured project.
+  const unscoped = open.find(w => !w.source?.scan?.project);
+  if (unscoped) return { reason: `${unscoped.id} is open` };
   const ids = new Set(scouts.map(w => w.id));
   // Only proposals nobody has triaged yet: one the factory lead triaged into intake has had its look (W-577).
   const untriaged = works.filter(w => ids.has(w.proposedFrom) && ['intake', 'proposed'].includes(w.phase) && !w.triage).length;
   if (untriaged >= sc.maxUntriaged) return { reason: `${untriaged} scout proposals wait for triage` };
   // canTake with no repo: a built-rails job, so host streams never scout.
-  const busy = busyStreams(works, cfg), to = Object.keys(cfg.supervisors).find(l => !busy.has(l) && canTake({}, l, cfg.supervisors));
+  const busy = busyStreams(works, cfg);
+  for (const w of open) busy.set(w.stream || w.owner, w.id);
+  for (const p of plan) if (p.action && p.to) busy.set(p.to, p.id);
+  const to = Object.keys(cfg.supervisors).find(l => !busy.has(l) && canTake({}, l, cfg.supervisors));
   if (!to) return { reason: 'no free sbx stream' };
-  return { to, create: { title: `Sentry scout ${now.slice(0, 10)} ${now.slice(11, 16)}Z`, objective: scoutBrief(sc, sentryCited(works, sc.projects), recheckDue(works, ids, now, sc.projects)),
-    kind: 'scout', repo: DEFAULT_REPO, owner: to, phase: 'ready', priority: 4, source: { type: 'agent', by: 'factory (scout)' } } };
+  const scan = nextScan(scouts.filter(w => TERMINAL.includes(w.phase)), sc, now, new Set(open.map(w => w.source.scan.project)));
+  if (!scan) return { reason: 'no new scout window or retry due' };
+  // Reach reviews have their own cadence. Keep their existing six-hour spacing as the individual searches get shorter.
+  const recentReview = scouts.some(w => w.source?.reachReview && (!TERMINAL.includes(w.phase) || (w.assignments?.length && Date.parse(now) - Date.parse(w.completion?.at || w.updatedAt) < 6 * 3600000)));
+  const recheck = recentReview ? [] : recheckDue(works, ids, now, sc.projects);
+  const previous = scan.previous || scouts.filter(w => !w.source?.scan && w.assignments?.length).at(-1)?.id;
+  if (previous) scan.previous = previous;
+  return { to, create: { title: `Sentry scout ${scan.project} (${scan.pass}) through ${scan.end}`, objective: scoutBrief(sc, sentryCited(works, sc.projects), recheck, scan),
+    kind: 'scout', repo: DEFAULT_REPO, owner: to, phase: 'ready', priority: 4, source: { type: 'agent', by: 'factory (scout)', scan, ...(recheck.length && { reachReview: true }) } } };
 }

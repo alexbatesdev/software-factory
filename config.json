@@ -62,10 +62,10 @@
     "concurrency": 2
   },
   "scout": {
-    "_doc": "Sentry scout (Alex, 11-09): a free sbx stream with nothing to dispatch scans these projects. At most maxProposals per run, gapHours between runs, paused while maxUntriaged proposals wait for triage. Remove to turn it off.",
+    "_doc": "Spare sandbox capacity scans unresolved production issues by project, Enterprise Client Error first. Each complete pass advances its own hourly UTC watermark. retryHours spaces incomplete attempts on the same scope.",
     "projects": ["built", "built-rails-eu"],
     "maxProposals": 3,
-    "gapHours": 6,
+    "retryHours": 6,
     "maxUntriaged": 5
   },
   "buckets": {
