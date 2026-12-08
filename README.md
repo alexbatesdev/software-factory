@@ -51,7 +51,7 @@ FACTORY_MODE=live node --env-file="$HOME/Code/repos/teamwork mini mcp/.env" bin/
 
 ## Who does what
 
-Each AI role is a Codex session in a herdr pane. Behaviour lives in the role file (`~/Code/.claude/agents/<role>.md`). What a role may do lives in `core/capabilities.mjs`, and the API enforces it.
+Each role is a Claude (or Codex) session in a herdr pane. Behaviour lives in the role file (`~/Code/.claude/agents/<role>.md`). What a role may do lives in `core/capabilities.mjs`, and the API enforces it.
 
 | Seat | Role | Does |
 |---|---|---|
@@ -62,7 +62,7 @@ Each AI role is a Codex session in a herdr pane. Behaviour lives in the role fil
 | `sbx: <stream>` | Worker | Does the repo work in a Docker sandbox and reports with `progress`. |
 | `factory-developer` | Factory developer | Builds this repo. |
 
-All factory AI seats use Codex. The two sandbox streams and the per-job host stream can each take internal reviews. The host stream covers repos such as built-customer-implementations and teamwork-mini-mcp.
+Streams: `stream-1` (Claude), `stream-2` (Codex), and `host` (workers on the host for repos a sandbox can't reach, such as built-customer-implementations and teamwork-mini-mcp).
 
 ## A record's life
 
@@ -71,7 +71,7 @@ intake → ready → queued → implementation → review → (fixes → rerevie
 ```
 
 - New records land in `intake`; the board lead triages them `ready`, `clarify` (a question for Alex) or keeps them in intake with a hold.
-- A record's `effort` (low through xhigh) applies to its Codex worker. Existing records may carry a Claude model alias, which Codex ignores.
+- A record can ask for a stronger worker: `model` (sonnet, opus, haiku) and `effort` (low to xhigh). The factory restarts the stream's worker with them before dispatch.
 - A worker that gets stuck parks the job (`progress --stage blocked --waitingOn`). When the blocker clears, the factory sends "Resume".
 - The internal review runs in the stream's own sandbox; nothing is posted to GitHub. A clean review marks the PR ready. Humans approve and merge.
 

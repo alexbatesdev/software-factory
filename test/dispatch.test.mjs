@@ -428,19 +428,25 @@ test('a dispatch its supervisor acked but has not started yet still holds the st
   assert.match(p['W-553'].reason, /W-341/);
 });
 
-test('an internal review can use a free Codex stream and respects a stream pin', () => {
-  const cfg = { supervisors: { [S1]: { agent: 'codex' }, [S2]: { agent: 'codex' } } };
-  const review = fixesWaiting('W-71', { phase: 'review', stream: S2, owner: S2, requests: [{ id: 'R6', type: 'review', head: 'h1', ack: null }] });
-  const busy = loose('W-235', { phase: 'implementation', stream: S1, owner: S1, assignments: [{ id: 'R9', kind: 'implementation', status: 'started' }] });
-  const plan = works => autoDispatchPlan(works, cfg).find(p => p.id === review.id);
-  assert.equal(plan([busy, review]).action, 'deliver');
-  assert.equal(plan([{ ...review, streamPin: { by: 'Alex' } }]).to, S2);
+// W-556 (Alex 11-18): the internal review is the pre-ready gate, and Claude reviews it whichever agent built the PR.
+test('a review round goes to a Claude stream even when a Codex stream built the record, is pinned or is free (W-556)', () => {
+  const codex = { ...cfg, supervisors: { [S1]: cfg.supervisors[S1], [S2]: { ...cfg.supervisors[S2], agent: 'codex' } } };
+  const reviewWaiting = (id, over = {}) => fixesWaiting(id, { phase: 'review', stream: S2, owner: S2, requests: [{ id: 'R6', type: 'review', ack: null, head: 'h1', delivery: 'pending' }], ...over });
+  const p = id => Object.fromEntries(autoDispatchPlan(id, codex).map(x => [x.id, x]));
+  assert.deepEqual([p([reviewWaiting('W-71')])['W-71'].action, p([reviewWaiting('W-71')])['W-71'].to], ['route', S1], 'built on Codex, reviewed on Claude');
+  assert.equal(p([reviewWaiting('W-72', { streamPin: { by: 'Alex' } })])['W-72'].to, S1, 'a pin to a Codex stream does not hold a review there');
+  const running = loose('W-235', { phase: 'implementation', stream: S1, owner: S1, assignments: [{ id: 'R9', kind: 'implementation', status: 'started' }] });
+  const busy = p([running, reviewWaiting('W-73')])['W-73'];
+  assert.equal(busy.action, null, 'the only Claude stream is busy: it waits, never falls back to Codex');
+  assert.match(busy.reason, /Claude/);
+  const fixes = p([running, fixesWaiting('W-74', { stream: S2, owner: S2 })])['W-74'];
+  assert.equal(fixes.to, S2, 'a fixes round still goes to a Codex stream');
 });
 
 // W-557 (Alex 11-18): a job goes to the agent that fits it; after a wait any free stream takes it, so nothing starves.
 test('a job prefers the agent that fits its type, and takes any free stream once it has waited long enough (W-557)', () => {
   const S3 = 'sup: stream-3';
-  const mixed = { ...cfg, supervisors: { [S1]: { agent: 'claude' }, [S2]: { ...cfg.supervisors[S2], agent: 'codex' }, [S3]: { agent: 'claude' } }, agentFallbackMs: 20 * 60000 };
+  const mixed = { ...cfg, supervisors: { [S1]: cfg.supervisors[S1], [S2]: { ...cfg.supervisors[S2], agent: 'codex' }, [S3]: {} }, agentFallbackMs: 20 * 60000 };
   const at = (works, now = '2026-11-18T19:00:00.000Z') => Object.fromEntries(autoDispatchPlan(works, { ...mixed, now }).map(x => [x.id, x]));
   const req = at => [{ id: 'R5', type: 'fixes', ack: null, head: 'h1', delivery: 'pending', at }];
   // A fixes round with a Codex stream free goes there, though a Claude stream is free too.
@@ -475,13 +481,13 @@ test('a scout proposal the factory lead already triaged into intake no longer pa
 });
 
 // W-582: a round a supervisor queued for its own worker, with no worker live on the record, while that stream runs another
-// record's job: after the fallback wait it's offered to a free stream that can take it.
+// record's job: after the fallback wait it's offered to a free stream that can take it (reviews to Claude only, W-556).
 test("a supervisor's own queued round waiting behind another job on its stream is offered to a free stream after a while (W-582)", () => {
   const S3 = 'sup: stream-3';
   const mixed = { ...cfg, supervisors: { [S1]: { worker: 'sbx: s1' }, [S2]: { worker: 'sbx: s2', agent: 'codex' }, [S3]: { worker: 'sbx: s3' } }, agentFallbackMs: 20 * 60000 };
   const at = (works, now) => Object.fromEntries(autoDispatchPlan(works, { ...mixed, now }).map(x => [x.id, x]));
   const other = loose('W-77', { phase: 'fixes', stream: S2, owner: S2, assignments: [{ id: 'R24', kind: 'fixes', status: 'started', owner: 'sbx: s2' }] });
-  const mine = (over = {}) => loose('W-494', { phase: 'implementation', stream: S2, owner: S2, model: 'opus', assignments: [
+  const mine = (over = {}) => loose('W-494', { phase: 'implementation', stream: S2, owner: S2, assignments: [
     { id: 'R1', kind: 'implementation', status: 'blocked', owner: 'sbx: s2', waitingOn: 'R2 verification' },
     { id: 'R2', kind: 'review', status: 'queued', owner: 'sbx: s2', version: 1, at: '2026-11-19T18:36:00.000Z', evidence: 'brief ~/plans/x.md' }], ...over });
   const p = at([other, mine()], '2026-11-19T21:00:00.000Z')['W-494'];
@@ -515,7 +521,7 @@ test("a host worker's label as owner doesn't hold its record's next round from t
 });
 
 test("a round routed off its free stream names why, never \"busy with undefined\" (W-613: W-588 R3)", () => {
-  const c = { ...cfg, supervisors: { [S1]: { repos: { 'host-repo': '~' } }, [S2]: {} } };
+  const c = { ...cfg, supervisors: { [S1]: { agent: 'codex' }, [S2]: {} } };
   const review = loose('W-1', { phase: 'review', stream: S1, requests: [{ id: 'R3', type: 'review', at: 't', by: 'x', ack: null }] });
   const p = Object.fromEntries(autoDispatchPlan([review], c).map(x => [x.id, x]));
   assert.equal(p['W-1'].to, S2);

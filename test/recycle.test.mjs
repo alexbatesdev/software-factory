@@ -106,9 +106,7 @@ async function pluginState(paneId, sandboxName) {
 
 test("a recycled sandbox's agent starts the way the sbx plugin starts it, so herdr can see whether it is working", async () => {
   const { bridgeLine } = await import('../hosts/sbx.mjs');
-  const stateDir = await pluginState('w9:p3', 'box-1');
-  await assert.rejects(bridgeLine({ ref: 'w9:p3', agent: 'codex' }, stateDir), /expected codex/);
-  const line = await bridgeLine({ ref: 'w9:p3', agent: 'claude' }, stateDir);
+  const line = await bridgeLine({ ref: 'w9:p3' }, await pluginState('w9:p3', 'box-1'));
   assert.match(line, /HERDR_AGENT='?claude'?\s/);
   assert.match(line, /bridge\.mjs'? '?start'? /);
 });
@@ -120,7 +118,7 @@ test('a sandbox whose pane is gone (herdr restarted) moves to a new pane, and on
   await adoptSandbox('box-1', 'w2:p1', 'w2', { stateDir: dir, livePanes: [] });
   assert.equal(await sandboxOf('w2:p1', dir), 'box-1');
   assert.equal(await sandboxOf('w9:p3', dir), null);
-  assert.match(await bridgeLine({ ref: 'w2:p1', agent: 'claude' }, dir), /--pane-id'? '?w2:p1/);
+  assert.match(await bridgeLine({ ref: 'w2:p1' }, dir), /--pane-id'? '?w2:p1/);
 });
 
 test("a recreated sandbox gets back Alex's comment hook without losing its other settings or doubling the hook", async () => {
@@ -225,7 +223,7 @@ test("an exit held by Claude's background-work dialog picks the option that exit
 test("a codex worker's health is read from its codex process, not claude's", async () => {
   const { healthCmd } = await import('../hosts/sbx.mjs');
   assert.match(healthCmd('codex'), /pgrep -o -x codex\b/);
-  assert.match(healthCmd(), /pgrep -o -x codex\b/);
+  assert.match(healthCmd(), /pgrep -o -x claude\b/);
 });
 
 test("Codex's board server block is written once, with the sandbox's headers, keeping the rest of its config", async () => {
@@ -249,7 +247,6 @@ test("a codex sandbox's baseline is its AGENTS.md (standards plus the 🤖 rule)
   assert.deepEqual(gems, ['box'], 'the private-gem credentials go in with the baseline, so bundle install works after a recreate');
   assert.deepEqual(loaded, [['sentry', 'box']], 'Codex reads Sentry through the sandbox gateway (W-306); Claude has the claude.ai connector');
   assert.deepEqual(Object.keys(wrote).filter(p => p.includes('.claude')), []);
-  assert.ok(wrote['/home/agent/standards/codex-review.mjs'], 'the guest gets the isolated reviewer launcher');
   assert.match(wrote['/home/agent/.codex/AGENTS.md'], /^# Team standards/);
   assert.match(wrote['/home/agent/.codex/AGENTS.md'], /line '🤖' alone at the start and a line '🤖' alone at the end/);
   assert.match(wrote['/home/agent/.codex/config.toml'], /"x-sandbox" = "box"/);

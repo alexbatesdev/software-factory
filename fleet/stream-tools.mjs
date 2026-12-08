@@ -19,13 +19,11 @@ export function toolsDrift(roleFile, st) {
 
 /**
  * The -c overrides a Codex supervisor seat starts with: each listed server limited to its named tools (enabled_tools),
- * a server Codex lacks defined from st.servers. Only named tools on available servers are included.
+ * a server Codex lacks defined from st.servers. A server whose list is still empty is left as Codex has it.
  */
-export const codexServers = st => Object.entries(st.mcp || {}).filter(([server, tools]) => tools.length && st.servers?.[server]?.loggedIn !== false);
-
 export function codexOverrides(st) {
   // A server not yet logged in for Codex is left out, so a seat never starts at an auth prompt (the W-669 class).
-  return codexServers(st).flatMap(([server, tools]) => [
+  return Object.entries(st.mcp || {}).filter(([server, tools]) => tools.length && st.servers?.[server]?.loggedIn !== false).flatMap(([server, tools]) => [
     ...(st.servers?.[server]?.url ? ['-c', `mcp_servers.${server}.url="${st.servers[server].url}"`] : []),
     '-c', `mcp_servers.${server}.enabled_tools=${JSON.stringify(tools)}`]);
 }

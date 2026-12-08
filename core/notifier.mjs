@@ -1,4 +1,3 @@
-import { DEFAULT_AGENT } from './agents.mjs';
 import { TERMINAL as TERMINAL_PHASES, REVIEWING, queueOrder, workIdOf, enteredAt } from './work.mjs';
 // Automatic request pickup: decide which board requests each stream supervisor should hear about, and when.
 // Pure functions; the server persists notification records and owns the transport.
@@ -23,11 +22,11 @@ export function inferStream(w, supervisors) {
 
 
 /**
- * Find the one agent of `kind` (the seat's agent, see fleet seatAgent) whose pane carries the seat's label.
+ * Find the one agent of `kind` (the seat's agent, see fleet agentOf) whose pane carries the seat's label.
  * Returns {ok, agent} when it may be prompted now, {defer} when it exists but must not be typed into,
  * or {reason} when there is no single such agent.
  */
-export function resolveTarget(agents, label, kind = DEFAULT_AGENT) {
+export function resolveTarget(agents, label, kind = 'claude') {
   const found = agents.filter(x => x.label === label);
   if (!found.length) return { reason: `"${label}" is not running in herdr.` };
   if (found.length > 1) return { reason: `Several panes are labelled "${label}"; rename one.` };

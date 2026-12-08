@@ -1,13 +1,12 @@
 // The review benchmark (evolution phase 1 step 5).
 //   node bin/bench.mjs report [since]  → reviews, retained evidence, manifests and unadjudicated escapes since a time
 //   node bin/bench.mjs corpus   → data/bench/corpus-<date>.json (git-ignored: the repo is public) from the live board, each case's base pinned from GitHub
-//   node bin/bench.mjs run [--after <iso>] [--repeats 3] [--agents codex] [--cases id,..] [--limit n] [--corpus file]
+//   node bin/bench.mjs run [--after <iso>] [--repeats 3] [--agents claude,codex] [--cases id,..] [--limit n] [--corpus file]
 //        → each eval case reviewed headless in its stream's sandbox, in a scratch worktree at the case's head; results and
 //          score.md in data/bench/runs-<date>/. Re-running skips finished runs. Writes nothing to the board or GitHub.
 //        --judge: judge the runs when they finish
-//   node bin/bench.mjs judge [runs dir] → each run graded by two fresh Codex judges: results.md. Calls they split are settled by
+//   node bin/bench.mjs judge [runs dir] → each run graded by a Claude and a Codex judge: results.md. Calls they split are settled by
 //        location (Alex 11-17) and listed in check.md; --no-settle leaves them for a person. A person's answers in check.md win.
-import { workerAgent } from '../core/agents.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -47,7 +46,8 @@ const RUN = readFileSync(join(ROOT, 'bin/bench-run.sh'), 'utf8');
 
 // One judge call in a stream sandbox, outside any checkout: the prompt in, the judge's last message out.
 const JUDGE = `set -u; mkdir -p /tmp/bench/judge && cd /tmp/bench/judge; p="/tmp/bench/judge/$1.prompt"; printf %s "$3" | base64 -d > "$p"
-node /home/agent/standards/codex-review.mjs --skip-git-repo-check -o "$p.out" < "$p" > /dev/null 2>&1 && cat "$p.out"`;
+if [ "$2" = codex ]; then codex exec --ephemeral --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -o "$p.out" - < "$p" > /dev/null 2>&1; cat "$p.out" 2>/dev/null
+else claude -p --output-format json "$(cat "$p")" < /dev/null 2>/dev/null; fi`;
 
 const field = (text, mark) => text.split('\n').find(l => l.startsWith(`@@${mark} `))?.slice(mark.length + 3);
 const block = (text, mark) => { const ls = text.split('\n'), i = ls.indexOf(`@@${mark}`); return i < 0 ? '' : Buffer.from(ls[i + 1] || '', 'base64').toString('utf8'); };
@@ -83,9 +83,8 @@ if (process.argv[2] === 'run') {
   const log = m => console.log(`${new Date().toISOString()} ${m}`);
   if (after && Date.parse(after) > Date.now()) { log(`waiting until ${after}`); while (Date.parse(after) > Date.now()) await pause(30000); }
   const panes = (await herdrJson('pane', 'list')).result.panes;
-  const streams = Object.entries(config.routing.supervisors).filter(([, s]) => s.worker).map(([sup, s]) => ({ sup, worker: s.worker, agent: workerAgent(s) }));
-  const agents = arg('agents', 'codex').split(',');
-  if (agents.some(a => a !== 'codex')) throw new Error('Only Codex benchmark runs are enabled');
+  const streams = Object.entries(config.routing.supervisors).filter(([, s]) => s.worker).map(([sup, s]) => ({ sup, worker: s.worker, agent: s.agent || 'claude' }));
+  const agents = arg('agents', 'claude,codex').split(',');
   const sheet = () => writeFileSync(join(outDir, 'score.md'), scoreSheet(corpus, readdirSync(outDir).filter(f => f.endsWith('.json')).map(f => JSON.parse(readFileSync(join(outDir, f), 'utf8')))));
   const busy = async sup => { try { return streamBusy((await (await fetch('http://127.0.0.1:4848/api/state')).json()).work, sup); } catch { return false; } };
   const goals = await fetch('http://127.0.0.1:4848/api/state').then(r => r.json()).then(s => s.work).catch(() => ({}));
@@ -155,14 +154,14 @@ async function judgeAll(corpusFile, dir, log) {
   for (const r of runs) {
     const jf = join(dir, `${r.dir}.judge.json`), c = byId[r.case];
     let judges = existsSync(jf) ? JSON.parse(readFileSync(jf, 'utf8')) : null;
-    const slots = [judges?.claude ? 'claude' : 'codex-2', 'codex'];
-    if (slots.some(name => !judges?.[name])) {
+    if (!judges || Object.values(judges).some(v => !v)) {
       const prompt = Buffer.from(judgePrompt(c, keys[c.id], r.output)).toString('base64');
-      judges = Object.fromEntries(await Promise.all(slots.map(async a => {
+      judges = Object.fromEntries(await Promise.all(['claude', 'codex'].map(async a => {
         if (judges?.[a]) return [a, judges[a]];
-        if (!sandboxes.codex) return [a, null];
-        const out = (await sh('sbx', ['exec', sandboxes.codex, 'bash', '-lc', JUDGE, 'judge', `${r.dir}.${a}`, a, prompt], 900000)).out;
-        return [a, parseJudge(out)];
+        if (!sandboxes[a]) return [a, null];
+        const out = (await sh('sbx', ['exec', sandboxes[a], 'bash', '-lc', JUDGE, 'judge', `${r.dir}.${a}`, a, prompt], 900000)).out;
+        let text = out; if (a === 'claude') try { text = JSON.parse(out).result; } catch { /* the raw text is tried below */ }
+        return [a, parseJudge(text)];
       })));
       writeFileSync(jf, `${JSON.stringify(judges, null, 2)}\n`);
       log(`judged ${r.dir}: ${Object.entries(judges).map(([a, v]) => `${a} ${v ? v.expected.map(x => x.verdict).join(',') || 'no key' : 'no usable answer'}`).join('; ')}`);
@@ -178,6 +177,6 @@ async function judgeAll(corpusFile, dir, log) {
 /** Each reviewer agent's stream sandbox, from the stream config and the worker panes. */
 async function streamSandboxes() {
   const config = JSON.parse(readFileSync(join(ROOT, 'config.json'), 'utf8')), panes = (await herdrJson('pane', 'list')).result.panes, out = {};
-  for (const s of Object.values(config.routing.supervisors).filter(s => s.worker)) { const p = panes.find(x => x.label === s.worker)?.pane_id; if (p) out[workerAgent(s)] = await sandboxOf(p); }
+  for (const s of Object.values(config.routing.supervisors).filter(s => s.worker)) { const p = panes.find(x => x.label === s.worker)?.pane_id; if (p) out[s.agent || 'claude'] = await sandboxOf(p); }
   return out;
 }

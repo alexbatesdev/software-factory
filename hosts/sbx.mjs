@@ -1,4 +1,3 @@
-import { DEFAULT_AGENT } from '../core/agents.mjs';
 // Worker host adapter for Docker sandboxes (sbx). Every host adapter exports the same three calls, so a cloud host
 // (an EC2 instance, say) swaps in through config `recycle.host` without the factory changing:
 //   health(worker) → {diskPct}          the worker's disk use, 0..1
@@ -80,7 +79,7 @@ export function parseHealth(out, nowMs = Date.now()) {
 /** Disk use, the elapsed seconds of the sandbox's oldest `agent` process (its interactive session), then the shared install when it
  * was made from a lockfile other than main's, and each worktree linking one made from another lockfile than its own
  * (W-834: pnpm then refuses to run, ERR_PNPM_VERIFY_DEPS_BEFORE_RUN; the next worktree to link a stale shared install hits it too). */
-export const healthCmd = (agent = DEFAULT_AGENT) => `df -P /; echo --; p=$(pgrep -o -x ${agent}) && ps -o etimes= -p "$p"
+export const healthCmd = (agent = 'claude') => `df -P /; echo --; p=$(pgrep -o -x ${agent}) && ps -o etimes= -p "$p"
 cd "$WORKSPACE_DIR" 2>/dev/null || cd ${BUILT_RAILS_SBX} 2>/dev/null || exit 0
 [ -f node_modules/.pnpm/lock.yaml ] && git rev-parse -q --verify refs/factory/main >/dev/null && ! git show refs/factory/main:pnpm-lock.yaml | cmp -s - node_modules/.pnpm/lock.yaml && echo "stale-deps $PWD (main's lockfile)"
 git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r d; do
@@ -132,8 +131,6 @@ export async function bridgeLine(worker, stateDir = STATE) {
   const config = loadConfig(CONFIG), entry = getPaneEntry(stateDir, worker.ref);
   if (!entry) throw new Error(`the sbx plugin has no mapping for pane ${worker.ref}`);
   const agent = agentForEntry(config, entry);
-  if (agent.sbxAgent !== worker.agent || agent.herdrDetectionKind !== worker.agent || agent.launchArgv[0] !== worker.agent)
-    throw new Error(`${entry.sandboxName} maps to ${entry.agentKind}, expected ${worker.agent}. Check its saved sbx agent profile before reconnecting.`);
   return bridgeCommand({ pluginEnv: { pluginRoot: PLUGIN, stateDir, configDir: CONFIG, herdrBin: '/opt/homebrew/bin/herdr' }, mode: 'start', paneId: worker.ref, detectionKind: agent.herdrDetectionKind, sbxBin: 'sbx' });
 }
 
@@ -195,10 +192,9 @@ export const ROBOT_RULE = "## GitHub comments\n\nAlex's rule: text posted to Git
 export const codexAgentsMd = (dir = MIRROR) => `${standardsClaudeMd(dir)}\n${ROBOT_RULE}`;
 
 /** Benny's documents in a sandbox: the files, and the agent's user instructions file so every worker session loads them (Alex, 11-09). */
-export async function installStandards(sandbox, put = sbxPut(sandbox), agent = DEFAULT_AGENT) {
+export async function installStandards(sandbox, put = sbxPut(sandbox), agent = 'claude') {
   for (const name of STANDARDS) await put(`${IN_SANDBOX}/${name}`, readFileSync(join(MIRROR, name), 'utf8'));
   if (agent !== 'codex') return put('/home/agent/.claude/CLAUDE.md', standardsClaudeMd());
-  await put(`${IN_SANDBOX}/codex-review.mjs`, readFileSync(new URL('../bin/codex-review.mjs', import.meta.url), 'utf8'));
   await put(`${IN_SANDBOX}/${CODEX_REVIEW}`, readFileSync(join(MIRROR, CODEX_REVIEW), 'utf8'));
   await put('/home/agent/.codex/AGENTS.md', codexAgentsMd());
 }
@@ -233,7 +229,7 @@ const sbxRead = sandbox => path => run('sbx', ['exec', sandbox, 'cat', path], { 
  * A sandbox's baseline for its agent. Claude: the comment hook and its settings entry, standards, board MCP, nudge seen.
  * Codex: standards and the 🤖 rule in AGENTS.md, the review prompt, and the board server in its config.toml.
  */
-export async function restoreBaseline(sandbox, agent = DEFAULT_AGENT, { put = sbxPut(sandbox), read = sbxRead(sandbox), secret, secrets = gemSecrets, mcpLoad = loadMcp, tools = pinnedTools } = {}) {
+export async function restoreBaseline(sandbox, agent = 'claude', { put = sbxPut(sandbox), read = sbxRead(sandbox), secret, secrets = gemSecrets, mcpLoad = loadMcp, tools = pinnedTools } = {}) {
   if (agent === 'codex') {
     await installStandards(sandbox, put, agent);
     await put(CODEX_CONFIG, withBoardMcpToml(noUpdateCheck(await read(CODEX_CONFIG)), boardMcp(sandbox, { secret })));
@@ -245,7 +241,7 @@ export async function restoreBaseline(sandbox, agent = DEFAULT_AGENT, { put = sb
   await put(HOOK_PATH, readFileSync(join(homedir(), '.claude/hooks/require-robot-wrapper.sh'), 'utf8'));
   const cur = await run('sbx', ['exec', sandbox, 'cat', '/home/agent/.claude/settings.json'], { timeout: 60000 }).then(r => JSON.parse(r.stdout), () => ({}));
   await put('/home/agent/.claude/settings.json', JSON.stringify(withBaseline(cur), null, 2) + '\n');
-  await installStandards(sandbox, put, agent);
+  await installStandards(sandbox, put);
   await installSkills(sandbox, put);
   await installBoardMcp(sandbox);
   await markNudgeSeen(sandbox);

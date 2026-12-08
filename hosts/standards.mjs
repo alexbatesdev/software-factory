@@ -5,16 +5,15 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 export const STANDARDS = ['DEFINITION_OF_DONE.md', 'WWBD.md'];
-// The factory ships the same review instructions to the host and sandbox workers.
+// The Codex worker's internal-review prompt (no subagents in Codex): written here by hand, copied into codex sandboxes.
 export const CODEX_REVIEW = 'internal-review-codex.md';
 export const SOURCE = join(homedir(), 'Documents'), MIRROR = join(homedir(), 'Code/plans/standards'), IN_SANDBOX = '/home/agent/standards';
 
 /** Copy each document whose text differs; returns the names it wrote. */
 export function syncStandards(src = SOURCE, dst = MIRROR) {
   mkdirSync(dst, { recursive: true });
-  return [...STANDARDS, CODEX_REVIEW].filter(name => {
-    const source = name === CODEX_REVIEW ? new URL(`../docs/${name}`, import.meta.url) : join(src, name);
-    const text = readFileSync(source, 'utf8'), to = join(dst, name);
+  return STANDARDS.filter(name => {
+    const text = readFileSync(join(src, name), 'utf8'), to = join(dst, name);
     if (existsSync(to) && readFileSync(to, 'utf8') === text) return false;
     writeFileSync(to, text);
     return true;

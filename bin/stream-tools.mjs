@@ -13,7 +13,7 @@ const d = toolsDrift(readFileSync(ROLE, 'utf8'), st);
 console.log(d.missing.length || d.extra.length ? `stream-supervisor.md tools line drifts from config.streamTools:\n  missing: ${d.missing.join(', ') || 'none'}\n  extra: ${d.extra.join(', ') || 'none'}` : 'stream-supervisor.md tools line matches config.streamTools.');
 console.log(`Codex supervisor seats start with: ${codexOverrides(st).filter(x => x !== '-c').join(' ') || '(nothing)'}`);
 const unnamed = Object.entries(st.mcp).filter(([, t]) => !t.length).map(([s]) => s);
-if (unnamed.length) console.log(`No tools named yet for: ${unnamed.join(', ')} (each grants no tools to a stream supervisor).`);
+if (unnamed.length) console.log(`No tools named yet for: ${unnamed.join(', ')} (each grants nothing to Claude and is left unfiltered for Codex).`);
 const i = process.argv.indexOf('--script');
 if (i > 0) {
   const line = `tools: ${claudeTools(st).join(', ')}`;
