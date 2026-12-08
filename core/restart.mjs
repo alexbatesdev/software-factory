@@ -1,7 +1,7 @@
 // Alex 12-08: an agent queues a factory restart; the factory restarts itself at its next quiet moment.
 import { streamBusy } from './recycle.mjs';
 
-export const RESTART_KINDS = ['restart_request', 'restart_start', 'restart_done'];
+export const RESTART_KINDS = ['restart_request', 'restart_start', 'restart_failed', 'restart_done'];
 const RETRY_MS = 10 * 60000;
 
 export function foldRestart(state, { kind, payload }, observed) {
@@ -9,6 +9,7 @@ export function foldRestart(state, { kind, payload }, observed) {
   const r = state.restartRequest?.startedAt && kind === 'restart_request' ? null : state.restartRequest;
   if (kind === 'restart_request') state.restartRequest = { at: r?.at || observed.now, by: [...new Set([...(r?.by || []), observed.by])], reasons: [...(r?.reasons || []), payload.reason || ''].filter(Boolean), startedAt: null };
   else if (kind === 'restart_start' && r) state.restartRequest = { ...r, startedAt: observed.now };
+  else if (kind === 'restart_failed' && r) state.restartRequest = { ...r, startedAt: null, failed: { head: payload.head, why: payload.why, at: observed.now } };
   else if (kind === 'restart_done') state.restartRequest = null;
 }
 
@@ -17,8 +18,10 @@ export function foldRestart(state, { kind, payload }, observed) {
  * no agent working, and no stream holding a started job.
  * @param agents [{label, status}] every seat and worker herdr reports
  */
-export function restartGate({ request, agents, works, supervisors, gitClean, nowMs }) {
+export function restartGate({ request, agents, works, supervisors, gitClean, nowMs, head }) {
   if (!request) return { go: false, waiting: [] };
+  // The checks failed on this commit; a new push is the only thing that can change that.
+  if (request.failed && request.failed.head === head) return { go: false, waiting: [`a fix: the restart checks failed on ${head} (${request.failed.why})`] };
   if (request.startedAt && nowMs - Date.parse(request.startedAt) < RETRY_MS) return { go: false, waiting: ['the restart already started'] };
   const waiting = [
     ...(gitClean ? [] : ['uncommitted changes in the factory repo']),
@@ -30,3 +33,10 @@ export function restartGate({ request, agents, works, supervisors, gitClean, now
 
 /** At boot: a request queued before this boot is carried out by it. */
 export const restartCarried = (request, bootAt) => !!request && request.at <= bootAt;
+
+/** At boot: mark the carried request done and tell each seat that queued it (not the dashboard or the factory itself). */
+export function restartDoneCommands(request, { bootAt, version, seats }) {
+  if (!restartCarried(request, bootAt)) return [];
+  return [{ kind: 'restart_done', payload: { version } }, ...request.by.filter(b => seats.includes(b)).map(to => ({ kind: 'message', payload: { to, about: { restartDone: `${version}/${bootAt}` },
+    text: `[software factory, automated, not Alex] The restart you queued is done: the factory runs ${version} since ${bootAt}. Verify what you were waiting for.` } }))];
+}

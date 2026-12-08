@@ -40,7 +40,7 @@ import { toolsFor } from '../mcp/server.mjs';
 import { roleOf } from '../core/api.mjs';
 import { LEAD_ROLE, DEVELOPER_ROLE } from '../core/capabilities.mjs';
 import { execFile, spawn } from 'node:child_process';
-import { restartGate, restartCarried } from '../core/restart.mjs';
+import { restartGate, restartDoneCommands } from '../core/restart.mjs';
 import { promisify } from 'node:util';
 import { createLogWake } from '../wake/log.mjs';
 import { syncResolvedThreads } from '../effects/threads.mjs';
@@ -870,22 +870,29 @@ async function seatRestartTick() {
 // Alex 12-08: a queued restart runs at the factory's next quiet moment; agents queue it, the factory carries it out.
 let restartWaiting = [];
 function restartBooted() {
-  const r = store.state.restartRequest;
-  if (!restartCarried(r, BOOT_AT)) return;
-  const tell = r.by.filter(b => b !== 'Alex (dashboard)').map(to => ({ kind: 'message', payload: { to, about: { restartDone: `${FACTORY_VERSION}/${BOOT_AT}` }, text: `[software factory, automated, not Alex] The restart you queued is done: the factory runs ${FACTORY_VERSION} since ${BOOT_AT}. Verify what you were waiting for.` } }));
-  apply([{ kind: 'restart_done', payload: { version: FACTORY_VERSION } }, ...tell], 'factory (restart)');
+  const seats = [...supervisors, config.routing.questionsRouter, ...Object.keys(config.roles || {}), ...seatsOf(config).map(s => s.label)];
+  apply(restartDoneCommands(store.state.restartRequest, { bootAt: BOOT_AT, version: FACTORY_VERSION, seats }), 'factory (restart)');
 }
 async function restartQueueTick() {
   const request = store.state.restartRequest;
   if (!request || !fleet || DRY) { restartWaiting = []; return; }
   const gitClean = !(await run('git', ['-C', ROOT, 'status', '--porcelain']).then(r => r.stdout.trim(), () => 'unknown'));
   const agents = [...(fleet.others || []), ...fleet.units.flatMap(u => [u.supervisor, u.worker])].filter(Boolean);
-  const gate = restartGate({ request, agents, works: store.state.work, supervisors, gitClean, nowMs: Date.now() });
+  const head = await run('git', ['-C', ROOT, 'rev-parse', '--short', 'HEAD']).then(r => r.stdout.trim(), () => null);
+  const gate = restartGate({ request, agents, works: store.state.work, supervisors, gitClean, nowMs: Date.now(), head });
   restartWaiting = gate.waiting;
   if (!gate.go) return;
   apply([{ kind: 'restart_start', payload: {} }], 'factory (restart)');
   log(`restart: quiet now, running bin/restart.mjs (queued ${request.at} by ${request.by.join(', ')})`);
-  spawn(process.execPath, [join(ROOT, 'bin/restart.mjs')], { cwd: ROOT, detached: true, stdio: 'ignore', env: { ...process.env, FACTORY_DB: DB, FACTORY_PORT: String(PORT) } }).unref();
+  const child = spawn(process.execPath, [join(ROOT, 'bin/restart.mjs')], { cwd: ROOT, detached: true, stdio: 'ignore', env: { ...process.env, FACTORY_DB: DB, FACTORY_PORT: String(PORT) } });
+  child.unref();
+  // Still running here means the checks refused before anything stopped: say why once, and wait for a new commit.
+  child.on('exit', code => {
+    if (code === 0) return;
+    const why = (readFileSync(join(dirname(DB), 'restart.log'), 'utf8').trim().split('\n').at(-1) || `exit ${code}`).replace(/^\S+ /, '');
+    const dev = Object.entries(config.roles || {}).find(([, r]) => r === DEVELOPER_ROLE)?.[0];
+    apply([{ kind: 'restart_failed', payload: { head, why } }, ...(dev ? [{ kind: 'message', payload: { to: dev, about: { restartFailed: `${head}/${now()}` }, text: `[software factory, automated, not Alex] The queued restart did not run: ${why}. The factory is still on ${FACTORY_VERSION}; it retries after the next commit.` } }] : [])], 'factory (restart)');
+  });
 }
 
 const every = (ms, fn) => { let running = false; const run = async () => { if (running) return; running = true; const t0 = Date.now(); let err; try { await fn(); } catch (e) { err = e; log(e.message); } finally { running = false; runtime.tick(fn.name || 'tick', Date.now() - t0, err); if (Date.now() - t0 > 60000) log(`slow tick: ${fn.name || 'tick'} took ${Math.round((Date.now() - t0) / 1000)}s`); } }; run(); setInterval(run, ms); };

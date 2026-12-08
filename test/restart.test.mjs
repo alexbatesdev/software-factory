@@ -4,7 +4,7 @@ import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { openStore } from '../core/store.mjs';
 import { createApi } from '../core/api.mjs';
-import { restartGate, restartCarried } from '../core/restart.mjs';
+import { restartGate, restartCarried, restartDoneCommands } from '../core/restart.mjs';
 
 // Alex 12-08: agents queue a factory restart; the factory runs it at its next quiet moment.
 const T = '2026-12-08T22:00:00.000Z', ms = Date.parse(T), SUP = 'sup: stream-1';
@@ -59,4 +59,21 @@ test('the live server carries out the queue: one restart script, run detached, a
   assert.match(script, /replayCheck\(snap/, 'checks the DB replays under the new code before stopping anything');
   assert.match(script, /--check/);
   assert.match(readFileSync(new URL('../views/index.html', import.meta.url), 'utf8'), /id="restartBtn"/);
+});
+
+test('the boot that carries a restart tells each seat that queued it, never the dashboard or the factory itself', () => {
+  const s = queued('factory (version)');
+  for (const by of ['factory-developer', 'Alex (dashboard)', 'factory.mjs restart']) s.append({ kind: 'restart_request', payload: { reason: 'x' } }, { now: T, by });
+  const cmds = restartDoneCommands(s.state.restartRequest, { bootAt: '2026-12-08T22:10:00.000Z', version: 'abc1234', seats: ['factory-developer', 'local-head'] });
+  assert.deepEqual(cmds.map(c => c.kind === 'message' ? c.payload.to : c.kind), ['restart_done', 'factory-developer']);
+  assert.deepEqual(restartDoneCommands(s.state.restartRequest, { bootAt: '2026-12-08T21:59:00.000Z', version: 'abc1234', seats: [] }), [], 'a boot before the request carries nothing');
+});
+
+test('a restart whose checks failed waits for a new commit instead of retrying the same one', () => {
+  const s = queued();
+  s.append({ kind: 'restart_start', payload: {} }, { now: T, by: 'factory (restart)' });
+  s.append({ kind: 'restart_failed', payload: { head: 'bad1234', why: 'node --check failed on core/x.mjs' } }, { now: T, by: 'factory (restart)' });
+  const later = { ...quiet, request: s.state.restartRequest, nowMs: ms + 3600000 };
+  assert.deepEqual(restartGate({ ...later, head: 'bad1234' }), { go: false, waiting: ['a fix: the restart checks failed on bad1234 (node --check failed on core/x.mjs)'] });
+  assert.equal(restartGate({ ...later, head: 'fix5678' }).go, true, 'a new commit gets a fresh try');
 });
