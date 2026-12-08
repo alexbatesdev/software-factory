@@ -7,6 +7,12 @@ const agent = (over = {}) => ({ agent: 'claude', pane_id: 'w5:p24', label: SUP, 
 const T0 = Date.parse('2026-10-26T16:00:00Z');
 const iso = ms => new Date(ms).toISOString();
 
+test('a seat is deferred, not refused, when herdr returns no agent list', () => {
+  const r = resolveTarget(null, SUP);
+  assert.ok(!r.ok);
+  assert.match(r.defer, / is unknown/);
+});
+
 test('a supervisor is found by its one pane label', () => {
   assert.equal(resolveTarget([agent(), agent({ pane_id: 'w9:p1', label: 'other' })], SUP).agent.pane_id, 'w5:p24');
   assert.match(resolveTarget([agent({ label: 'other' })], SUP).reason, /not running/);

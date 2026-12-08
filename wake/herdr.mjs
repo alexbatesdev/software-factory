@@ -12,6 +12,7 @@ if (process.env.FACTORY_MODE === 'shadow') throw new Error('The herdr wake adapt
 // herdr's agent list has no pane labels; seats are labels, so join the pane list.
 async function agents() {
   const [{ agents }, { panes }] = await Promise.all([herdrRaw('agent', 'list'), herdrRaw('pane', 'list')]);
+  if (!agents || !panes) return null;
   const label = new Map(panes.map(p => [p.pane_id, p.label]));
   return agents.map(a => ({ ...a, label: label.get(a.pane_id) || null }));
 }

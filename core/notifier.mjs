@@ -27,6 +27,8 @@ export function inferStream(w, supervisors) {
  * or {reason} when there is no single such agent.
  */
 export function resolveTarget(agents, label, kind = 'claude') {
+  // herdr can answer with an empty body while it starts; the next tick retries.
+  if (!agents) return { defer: `${label} is unknown: herdr returned no agent list` };
   const found = agents.filter(x => x.label === label);
   if (!found.length) return { reason: `"${label}" is not running in herdr.` };
   if (found.length > 1) return { reason: `Several panes are labelled "${label}"; rename one.` };
