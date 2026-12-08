@@ -255,6 +255,9 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
   return out;
 }
 
+// Whether `stream` started a job after `since`, other than the ones `mine` names.
+const startedSince = (works, stream, since, mine) => Object.values(works).some(w => w.stream === stream && (w.assignments || []).some(a => !mine(w, a) && (enteredAt(a, 'started') || '') > since));
+
 /**
  * Whether a resume for `key` (W-n/R-n/vN) is still told to `stream` (W-811). One sent before the stream started another job
  * is stale: its supervisor took that job instead (W-643 R7, M-6577), so the parked job is told again once the stream is free.
@@ -263,5 +266,15 @@ export function resumeTold(works, messages, key, stream) {
   const sent = Object.values(messages).filter(m => m.about?.resume === key).map(m => m.at).sort().at(-1);
   if (!sent) return false;
   const job = key.replace(/\/v\d+$/, '');
-  return !Object.values(works).some(w => w.stream === stream && (w.assignments || []).some(a => `${w.id}/${a.id}` !== job && (enteredAt(a, 'started') || '') > sent));
+  return !startedSince(works, stream, sent, (w, a) => `${w.id}/${a.id}` === job);
+}
+
+/**
+ * Request keys (W-n/R-n) a stream was told and still holds. A tell goes stale once the told stream starts another record's
+ * job after it (W-643 R14): its supervisor passed, so the round goes back to the factory queue and is told again.
+ */
+export function toldRequests(works, messages) {
+  const last = new Map();
+  for (const m of Object.values(messages)) for (const k of [m.about?.requests].flat().filter(Boolean)) if (!(last.get(k)?.at >= m.at)) last.set(k, m);
+  return new Set([...last].filter(([k, m]) => !startedSince(works, m.to, m.at, w => w.id === k.split('/')[0])).map(([k]) => k));
 }

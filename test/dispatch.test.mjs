@@ -619,3 +619,35 @@ test('a record parked at record level with no job queued or running holds no str
   assert.equal(busyStreams([{ ...w, waitingOn: null }], cfg).get(S), 'W-809', 'without the park, the acked dispatch still holds its stream');
   assert.equal(busyStreams([{ ...w, assignments: [...w.assignments, { id: 'R2', kind: 'implementation', status: 'started' }] }], cfg).get(S), 'W-809', 'a running job still holds it');
 });
+
+// W-791 (W-643 R14, 12-08): R14 was told to stream-2 at 20:23Z, which took W-708 R33 instead and never acked R14.
+// Every past tell counted as held for good, so R14 sat in neither the queue nor held, and no stream was told again.
+test('a fixes round its told stream passed over for another job goes back to the queue and is told to the free stream (W-791: W-643 R14)', async () => {
+  const { toldRequests } = await import('../core/dispatch.mjs');
+  const { inboxCommands } = await import('../core/inbox.mjs');
+  const at = '2026-12-08T20:23:37.061Z';
+  const r14 = loose('W-643', { phase: 'fixes', stream: S2, owner: S2, head: 'h1', links: { pr: 'https://github.com/acme-org/app/pull/9262' },
+    assignments: [{ id: 'R13', kind: 'fixes', status: 'done' }, { id: 'R14', kind: 'fixes', status: 'queued', owner: null, at: '2026-12-08T20:28:20Z' }],
+    requests: [{ id: 'R14', type: 'fixes', by: 'github', at: '2026-12-08T20:23:35Z', ack: null, head: 'h1', delivery: 'pending' }] });
+  const r33 = started => loose('W-708', { phase: 'fixes', stream: S2, owner: S2, head: 'h7',
+    assignments: [{ id: 'R33', kind: 'fixes', status: 'blocked', waitingOn: 'x', history: [{ status: 'queued', at: started }, { status: 'started', at: '2026-12-08T21:17:36Z' }] }] });
+  const messages = { 'M-8241': { id: 'M-8241', to: S2, about: { requests: 'W-643/R14' }, at, ackedAt: '2026-12-08T20:26:00Z' } };
+  const state = works => ({ work: Object.fromEntries(works.map(x => [x.id, x])), questions: {}, messages, notifications: {} });
+
+  const before = [r14, r33('2026-12-08T20:20:00Z')];
+  assert.deepEqual([...toldRequests(state(before).work, messages)], ['W-643/R14'], 'its stream started nothing after the tell: still told');
+
+  const after = [r14, r33('2026-12-08T20:24:58Z')];
+  const told = toldRequests(state(after).work, messages);
+  assert.equal(told.has('W-643/R14'), false, 'its stream started W-708 after the tell');
+  const p = autoDispatchPlan(after, { ...cfg, toldRequests: told }).find(x => x.id === 'W-643');
+  assert.deepEqual([p.action, p.to, p.request], ['route', S1, 'W-643/R14']);
+
+  const routed = { ...r14, stream: S1, owner: S1 };
+  const sent = inboxCommands(state([routed, r33('2026-12-08T20:24:58Z')]), { supervisors: [S1, S2], seats: [] }, null).cmds
+    .filter(c => c.payload.about?.requests === 'W-643/R14');
+  assert.deepEqual(sent.map(c => c.payload.to), [S1], 'the free stream is told');
+
+  const retold = { ...messages, 'M-9000': { id: 'M-9000', to: S1, about: { requests: 'W-643/R14' }, at: '2026-12-08T22:30:00Z' } };
+  assert.equal(toldRequests(state([routed, r33('2026-12-08T20:24:58Z')]).work, retold).has('W-643/R14'), true, 'the new tell is judged on its own stream');
+});

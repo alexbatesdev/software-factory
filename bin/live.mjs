@@ -20,7 +20,7 @@ import { inboxCommands, expiredMessages, restartCommands } from '../core/inbox.m
 import { wakePlan, waitsForInput } from '../core/wake.mjs';
 import { loadNotifierCache, saveNotifierCache } from '../core/notifier-cache.mjs';
 import { serverBehindNote, routeOf, openRounds } from '../core/notifier.mjs';
-import { autoDispatchPlan, busyStreams, workersDown, resumeTold } from '../core/dispatch.mjs';
+import { autoDispatchPlan, busyStreams, workersDown, resumeTold, toldRequests as toldNow } from '../core/dispatch.mjs';
 import { scoutPlan } from '../core/scout.mjs';
 import { mergeCloses, mergeCommands, holdReleases, closedPrWithdrawals, closedPrAsks, staleRestartParks, productionChecks, needsBackport, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
 import { TERMINAL, PRODUCTION, targetsProduction, trackOf, stranded, heldReviewed, waitsOnQuestion, observeHealth, skipNotes, REVIEW_CAP_FROM } from '../core/work.mjs';
@@ -155,7 +155,7 @@ function autoDispatchTick() {
   projectNotes = Object.fromEntries(built.flatMap(p => p.leaves.filter(l => l.work && p.factoryPlan).map(l => [l.work, projectNote(p, l, resolveSpec(s.work[l.work], specRead()))])));
   const views = Object.values(s.work).map(w => ({ ...prGateView(s, w), ...derivedCtx(s, w.id, prs), ...(gates.has(w.id) ? { projectGate: gates.get(w.id) } : {}), hotfix: targetsProduction(openPrs.get(w.links?.pr)?.base) }));
   const terminals = [...(fleet?.others || []), ...(fleet?.units || []).flatMap(u => [u.supervisor, u.worker].filter(Boolean))].filter(a => a.workspace === 'Terminals').map(a => a.label);
-  const toldRequests = new Set(Object.values(s.messages).flatMap(m => [m.about?.requests].flat().filter(Boolean)));
+  const toldRequests = toldNow(s.work, s.messages);
   // A stream whose worker isn't running takes no new work either (W-698); only a fresh fleet read says so.
   const hung = hungWorkers(failing, Date.now()).map(h => fleet?.units.find(u => u.id === h.unit)).filter(u => u?.supervisor).map(u => [u.supervisor.label, `${u.worker.label}'s sandbox isn't answering`]);
   const held = new Map([...(fleet ? workersDown(fleet.units, config.routing.supervisors) : []), ...hung, ...drain]);

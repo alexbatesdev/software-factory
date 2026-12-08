@@ -5,6 +5,7 @@ import { BUILDING, LIVE_ASSIGNMENT, TERMINAL, isFactoryWork, enteredAt } from '.
 import { supportOf } from './store.mjs';
 import { HOTFIX_RULE } from './support.mjs';
 import { eligibleRequests, planWorkerStops, planBlockedWorkers, planIdleQueues, planIdleOwners, routeOf, workerJob, PREFIX } from './notifier.mjs';
+import { toldRequests } from './dispatch.mjs';
 const LOCAL_HEAD_NOTES_FROM = '2026-11-11T19:00:00.000Z';
 
 /**
@@ -13,7 +14,8 @@ const LOCAL_HEAD_NOTES_FROM = '2026-11-11T19:00:00.000Z';
  */
 export function toldKeys(state, v1Before = null) {
   const told = new Set();
-  for (const m of Object.values(state.messages)) for (const [k, v] of Object.entries(m.about || {})) for (const x of [v].flat()) told.add(`${k}:${x}`);
+  for (const m of Object.values(state.messages)) for (const [k, v] of Object.entries(m.about || {})) if (k !== 'requests') for (const x of [v].flat()) told.add(`${k}:${x}`);
+  for (const k of toldRequests(state.work, state.messages)) told.add(`requests:${k}`);
   for (const n of Object.values(state.notifications)) {
     if (n.status !== 'submitted' || v1Before && n.at >= v1Before) continue;
     for (const r of n.requests || []) told.add(`requests:${r}`);
