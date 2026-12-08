@@ -77,3 +77,14 @@ test('the card names the model and effort a record asked for', async () => {
   const cards = boardView(store.state, {});
   assert.deepEqual(cards.map(c => c.tuning), ['opus · effort xhigh', null]);
 });
+
+// W-913 (W-909 R1, 22:01Z): the live tick recorded a retune as a dispatch with no stream or owner, so it reached nobody.
+test('a retune records no dispatch; the record dispatches on the tick after its worker restarts (W-913)', async () => {
+  const { dispatches } = await import('../core/dispatch.mjs');
+  const works = [w('W-909', { phase: 'queued', effort: 'medium' })];
+  const first = autoDispatchPlan(works, cfg);
+  assert.deepEqual(first.map(p => p.action), ['retune']);
+  assert.deepEqual(dispatches(first), [], 'nothing is dispatched while the worker restarts');
+  const next = dispatches(autoDispatchPlan(works, { ...cfg, running: { [S1]: { model: null, effort: 'medium' } } }));
+  assert.deepEqual(next.map(p => [p.action, p.to, p.owner]), [['request', S1, S1]], 'then it is requested of its stream, owner set');
+});

@@ -106,6 +106,9 @@ export function streamLoad(works, labels) {
   return load;
 }
 
+/** The plan entries that record a dispatch (W-913): a retune only restarts the worker, and the next tick dispatches. */
+export const dispatches = plan => plan.filter(p => ['queue', 'request'].includes(p.action));
+
 /**
  * @param works server work views (openQuestions, openDeps, intakeHold included)
  * @param cfg {supervisors: {label: {...}}, exclude: [W-n], drain: Map(stream → reason) for streams taking no new work}; config order breaks load ties

@@ -20,7 +20,7 @@ import { inboxCommands, expiredMessages, restartCommands } from '../core/inbox.m
 import { wakePlan, waitsForInput } from '../core/wake.mjs';
 import { loadNotifierCache, saveNotifierCache } from '../core/notifier-cache.mjs';
 import { serverBehindNote, routeOf, openRounds } from '../core/notifier.mjs';
-import { autoDispatchPlan, busyStreams, workersDown, resumeTold, toldRequests as toldNow } from '../core/dispatch.mjs';
+import { autoDispatchPlan, busyStreams, workersDown, resumeTold, toldRequests as toldNow, dispatches } from '../core/dispatch.mjs';
 import { scoutPlan } from '../core/scout.mjs';
 import { mergeCloses, mergeCommands, holdReleases, closedPrWithdrawals, closedPrAsks, staleRestartParks, productionChecks, needsBackport, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
 import { TERMINAL, PRODUCTION, targetsProduction, trackOf, stranded, heldReviewed, waitsOnQuestion, observeHealth, skipNotes, REVIEW_CAP_FROM } from '../core/work.mjs';
@@ -190,7 +190,7 @@ function autoDispatchTick() {
       log(`offer ${p.id} ${p.assignmentId} -> ${p.to}`);
     } catch (e) { log(`offer ${p.id} refused: ${e.message}`); }
   }
-  for (const p of plan.filter(p => p.action && !['resume', 'route', 'deliver', 'offer'].includes(p.action))) {
+  for (const p of dispatches(plan)) {
     const w = s.work[p.id], who = 'factory (auto-dispatch)';
     const cmds = [
       ...(p.owner ? [{ kind: 'update', target: p.id, payload: { stream: p.owner, ...(w.owner ? {} : { owner: p.owner }) } }] : []),
