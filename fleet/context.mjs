@@ -44,3 +44,9 @@ export function contextTokens(kind, sid, home) {
     return lastContext(kind, buf.toString('utf8'));
   } finally { closeSync(fd); }
 }
+
+/** W-879: startup handoffs stay near 2-4k tokens (~16 KB). Docs changed in the last week whose name says handoff or pending, over that. Pure. */
+export const HANDOFF_BYTES = 16384;
+export const oversizedHandoffs = (files, now) => files
+  .filter(f => /(handoff|pending)[\w-]*\.md$/.test(f.name) && !/-history\.md$/.test(f.name) && f.size > HANDOFF_BYTES && now - f.mtimeMs < 7 * 86400000)
+  .sort((a, b) => b.size - a.size);

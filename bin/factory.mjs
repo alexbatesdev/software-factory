@@ -16,6 +16,7 @@ import { bridgeLine, adoptSandbox, sandboxOf, restoreBaseline, settleReconnected
 import { openStore, replayCheck } from '../core/store.mjs';
 import { syncStandards } from '../hosts/standards.mjs';
 import { execFileSync } from 'node:child_process';
+import { oversizedHandoffs, HANDOFF_BYTES } from '../fleet/context.mjs';
 
 const ROOT = path.dirname(path.dirname(new URL(import.meta.url).pathname));
 const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
@@ -152,6 +153,8 @@ async function rename() {
 if (cmd === 'check') {
   const r = replayCheck(path.join(ROOT, 'data/factory.db'), { supervisors: Object.keys(config.routing.supervisors) });
   console.log(r.ok ? `Replay OK: ${r.events} events fold under this code.` : `REPLAY FAILS at event ${r.seq}${r.target ? ` (${r.target})` : ''}: ${r.error}. Don't restart the server onto this code.`);
+  const plans = path.join(os.homedir(), 'Code/plans'), big = oversizedHandoffs(fs.readdirSync(plans).map(name => ({ name, size: fs.statSync(path.join(plans, name)).size, mtimeMs: fs.statSync(path.join(plans, name)).mtimeMs })), Date.now());
+  for (const f of big) console.log(`WARN handoff over ${HANDOFF_BYTES / 1024} KB (W-879: current state and pointers only; history in a -history.md beside it): ~/Code/plans/${f.name} ${Math.round(f.size / 1024)} KB`);
   process.exit(r.ok ? 0 : 1);
 }
 else if (cmd === 'down') await down();

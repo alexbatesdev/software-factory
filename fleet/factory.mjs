@@ -127,7 +127,9 @@ export function planSeatRestarts(seats, agents, state, { now, hourUtc = 10, enab
   const switched = s => { const a = agents.find(x => x.label === s.label); return !!a?.agent && a.agent !== s.kind; };
   const due = s => (daily && done[s.label] !== day) || (!!toolsOf && toolsDone[s.label] !== toolsOf(s)) || switched(s) || overContext(s);
   // W-879: a seat whose context passed its role's limit rolls over at its next safe gap, once per session.
-  const overContext = s => { const c = context[s.label], lim = contextTokens[s.role]; return !!(lim && c?.tokens >= lim && contextDone[s.label] !== c.sid); };
+  // An hour between rollovers, so a seat that reads a huge handoff at start can't restart at every gap.
+  const overContext = s => { const c = context[s.label], lim = contextTokens[s.role], last = contextDone[s.label];
+    return !!(lim && c?.tokens >= lim && last?.sid !== c.sid && !(last && Date.parse(now) - Date.parse(last.at) < 3600000)); };
   // A restart that left its pane at the shell (W-879): the fleet no longer lists the seat, so start it again, start only.
   const down = seats.filter(s => failedAt[s.label]?.pane && !resting(s) && !agents.some(a => a.label === s.label && a.agent)).map(seat => ({ seat, pane: failedAt[seat.label].pane, startOnly: true }));
   return [...down, ...seats.filter(s => isAgent(s) && !s.resume && !s.stays && due(s) && !resting(s)).flatMap(seat => {

@@ -284,7 +284,9 @@ test("a stream supervisor past its context limit restarts at its next safe gap, 
   const plan = (extra = {}) => planSeatRestarts(seats, agents, extra.state || { messages: {}, work: {} }, { now: '2026-12-07T23:00:00.000Z', hourUtc: 10, enabled: true, done, context, contextTokens: { 'stream-supervisor': 100000 }, ...extra }).map(r => r.seat.label);
   assert.deepEqual(plan(), ['sup: s1'], 'only roles with a limit; a stays seat never');
   assert.deepEqual(plan({ context: { 'sup: s1': { sid: 'a', tokens: 90000 } } }), [], 'under the limit');
-  assert.deepEqual(plan({ contextDone: { 'sup: s1': 'a' } }), [], 'once per session, even if herdr still names the old one');
+  assert.deepEqual(plan({ contextDone: { 'sup: s1': { sid: 'a', at: '2026-12-07T20:00:00.000Z' } } }), [], 'once per session, even if herdr still names the old one');
+  assert.deepEqual(plan({ contextDone: { 'sup: s1': { sid: 'old', at: '2026-12-07T22:30:00.000Z' } } }), [], 'a fresh session already past the limit waits an hour (a huge handoff read at start)');
+  assert.deepEqual(plan({ contextDone: { 'sup: s1': { sid: 'old', at: '2026-12-07T21:30:00.000Z' } } }), ['sup: s1']);
   assert.deepEqual(plan({ state: { messages: {}, work: { 'W-1': { stream: 'sup: s1', assignments: [{ id: 'R1', status: 'started' }] } } } }), [], 'its worker is mid-job: wait for the gap');
 });
 
@@ -297,4 +299,11 @@ test("a seat's context is the last request's input, not the session total (W-879
     JSON.stringify({ type: 'assistant', isSidechain: true, message: { usage: { input_tokens: 9, cache_read_input_tokens: 9 } } })].join('\n');
   assert.equal(lastContext('claude', claude), 201005, 'a subagent turn is not the seat');
   assert.equal(lastContext('codex', 'nothing'), null);
+});
+
+test('an active handoff over ~4k tokens is named by the check, its history file and old docs are not (W-879)', async () => {
+  const { oversizedHandoffs } = await import('../fleet/context.mjs');
+  const now = Date.parse('2026-12-07T23:00:00Z'), f = (name, kb, daysAgo = 0) => ({ name, size: kb * 1024, mtimeMs: now - daysAgo * 86400000 });
+  assert.deepEqual(oversizedHandoffs([f('stream-2-supervisor-handoff.md', 400), f('sup-stream-1-pending.md', 230), f('x-handoff.md', 3), f('y-handoff-history.md', 900), f('old-handoff.md', 500, 30), f('notes.md', 900)], now).map(x => x.name),
+    ['stream-2-supervisor-handoff.md', 'sup-stream-1-pending.md']);
 });
