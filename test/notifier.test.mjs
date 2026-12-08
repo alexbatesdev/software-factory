@@ -265,6 +265,8 @@ test('local-head hears once per head that pushed factory commits are not live un
   const note = serverBehindNote({ boot: '157f4a2', commits, messages: {}, now });
   assert.equal(note.to, 'local-head');
   assert.match(note.text, /running 157f4a2.*2 newer commit\(s\).*f27f630 Heal.*57acef7 Sandbox/);
+  assert.match(note.restart.reason, /12:00 restart window.*f27f630/, 'the factory queues the restart itself (Alex 12-08), nobody asks Alex');
+  assert.doesNotMatch(note.text, /ask Alex/);
   assert.equal(serverBehindNote({ boot: '157f4a2', commits, messages: { m: { about: note.about } }, now }), null, 'once per head');
   assert.equal(serverBehindNote({ boot: '157f4a2', commits: [], messages: {}, now }), null, 'nothing newer');
   assert.equal(serverBehindNote({ boot: '157f4a2', commits: [{ ...commits[0], at: now - 60000 }], messages: {}, now }), null, 'waits for a burst of commits to settle');

@@ -1,0 +1,62 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { readFileSync } from 'node:fs';
+import { openStore } from '../core/store.mjs';
+import { createApi } from '../core/api.mjs';
+import { restartGate, restartCarried } from '../core/restart.mjs';
+
+// Alex 12-08: agents queue a factory restart; the factory runs it at its next quiet moment.
+const T = '2026-12-08T22:00:00.000Z', ms = Date.parse(T), SUP = 'sup: stream-1';
+const queued = (by = 'factory-developer') => { const s = openStore(':memory:', { supervisors: [SUP] }); s.append({ kind: 'restart_request', payload: { reason: 'caf01b3 for W-910' } }, { now: T, by }); return s; };
+const quiet = { agents: [{ label: SUP, status: 'idle' }, { label: 'sbx: stream-1', status: 'done' }], works: {}, supervisors: [SUP], gitClean: true, nowMs: ms };
+
+test('a queued restart waits for a quiet factory and names what it waits on', () => {
+  const request = queued().state.restartRequest;
+  assert.deepEqual(restartGate({ ...quiet, request }), { go: true, waiting: [] });
+  const busy = restartGate({ ...quiet, request, gitClean: false, agents: [{ label: 'sbx: stream-1', status: 'working' }],
+    works: { 'W-1': { id: 'W-1', stream: SUP, assignments: [{ id: 'R1', status: 'started' }] } } });
+  assert.equal(busy.go, false);
+  assert.deepEqual(busy.waiting, ['uncommitted changes in the factory repo', 'sbx: stream-1 is working', `${SUP} has a job running`]);
+  assert.equal(restartGate({ ...quiet, request: null }).go, false, 'nothing queued, nothing runs');
+});
+
+test('one restart carries every request made before it starts; a request after it starts queues the next one', () => {
+  const s = queued();
+  s.append({ kind: 'restart_request', payload: { reason: '34fa023 for W-911' } }, { now: '2026-12-08T22:01:00.000Z', by: 'local-head' });
+  assert.deepEqual(s.state.restartRequest.by, ['factory-developer', 'local-head']);
+  assert.equal(s.state.restartRequest.at, T, 'still the first request');
+  s.append({ kind: 'restart_start', payload: {} }, { now: '2026-12-08T22:05:00.000Z', by: 'factory (restart)' });
+  assert.equal(restartGate({ ...quiet, request: s.state.restartRequest, nowMs: Date.parse('2026-12-08T22:06:00Z') }).go, false, 'never two at once');
+  assert.equal(restartGate({ ...quiet, request: s.state.restartRequest, nowMs: Date.parse('2026-12-08T22:16:00Z') }).go, true, 'a restart that never came back is retried');
+  assert.equal(restartCarried(s.state.restartRequest, '2026-12-08T22:05:30.000Z'), true);
+  s.append({ kind: 'restart_request', payload: { reason: 'late commit' } }, { now: '2026-12-08T22:05:10.000Z', by: 'factory-developer' });
+  assert.equal(s.state.restartRequest.startedAt, null);
+  assert.equal(restartCarried(s.state.restartRequest, '2026-12-08T22:05:05.000Z'), false, 'the next boot carries it, not this one');
+  s.append({ kind: 'restart_done', payload: { version: 'abc1234' } }, { now: '2026-12-08T22:30:00.000Z', by: 'factory (restart)' });
+  assert.equal(s.state.restartRequest, null);
+});
+
+test('an agent or the dashboard queues a restart through the API, which needs a reason, and the board shows it', async () => {
+  const store = openStore(':memory:', { supervisors: [] });
+  const server = http.createServer(createApi({ store, config: { roles: {}, routing: { supervisors: {} } }, now: () => T, observed: () => ({ restartWaiting: ['sbx: stream-2 is working'] }) }));
+  await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+  const base = `http://127.0.0.1:${server.address().port}`, post = body => fetch(`${base}/api/restart`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-factory': '1' }, body: JSON.stringify(body) });
+  try {
+    assert.equal((await post({})).status, 400);
+    assert.equal((await post({ reason: 'caf01b3 for W-910', by: 'factory-developer' })).status, 200);
+    const b = await (await fetch(`${base}/api/board`)).json();
+    assert.deepEqual([b.restart.by, b.restart.reasons, b.restart.waiting], [['factory-developer'], ['caf01b3 for W-910'], ['sbx: stream-2 is working']]);
+  } finally { server.close(); }
+});
+
+test('the live server carries out the queue: one restart script, run detached, and W-814 queues rather than asking Alex', () => {
+  const live = readFileSync(new URL('../bin/live.mjs', import.meta.url), 'utf8');
+  assert.match(live, /every\(30000, restartQueueTick\)/);
+  assert.match(live, /bin\/restart\.mjs'\)\], \{[^}]*detached: true/);
+  assert.match(live, /kind: 'restart_request', payload: restart/);
+  const script = readFileSync(new URL('../bin/restart.mjs', import.meta.url), 'utf8');
+  assert.match(script, /replayCheck\(snap/, 'checks the DB replays under the new code before stopping anything');
+  assert.match(script, /--check/);
+  assert.match(readFileSync(new URL('../views/index.html', import.meta.url), 'utf8'), /id="restartBtn"/);
+});

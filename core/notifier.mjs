@@ -250,5 +250,6 @@ export function serverBehindNote({ boot, commits, messages, now, graceMs = 60000
   const list = commits.slice(0, 5).map(c => `${c.sha}${c.urgent ? ' (urgent)' : ''} ${c.subject}`).join('; ') + (commits.length > 5 ? `; and ${commits.length - 5} more` : '');
   const why = urgent ? `${urgent.sha} is urgent, so ask now` : `This is the ${window.split('@')[1]}:00 restart window`;
   return { to: 'local-head', about: { serverBehind: head.sha, urgentSeen: commits.filter(c => c.urgent).map(c => c.sha), ...(window && !urgent ? { restartWindow: window } : {}) },
-    text: `${PREFIX} The factory server is running ${boot}, but its repo has ${commits.length} newer commit(s) that aren't live until the server restarts: ${list}. ${why} (W-814): ask Alex to restart the factory server.` };
+    restart: { reason: `${why} (W-814): ${list}` },
+    text: `${PREFIX} The factory server is running ${boot}, but its repo has ${commits.length} newer commit(s) that aren't live until the server restarts: ${list}. ${why} (W-814), so the factory queued a restart and runs it at its next quiet moment; nothing to do unless it stays queued.` };
 }

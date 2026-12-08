@@ -157,6 +157,16 @@ if (cmd === 'check') {
   for (const f of big) console.log(`WARN handoff over ${HANDOFF_BYTES / 1024} KB (W-879: current state and pointers only; history in a -history.md beside it): ~/Code/plans/${f.name} ${Math.round(f.size / 1024)} KB`);
   process.exit(r.ok ? 0 : 1);
 }
+// Alex 12-08: queue a restart; the factory runs it at its next quiet moment. node bin/factory.mjs restart "<what it loads>"
+else if (cmd === 'restart') {
+  const reason = process.argv.slice(3).join(' ').trim(), pane = process.env.HERDR_PANE_ID;
+  const by = (pane && (await herdr('pane', 'list').catch(() => ({ panes: [] }))).panes.find(p => p.pane_id === pane)?.label) || 'factory.mjs restart';
+  if (!reason) { console.error('usage: node bin/factory.mjs restart "<what it loads, e.g. caf01b3 for W-910>"'); process.exit(2); }
+  const r = await fetch('http://127.0.0.1:4848/api/restart', { method: 'POST', headers: { 'content-type': 'application/json', 'x-factory': '1' }, body: JSON.stringify({ reason, by }) }).catch(e => ({ ok: false, statusText: e.message }));
+  if (!r.ok) { console.error(`not queued: ${r.statusText || r.status} ${await r.text?.().catch(() => '') || ''}`); process.exit(1); }
+  const q = (await r.json()).restart;
+  console.log(`Restart queued (since ${q.at}, by ${q.by.join(', ')}). The factory runs it when the repo is clean, no agent is working and no stream has a job running; the dashboard shows what it waits on.`);
+}
 else if (cmd === 'down') await down();
 else if (cmd === 'rename') await rename();
 else if (cmd === 'up' || cmd === 'status') {
@@ -167,4 +177,4 @@ else if (cmd === 'up' || cmd === 'status') {
     if (d.missing.length || d.extra.length) console.log(`stream-supervisor.md tools drift from config.streamTools (missing: ${d.missing.join(', ') || 'none'}; extra: ${d.extra.join(', ') || 'none'}): node bin/stream-tools.mjs --script <path> writes the fix for Alex`);
   }
 }
-else { console.error(`unknown command ${cmd}: status | up | down | rename`); process.exit(2); }
+else { console.error(`unknown command ${cmd}: status | up | down | rename | check | restart`); process.exit(2); }

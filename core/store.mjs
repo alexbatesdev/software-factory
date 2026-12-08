@@ -1,6 +1,7 @@
 import { taskOf } from './projects.mjs';
 // The factory's decision log: every command is one append-only row, and state is the fold of the rows.
 // Observations a reducer reads (now, GitHub reads) are stored on the row, so a replay never consults live data.
+import { RESTART_KINDS, foldRestart } from './restart.mjs';
 import { signedOff } from './support.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import * as W from './work.mjs';
@@ -157,6 +158,7 @@ export function fold(state, row, { supervisors = [] } = {}) {
   // W-874: the week's support escalation dev, a GitHub login Alex names (dashboard or local-head).
   if (kind === 'escalation_dev') { state.escalationDev = payload.login ? { login: payload.login, at: observed.now, by: observed.by } : null; state.seq = row.seq; return null; }
   if (kind === 'feature_toggle') { if (FEATURE_TOGGLES.includes(payload.name)) state.toggles = { ...state.toggles, [payload.name]: { enabled: !!payload.enabled, at: observed.now, by: observed.by } }; state.seq = row.seq; return null; }
+  if (RESTART_KINDS.includes(kind)) { foldRestart(state, row, observed); state.seq = row.seq; return null; }
   if (kind === 'support_pause') { state.supportPause = payload.paused ? { at: observed.now, by: observed.by } : null; state.seq = row.seq; return null; }
   if (kind === 'message' || kind === 'ack_message') { const m = foldMessage(state, row); state.seq = row.seq; return m; }
   if (['ask', 'answer', 'route', 'question_ack', 'question_verify', 'question_close', 'question_amend', 'question_thread', 'question_route', 'question_reply', 'question_supersede'].includes(kind)) {

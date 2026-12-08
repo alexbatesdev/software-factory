@@ -39,7 +39,8 @@ import { seatsOf, planSeatRestarts, stopSeat, startSeat, seatUp, seatRenames } f
 import { toolsFor } from '../mcp/server.mjs';
 import { roleOf } from '../core/api.mjs';
 import { LEAD_ROLE, DEVELOPER_ROLE } from '../core/capabilities.mjs';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { restartGate, restartCarried } from '../core/restart.mjs';
 import { promisify } from 'node:util';
 import { createLogWake } from '../wake/log.mjs';
 import { syncResolvedThreads } from '../effects/threads.mjs';
@@ -677,7 +678,7 @@ http.createServer(createApi({ store, config, artifactRoot: ARTIFACTS, mounts: [m
   const git = await mainGit(repo);
   return !git || git('cat-file', '-e', `origin/main:${path}`).then(() => true, () => false);
 }, awsHost: DRY ? null : (await import('../hosts/sbx.mjs')).obsAccess(config.aws?.profile), readPr: async url => (await readPrs([url]))[0] || null,
-  observed: () => ({ planning: () => ({ planning: projectsRead.planning || [], readAt: projectsRead.readAt }), specs: () => ({ ...specView(store.state, specRead()), readAt: projectsRead.readAt }), projects: () => ({ ...buildProjects({ ...projectsRead, works: store.state.work, prs: ownPrs, me: config.githubLogin, meName: config.teamworkName }), readAt: projectsRead.readAt, me: config.githubLogin }), units: fleet?.units || [], prs: openPrs, prChecks, prsReadAt, idleSince: watches.idleQueues || {}, graceMs: config.notify?.idleQueueGraceMs ?? 300000, queue: lastPlan, busy: lastBusy, drain, health }) }))
+  observed: () => ({ planning: () => ({ planning: projectsRead.planning || [], readAt: projectsRead.readAt }), specs: () => ({ ...specView(store.state, specRead()), readAt: projectsRead.readAt }), projects: () => ({ ...buildProjects({ ...projectsRead, works: store.state.work, prs: ownPrs, me: config.githubLogin, meName: config.teamworkName }), readAt: projectsRead.readAt, me: config.githubLogin }), units: fleet?.units || [], prs: openPrs, prChecks, prsReadAt, idleSince: watches.idleQueues || {}, graceMs: config.notify?.idleQueueGraceMs ?? 300000, queue: lastPlan, busy: lastBusy, drain, health, restartWaiting }) }))
   .listen(PORT, '127.0.0.1', () => { log(`API and page on http://127.0.0.1:${PORT}`); apply(restartCommands(store.state, { lead: LEAD, bootAt: now() }), 'factory (restart)'); });
 
 // The sandbox port (sbx workers on the board): MCP over HTTP only. The sandbox network policy allows this port and never
@@ -724,6 +725,7 @@ async function artifactTick(only) {
 const FACTORY_VERSION = await run('git', ['-C', ROOT, 'rev-parse', '--short', 'HEAD']).then(r => r.stdout.trim(), () => null);
 // W-785: a park waiting only on a restart clears once this server has what it waited for; the factory developer verifies and resolves.
 const BOOT_AT = new Date().toISOString();
+restartBooted();
 async function staleParkTick() {
   if (DRY || !FACTORY_VERSION) return;
   const git = (...a) => run('git', ['-C', ROOT, ...a]).then(() => true, () => false), shas = new Set();
@@ -865,6 +867,27 @@ async function seatRestartTick() {
 }
 
 // A tick still running skips the next; one slower than a minute is logged so a stalled loop names itself.
+// Alex 12-08: a queued restart runs at the factory's next quiet moment; agents queue it, the factory carries it out.
+let restartWaiting = [];
+function restartBooted() {
+  const r = store.state.restartRequest;
+  if (!restartCarried(r, BOOT_AT)) return;
+  const tell = r.by.filter(b => b !== 'Alex (dashboard)').map(to => ({ kind: 'message', payload: { to, about: { restartDone: `${FACTORY_VERSION}/${BOOT_AT}` }, text: `[software factory, automated, not Alex] The restart you queued is done: the factory runs ${FACTORY_VERSION} since ${BOOT_AT}. Verify what you were waiting for.` } }));
+  apply([{ kind: 'restart_done', payload: { version: FACTORY_VERSION } }, ...tell], 'factory (restart)');
+}
+async function restartQueueTick() {
+  const request = store.state.restartRequest;
+  if (!request || !fleet || DRY) { restartWaiting = []; return; }
+  const gitClean = !(await run('git', ['-C', ROOT, 'status', '--porcelain']).then(r => r.stdout.trim(), () => 'unknown'));
+  const agents = [...(fleet.others || []), ...fleet.units.flatMap(u => [u.supervisor, u.worker])].filter(Boolean);
+  const gate = restartGate({ request, agents, works: store.state.work, supervisors, gitClean, nowMs: Date.now() });
+  restartWaiting = gate.waiting;
+  if (!gate.go) return;
+  apply([{ kind: 'restart_start', payload: {} }], 'factory (restart)');
+  log(`restart: quiet now, running bin/restart.mjs (queued ${request.at} by ${request.by.join(', ')})`);
+  spawn(process.execPath, [join(ROOT, 'bin/restart.mjs')], { cwd: ROOT, detached: true, stdio: 'ignore', env: { ...process.env, FACTORY_DB: DB, FACTORY_PORT: String(PORT) } }).unref();
+}
+
 const every = (ms, fn) => { let running = false; const run = async () => { if (running) return; running = true; const t0 = Date.now(); let err; try { await fn(); } catch (e) { err = e; log(e.message); } finally { running = false; runtime.tick(fn.name || 'tick', Date.now() - t0, err); if (Date.now() - t0 > 60000) log(`slow tick: ${fn.name || 'tick'} took ${Math.round((Date.now() - t0) / 1000)}s`); } }; run(); setInterval(run, ms); };
 setInterval(runtime.flush, 3600000);
 await fleetTick();
@@ -902,6 +925,7 @@ every(60000, duplicateTick);
 every(60000, manifestTick);
 if (BACKUP) every(BACKUP.everyMs, backupTick); else log('backups are off (config.backup.enabled is false)');
 every(60000, seatRestartTick);
+every(30000, restartQueueTick);
 every(3600000, staleParkTick);
 // W-568: a heartbeat far past due means the Mac slept; its pooled connections are dead, so the server takes a fresh pool.
 let beatAt = Date.now();
@@ -973,5 +997,5 @@ every(300000, async function serverBehindTick() {
   const out = await run('git', ['-C', ROOT, 'log', '--format=%h %ct %(trailers:key=Restart,valueonly,separator=%x2C)%x1f%s', `${FACTORY_VERSION}..HEAD`]).then(r => r.stdout.trim(), () => '');
   const commits = out ? out.split('\n').map(l => { const [head, subject] = l.split('\x1f'), [sha, ct, ...t] = head.split(' '); return { sha, at: Number(ct) * 1000, subject, urgent: /urgent/i.test(t.join(' ')) }; }) : [];
   const note = serverBehindNote({ boot: FACTORY_VERSION, commits, messages: store.state.messages, now: Date.now() });
-  if (note) apply([{ kind: 'message', payload: note }], 'factory (version)');
+  if (note) { const { restart, ...msg } = note; apply([{ kind: 'restart_request', payload: restart }, { kind: 'message', payload: msg }], 'factory (version)'); }
 });
