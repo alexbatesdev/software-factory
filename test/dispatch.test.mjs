@@ -651,3 +651,20 @@ test('a fixes round its told stream passed over for another job goes back to the
   const retold = { ...messages, 'M-9000': { id: 'M-9000', to: S1, about: { requests: 'W-643/R14' }, at: '2026-12-08T22:30:00Z' } };
   assert.equal(toldRequests(state([routed, r33('2026-12-08T20:24:58Z')]).work, retold).has('W-643/R14'), true, 'the new tell is judged on its own stream');
 });
+
+// W-891 (Alex 12-07): any seat runs Claude or Codex by config alone; the review agent is a setting, not a hard-coded check.
+test('the internal review follows config.reviewAgent: Claude by default, Codex when the setting says so (W-891)', () => {
+  const C = 'sup: claude-stream', X = 'sup: codex-stream';
+  const sups = { [C]: { worker: 'sbx: c' }, [X]: { worker: 'sbx: x', agent: 'codex' } };
+  const rec = loose('W-50', { phase: 'review', head: 'h1', stream: null, owner: null, links: { pr: 'https://github.com/acme-org/app/pull/50' },
+    assignments: [{ id: 'R1', kind: 'implementation', status: 'done' }], requests: [{ id: 'R2', type: 'review', ack: null, head: 'h1', delivery: 'pending' }] });
+  const to = c => autoDispatchPlan([rec], { supervisors: sups, ...c }).find(p => p.id === 'W-50').to;
+  assert.equal(to({}), C);
+  assert.equal(to({ reviewAgent: 'codex' }), X);
+});
+
+test('routing rules read a seat agent only through core/agents.mjs, never a hard-coded comparison (W-891)', async () => {
+  const { readFileSync } = await import('node:fs');
+  for (const f of ['core/dispatch.mjs', 'core/api.mjs', 'fleet/factory.mjs', 'bin/bench.mjs', 'core/outcomes.mjs'])
+    assert.doesNotMatch(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'), /\.agent\s*(===|!==|\|\|)\s*'(codex|claude)'/, f);
+});

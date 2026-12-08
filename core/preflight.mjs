@@ -1,6 +1,6 @@
 // Configuration preflight (evolution phase 1 step 3): what in config.json the runtime would trip on, checked against
 // the rules the runtime already uses. A record's model on a Codex stream is dispatch's check (dispatch.mjs), not this one.
-const AGENTS = ['claude', 'codex'];
+import { AGENTS } from './agents.mjs';
 const W_ID = /^W-\d+$/;
 
 /** @returns {string[]} problems, empty when the config is usable. exists(path) checks a file (~ already expanded). */

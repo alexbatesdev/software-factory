@@ -1,4 +1,5 @@
 import { codexOverrides } from './stream-tools.mjs';
+import { streamAgent } from '../core/agents.mjs';
 // The software factory's seats, and what it takes to bring each one up. Planners are pure; the effects take herdr as an argument.
 import os from 'node:os';
 import { execFile } from 'node:child_process';
@@ -9,9 +10,9 @@ export const ORCHESTRATOR_TAB = 'Orchestrator', WORKER_TAB = 'Worker', TERMINALS
 
 /** The agent a seat runs: a stream's worker runs its `routing.supervisors[sup].agent` (default claude); every other seat is Claude. */
 /** The agent running a seat, for waking it (W-565): its seat's kind, or for an sbx worker its sandbox's agent. */
-export const seatAgent = (config, label) => { const s = seatsOf(config).find(x => x.label === label); return s?.kind === 'codex' ? 'codex' : s?.kind === 'sbx' ? s.agent || 'claude' : 'claude'; };
-export const agentOf = (config, label) => Object.values(config.routing?.supervisors || {}).find(s => s.worker === label)?.agent
-  || (config.factory?.seats || []).find(s => s.label === label && s.kind === 'codex')?.kind || 'claude';
+export const seatAgent = (config, label) => { const s = seatsOf(config).find(x => x.label === label); return s?.kind === 'codex' ? 'codex' : s?.kind === 'sbx' ? agentOf(config, label) : 'claude'; };
+export const agentOf = (config, label) => Object.values(config.routing?.supervisors || {}).some(s => s.worker === label) ? streamAgent(config.routing.supervisors, label)
+  : (config.factory?.seats || []).find(s => s.label === label && s.kind === 'codex')?.kind || 'claude';
 // Each agent's own quit command.
 export const QUIT = { claude: '/exit', codex: '/quit' };
 

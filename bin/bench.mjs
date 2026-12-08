@@ -7,6 +7,7 @@
 //        --judge: judge the runs when they finish
 //   node bin/bench.mjs judge [runs dir] → each run graded by a Claude and a Codex judge: results.md. Calls they split are settled by
 //        location (Alex 11-17) and listed in check.md; --no-settle leaves them for a person. A person's answers in check.md win.
+import { streamAgent } from '../core/agents.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -83,7 +84,7 @@ if (process.argv[2] === 'run') {
   const log = m => console.log(`${new Date().toISOString()} ${m}`);
   if (after && Date.parse(after) > Date.now()) { log(`waiting until ${after}`); while (Date.parse(after) > Date.now()) await pause(30000); }
   const panes = (await herdrJson('pane', 'list')).result.panes;
-  const streams = Object.entries(config.routing.supervisors).filter(([, s]) => s.worker).map(([sup, s]) => ({ sup, worker: s.worker, agent: s.agent || 'claude' }));
+  const streams = Object.entries(config.routing.supervisors).filter(([, s]) => s.worker).map(([sup, s]) => ({ sup, worker: s.worker, agent: streamAgent(config.routing.supervisors, sup) }));
   const agents = arg('agents', 'claude,codex').split(',');
   const sheet = () => writeFileSync(join(outDir, 'score.md'), scoreSheet(corpus, readdirSync(outDir).filter(f => f.endsWith('.json')).map(f => JSON.parse(readFileSync(join(outDir, f), 'utf8')))));
   const busy = async sup => { try { return streamBusy((await (await fetch('http://127.0.0.1:4848/api/state')).json()).work, sup); } catch { return false; } };
@@ -177,6 +178,6 @@ async function judgeAll(corpusFile, dir, log) {
 /** Each reviewer agent's stream sandbox, from the stream config and the worker panes. */
 async function streamSandboxes() {
   const config = JSON.parse(readFileSync(join(ROOT, 'config.json'), 'utf8')), panes = (await herdrJson('pane', 'list')).result.panes, out = {};
-  for (const s of Object.values(config.routing.supervisors).filter(s => s.worker)) { const p = panes.find(x => x.label === s.worker)?.pane_id; if (p) out[s.agent || 'claude'] = await sandboxOf(p); }
+  for (const [sup, s] of Object.entries(config.routing.supervisors).filter(([, s]) => s.worker)) { const p = panes.find(x => x.label === s.worker)?.pane_id; if (p) out[streamAgent(config.routing.supervisors, sup)] = await sandboxOf(p); }
   return out;
 }

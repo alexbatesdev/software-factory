@@ -1,5 +1,6 @@
 // Outcomes by agent (W-558, Alex 11-18): how Claude and Codex jobs and the PRs they built fared, from what the factory
 // already records. Pure: the server or bin/outcomes.mjs supplies the state and writes the report.
+import { isCodex } from './agents.mjs';
 import { sumTokens } from './usage.mjs';
 
 const FEEDBACK = ['threads', 'changes_requested', 'comments'];
@@ -76,4 +77,4 @@ export function outcomesMarkdown(r, cfg) {
 
 /** {stream: iso} for each stream config marks as Codex since a date (routing.supervisors.<label>.agentSince). */
 export const codexSinceOf = config => Object.fromEntries(Object.entries(config.routing?.supervisors || {})
-  .filter(([, s]) => s.agent === 'codex').map(([label, s]) => [label.replace(/^sup: /, ''), s.agentSince || '1970-01-01T00:00:00Z']));
+  .filter(([label]) => isCodex(config.routing.supervisors, label)).map(([label, s]) => [label.replace(/^sup: /, ''), s.agentSince || '1970-01-01T00:00:00Z']));

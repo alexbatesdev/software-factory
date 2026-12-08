@@ -1,4 +1,5 @@
 import { projectFor, prMapFor } from '../hosts/megamap.mjs';
+import { AGENT_NAME, reviewAgent, takesReview } from './agents.mjs';
 // The factory's HTTP API: every write is a board action, checked against the caller's role, appended atomically.
 // The caller's seat comes from the x-seat header, which the MCP server fills from its pane. ponytail: trusted because
 // only local processes reach 127.0.0.1; a cloud deployment needs factory-issued seat tokens instead.
@@ -55,12 +56,12 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     const why = role ? refusal(role, action, args, { seat, questions: store.state.questions }) : `"${seat || '(no seat)'}" is not a factory seat.`;
     if (why) return [403, { error: why }];
     const s = store.state, asking = action === 'ask' && !args.withdraw && !args.amend;
-    // The internal review runs on Claude (W-556), so a Codex stream never takes one up; the queue routes it (W-633).
-    const sups = config.routing?.supervisors || {}, codexSeat = l => sups[l]?.agent === 'codex' || Object.values(sups).some(v => v.agent === 'codex' && v.worker === l);
+    // The internal review runs on config.reviewAgent (W-556), so another agent's stream never takes one up; the queue routes it (W-633).
+    const sups = config.routing?.supervisors || {}, refuses = l => !takesReview(config, sups, l), who = AGENT_NAME[reviewAgent(config)];
     const [ackWork, ackReq] = action === 'ack' ? String(args.ref || '').split('/') : [];
     const reviewAck = ackReq && args.outcome !== 'declined' && s.work[ackWork]?.requests?.find(r => r.id === ackReq)?.type === 'review';
-    if ((reviewAck && codexSeat(seat)) || (action === 'assign' && args.kind === 'review' && (codexSeat(args.owner) || codexSeat(seat))))
-      return [409, { error: `An internal review runs on a Claude stream (W-556), never on a Codex one. Leave the review request unacked: the factory queue routes it to the next free Claude stream.` }];
+    if ((reviewAck && refuses(seat)) || (action === 'assign' && args.kind === 'review' && (refuses(args.owner) || refuses(seat))))
+      return [409, { error: `An internal review runs on a ${who} stream (W-556), never on another agent's. Leave the review request unacked: the factory queue routes it to the next free ${who} stream.` }];
     // W-721: one round runs on one stream. A live round another stream holds isn't this supervisor's to start or report.
     if (role === 'stream-supervisor' && action === 'progress' && args.assignmentId) {
       const a = s.work[args.work]?.assignments?.find(x => x.id === args.assignmentId);

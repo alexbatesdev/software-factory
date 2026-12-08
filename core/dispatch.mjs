@@ -1,4 +1,5 @@
 import { QUESTION_ID } from './questions.mjs';
+import { AGENT_NAME, streamAgent, isCodex, reviewAgent, takesReview } from './agents.mjs';
 // Auto-dispatch (Alex, 2026-10-28): which ready or queued records start themselves this tick, and why the rest wait.
 // Pure: the server applies the plan through ordinary events and logs each one on its record.
 import { routeOf, currentRequest } from './notifier.mjs';
@@ -24,7 +25,7 @@ const active = told => w => ((BUILDING.includes(w.phase) && !roundDone(w)) || li
 /**
  * The agent a job fits (W-557, Alex 11-18), or null for no preference. Codex: rounds whose brief is the spec (fixes,
  * PR feedback, red CI, a Sentry fix the scout proposed). Claude: planning, research and discovery. A record's model or
- * effort override wins (no preference); reviews are Claude only and decided in place() (W-556).
+ * effort override wins (no preference); reviews run on config.reviewAgent and are decided in place() (W-556).
  */
 export function preferredAgent(w, job, byId = new Map()) {
   if (w.model || w.effort) return null;
@@ -161,8 +162,8 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
     if (w.externalDeps?.length) { wait(`external dependency: ${w.externalDeps.map(d => d.text || d.ref).join('; ')}`); return; }
     if (needsPrApproval(w, cfg.prApproval)) { wait("needs Alex's go to open a new PR (dashboard: New PRs)"); return; }
     if (w.proposal && !w.links?.pr && w.prApproval && !(w.duplicateCheckedAt >= w.prApproval.at)) { wait('re-checking open PRs for a duplicate since the approval (W-471)'); return; }
-    // The internal review is the pre-ready gate and runs on Claude whichever agent built the PR (W-556): never on Codex.
-    const fits = l => !(job?.type === 'review' && cfg.supervisors[l]?.agent === 'codex');
+    // The internal review is the pre-ready gate and runs on the review agent whichever agent built the PR (W-556).
+    const fits = l => !(job?.type === 'review' && !takesReview(cfg, cfg.supervisors, l));
     const found = boundStream(w, byId, labels), bound = found && fits(found.to) ? found : null;
     // A stream that declined this record isn't sent it again unless someone pins it there (W-217).
     const declined = new Set((w.requests || []).filter(r => r.type === 'dispatch' && r.ack?.outcome === 'declined').map(r => r.ack.by));
@@ -177,24 +178,24 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
       - (l === mine ? 1 : 0);
     const free = labels.filter(l => !holds.has(l) && !declined.has(l) && canTake(w, l, cfg.supervisors) && fits(l)).sort((a, b) => cost(a) - cost(b));
     // The agent that fits the job first; after FALLBACK_MS waiting, any free stream, so nothing starves (W-557).
-    const wantAgent = bound ? null : preferredAgent(w, job, byId), agentOf = l => cfg.supervisors[l]?.agent || 'claude';
+    const wantAgent = bound ? null : preferredAgent(w, job, byId), agentOf = l => streamAgent(cfg.supervisors, l);
     const since = job?.at || w.triage?.at || w.createdAt, fallback = cfg.agentFallbackMs ?? FALLBACK_MS;
     const waited = !cfg.now || !since || Date.parse(cfg.now) - Date.parse(since) >= fallback;
     const fitting = wantAgent ? free.filter(l => agentOf(l) === wantAgent) : free;
     if (wantAgent && !fitting.length && free.length && !waited && labels.some(l => agentOf(l) === wantAgent && canTake(w, l, cfg.supervisors))) {
-      wait(`waits for a ${wantAgent === 'codex' ? 'Codex' : 'Claude'} stream (its kind of job); any free stream takes it after ${Math.round(fallback / 60000)} min`); return;
+      wait(`waits for a ${AGENT_NAME[wantAgent]} stream (its kind of job); any free stream takes it after ${Math.round(fallback / 60000)} min`); return;
     }
     // Why a round left its own stream: busy, unable to take it, the wrong agent, or more loaded (W-613).
-    const offStream = l => holds.has(l) ? `${l} is busy with ${holds.get(l)}` : !free.includes(l) ? `${l} can't take it` : !fitting.includes(l) ? `it prefers a ${wantAgent === 'codex' ? 'Codex' : 'Claude'} stream` : `${l} has more work`;
+    const offStream = l => holds.has(l) ? `${l} is busy with ${holds.get(l)}` : !free.includes(l) ? `${l} can't take it` : !fitting.includes(l) ? `it prefers a ${AGENT_NAME[wantAgent]} stream` : `${l} has more work`;
     const to = bound?.to || (fitting.length ? fitting : free)[0];
-    if (!to && labels.some(l => !holds.has(l) && !fits(l))) { wait(`an internal review runs on Claude, and every Claude stream is busy (${[...holds].filter(([l]) => fits(l)).map(([l, id]) => `${l} with ${id}`).join(', ')}); waits its turn`); return; }
+    if (!to && labels.some(l => !holds.has(l) && !fits(l))) { wait(`an internal review runs on ${AGENT_NAME[reviewAgent(cfg)]}, and every ${AGENT_NAME[reviewAgent(cfg)]} stream is busy (${[...holds].filter(([l]) => fits(l)).map(([l, id]) => `${l} with ${id}`).join(', ')}); waits its turn`); return; }
     if (!to) { wait(`every stream is busy (${[...holds].map(([l, id]) => `${l} with ${id}`).join(', ')}); waits its turn`); return; }
     busy.set(to, w.id); runningOn.set(to, w.id);
     if (job?.type === 'review' && onPr(w)) reviewing.set(onPr(w), w.id);
     if (job) { out.push({ id: w.id, action: to === w.stream ? 'deliver' : 'route', to, request: `${w.id}/${job.id}`, reason: `its ${job.type} round: ${to} is free${bound ? ` (${bound.why})` : to === w.stream || !w.stream ? '' : `, ${offStream(w.stream)}`}` }); return; }
     // An sbx worker restarts with the record's model and effort before it's dispatched; a host worker is started with them.
     // A model is a Claude alias: a Codex stream takes the record and runs only its effort (W-881).
-    const want = { model: cfg.supervisors[to]?.agent === 'codex' ? null : w.model || null, effort: w.effort || null }, have = { model: null, effort: null, ...cfg.running?.[to] };
+    const want = { model: isCodex(cfg.supervisors, to) ? null : w.model || null, effort: w.effort || null }, have = { model: null, effort: null, ...cfg.running?.[to] };
     if (cfg.supervisors[to]?.worker && (want.model !== have.model || want.effort !== have.effort)) {
       out.push({ id: w.id, action: 'retune', to, want, reason: `${cfg.supervisors[to].worker} restarts first with model ${want.model || 'default'}, effort ${want.effort || 'default'}` });
       return;
@@ -216,7 +217,7 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
     if (!p || !own) return;
     // A parked job isn't mid-flight, so support or priority work resumes on any free stream when its own is busy (W-313: W-671).
     // W-882: a vendor safety stop resumes only on a Claude stream, whatever the record was pinned to.
-    const runs = l => !(p.safety && cfg.supervisors[l]?.agent === 'codex');
+    const runs = l => !(p.safety && isCodex(cfg.supervisors, l));
     const moveOff = !runs(own) || (busy.has(own) && first(w) && !w.streamPin);
     const elsewhere = moveOff ? labels.find(l => l !== own && !busy.has(l) && canTake(w, l, cfg.supervisors) && runs(l)) || null : null;
     if (!runs(own) && !elsewhere) { out.push({ id: w.id, action: null, reason: `${p.why}; every Claude stream is busy, resumes on the next free one` }); return; }
@@ -228,7 +229,7 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
       reason: `${p.why || `${p.waitingOn} cleared`}, ${to} is free${elsewhere && busy.has(own) ? ` (${own} is busy with ${busy.get(own)})` : ''}` });
   };
   // W-582: a round a supervisor queued for its own worker, with no worker live on the record, while its stream runs another
-  // record's job: after the fallback wait it's offered to a free stream that can take it (reviews to Claude only, W-556).
+  // record's job: after the fallback wait it's offered to a free stream that can take it (reviews only to the review agent, W-556).
   const workerStream = new Map(Object.entries(cfg.supervisors || {}).filter(([, v]) => v?.worker).map(([l, v]) => [v.worker, l]));
   const wait = cfg.agentFallbackMs ?? FALLBACK_MS, nowMs = cfg.now ? Date.parse(cfg.now) : null;
   const offer = w => {
@@ -236,7 +237,7 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
     const a = (w.assignments || []).find(x => x.status === 'queued' && workerStream.get(x.owner) === w.stream);
     const runner = a && works.find(o => o.id !== w.id && o.stream === w.stream && liveJob(o));
     if (!runner || !(nowMs - Date.parse(a.at || 0) >= wait)) return;
-    const to = labels.find(l => l !== w.stream && !busy.has(l) && canTake(w, l, cfg.supervisors) && !(a.kind === 'review' && cfg.supervisors[l]?.agent === 'codex') && !(w.model && cfg.supervisors[l]?.agent === 'codex'));
+    const to = labels.find(l => l !== w.stream && !busy.has(l) && canTake(w, l, cfg.supervisors) && !(a.kind === 'review' && !takesReview(cfg, cfg.supervisors, l)) && !(w.model && isCodex(cfg.supervisors, l)));
     if (!to) return;
     busy.set(to, w.id);
     out.push({ id: w.id, action: 'offer', to, from: w.stream, assignmentId: a.id, version: a.version, kind: a.kind, evidence: a.evidence || null,
