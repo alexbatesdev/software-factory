@@ -6,27 +6,30 @@
     "supervisors": {
       "sup: stream-1": {
         "workspace": "Stream 1",
-        "worker": "sbx: stream-1"
+        "worker": "sbx: stream-1",
+        "agent": "codex",
+        "agentSince": "2026-12-08T16:40:02Z",
+        "supervisorKind": "codex"
       },
       "sup: stream-2": {
         "workspace": "Stream 2",
         "worker": "sbx: stream-2",
         "agent": "codex",
         "agentSince": "2026-11-09T18:41:56Z",
-        "supervisorKind": "codex",
-        "_supervisorKind": "W-557 trial (Alex 11-18): this stream's supervisor runs on Codex for a week."
+        "supervisorKind": "codex"
       },
       "sup: host": {
         "workspace": "Host",
-        "howTo": "~/Code/plans/software-factory-v2/host-streams.md",
+        "howTo": "~/Code/repos/software-factory/docs/host-streams.md",
         "repos": {
           "teamwork-mini-mcp": "~/Code/repos/teamwork mini mcp",
           "built-customer-implementations": "~/Code/repos/built-customer-implementations",
         "project-planning": "~/Code/repos/project-planning"
         },
         "branches": "alex/(mutation-tester|test-quality/mutation-gaps)",
-        "supervisorKind": "codex",
-        "_supervisorKind": "Alex 12-07 (W-891): supervisor on Codex; host workers stay Claude."
+        "agent": "codex",
+        "agentSince": "2026-12-08T16:40:02Z",
+        "supervisorKind": "codex"
       }
     },
     "renamed": {
@@ -56,7 +59,6 @@
   },
   "triage": {
     "auto": true,
-    "model": "sonnet",
     "concurrency": 2
   },
   "scout": {
@@ -165,14 +167,15 @@
       },
       {
         "label": "local-head", "stays": true,
-        "kind": "claude",
+        "kind": "codex",
+        "resume": "01a25673-3c1f-7ae0-a7bc-e3f6cf9dd9db",
         "role": "local-head",
         "workspace": "Main",
         "tab": "Local head"
       },
       {
         "label": "factory-developer", "stays": true,
-        "kind": "claude",
+        "kind": "codex",
         "role": "factory-developer",
         "workspace": "Main",
         "tab": "Assistants"
@@ -180,7 +183,6 @@
       {
         "label": "factory lead",
         "kind": "codex",
-        "_kind": "Alex 12-07 (W-891): most agents on Codex; only local-head and factory-developer stay on Claude.",
         "role": "factory-lead",
         "workspace": "Services",
         "tab": "Factory"
@@ -188,7 +190,6 @@
       {
         "label": "questions router",
         "kind": "codex",
-        "_trial": "W-557 (Alex 11-18): a Codex questions router for a week; back to claude if it routes worse.",
         "role": "questions-router",
         "workspace": "Services",
         "tab": "Factory"

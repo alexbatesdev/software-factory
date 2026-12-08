@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { resolveTarget, routeOf, inferStream, eligibleRequests } from '../core/notifier.mjs';
 
 const SUP = 'sup: stream-1 (support+sec)';
-const agent = (over = {}) => ({ agent: 'claude', pane_id: 'w5:p24', label: SUP, agent_status: 'idle', interactive_ready: true, agent_session: { value: 'sess-1' }, ...over });
+const agent = (over = {}) => ({ agent: 'codex', pane_id: 'w5:p24', label: SUP, agent_status: 'idle', interactive_ready: true, agent_session: { value: 'sess-1' }, ...over });
 const T0 = Date.parse('2026-10-26T16:00:00Z');
 const iso = ms => new Date(ms).toISOString();
 
@@ -11,7 +11,7 @@ test('a supervisor is found by its one pane label', () => {
   assert.equal(resolveTarget([agent(), agent({ pane_id: 'w9:p1', label: 'other' })], SUP).agent.pane_id, 'w5:p24');
   assert.match(resolveTarget([agent({ label: 'other' })], SUP).reason, /not running/);
   assert.match(resolveTarget([agent(), agent({ pane_id: 'w9:p1' })], SUP).reason, /Several/);
-  assert.match(resolveTarget([agent({ agent: 'codex' })], SUP).reason, /not a claude agent/i);
+  assert.match(resolveTarget([agent({ agent: 'claude' })], SUP).reason, /not a codex agent/i);
 });
 
 test('busy, blocked, unknown or not interactive-ready defers', () => {
@@ -220,8 +220,8 @@ test("a host worker whose own job is closed sends no stop notice, even when the 
 test("a codex worker's pane can be woken when its seat runs codex, and nowhere else", () => {
   const W = 'sbx: stream-2', codex = agent({ agent: 'codex', label: W });
   assert.equal(resolveTarget([codex], W, 'codex').ok, true);
-  assert.match(resolveTarget([codex], W).reason, /not a claude agent/i);
-  assert.match(resolveTarget([agent({ label: W })], W, 'codex').reason, /not a codex agent/i);
+  assert.equal(resolveTarget([codex], W).ok, true);
+  assert.match(resolveTarget([agent({ label: W, agent: 'claude' })], W, 'codex').reason, /not a codex agent/i);
 });
 
 test("a host worker whose job still names the supervisor as owner is found in the supervisor's workspace, so its stop still wakes it (W-362: W-354 R1)", () => {

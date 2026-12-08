@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { seatsOf, planFactory, planStop, slotFor, planSeatRestarts, resumedSession, agentSettingIn } from '../fleet/factory.mjs';
 
 const config = {
-  routing: { supervisors: { 'sup: s1': { workspace: 'Stream 1', worker: 'sbx: s1' } } },
+  routing: { supervisors: { 'sup: s1': { workspace: 'Stream 1', worker: 'sbx: s1', supervisorKind: 'claude', agent: 'claude' } } },
   factory: { seats: [
     { label: 'board', kind: 'shell', workspace: 'Terminals', tab: 'Triage board', run: './start.sh', expect: 'server.mjs' },
     { label: 'local-head', kind: 'claude', role: 'local-head', workspace: 'Main', tab: 'Local head', stays: true },
@@ -63,7 +63,7 @@ test('tear-down stops workers first and the board server last, skips what is sto
 test('a seat still under its old label is found, stopped and relabelled, never doubled', () => {
   const cfg = { routing: { supervisors: { 'sup: s2': { workspace: 'Stream 2', worker: 'sbx: s2' } }, renamed: { _doc: 'x', 'sup: old': 'sup: s2' } } };
   const seats = seatsOf(cfg);
-  const panes = [pane('sup: old', 'Stream 2', 'Orchestrator', 'claude --agent stream-supervisor')];
+  const panes = [pane('sup: old', 'Stream 2', 'Orchestrator', 'codex')];
   const up = planFactory(seats, panes).find(s => s.seat.label === 'sup: s2');
   assert.deepEqual([up.action, up.pane, up.rename], ['none', 'p-sup: old', true]);
   assert.deepEqual(planStop(seats, panes).map(s => [s.seat.label, s.action]), [['sbx: s2', 'skip-missing'], ['sup: s2', 'stop']]);
@@ -126,18 +126,18 @@ test('once a day at the quiet hour, idle Claude seats with nothing waiting resta
   assert.deepEqual(at('2026-11-10T10:05:00.000Z').map(([l]) => l), ['router2', 'sup: s1'], 'a working seat is left alone');
 });
 
-test("a stream set to codex runs a Codex worker; every other seat, and its own supervisor, stays Claude", async () => {
-  const { agentOf, QUIT } = await import('../fleet/factory.mjs');
+test("new supervisors and unconfigured seats default to Codex and explicitly configured workers keep their agent", async () => {
+  const { seatAgent, QUIT } = await import('../fleet/factory.mjs');
   const cfg = { routing: { supervisors: { ...config.routing.supervisors, 'sup: s2': { workspace: 'Stream 2', worker: 'sbx: s2', agent: 'codex' } } } };
   assert.deepEqual(seatsOf(cfg).filter(s => s.kind === 'sbx').map(s => [s.label, s.agent]), [['sbx: s1', 'claude'], ['sbx: s2', 'codex']]);
-  assert.deepEqual(['sbx: s2', 'sup: s2', 'sbx: s1', 'local-head'].map(l => agentOf(cfg, l)), ['codex', 'claude', 'claude', 'claude']);
+  assert.deepEqual(['sbx: s2', 'sup: s2', 'sbx: s1', 'local-head'].map(l => seatAgent(cfg, l)), ['codex', 'codex', 'claude', 'codex']);
   assert.deepEqual([QUIT.claude, QUIT.codex], ['/exit', '/quit']);
 });
 
 test("a fixed seat that runs Codex is woken as Codex (W-413: the agent unblocker's board messages never arrived)", async () => {
-  const { agentOf } = await import('../fleet/factory.mjs');
+  const { seatAgent } = await import('../fleet/factory.mjs');
   const cfg = { routing: { supervisors: {} }, factory: { seats: [{ label: 'agent-unblocker', kind: 'codex' }, { label: 'board lead', kind: 'claude' }, { label: 'script', kind: 'shell' }] } };
-  assert.deepEqual(['agent-unblocker', 'board lead', 'local-head'].map(l => agentOf(cfg, l)), ['codex', 'claude', 'claude']);
+  assert.deepEqual(['agent-unblocker', 'board lead', 'local-head'].map(l => seatAgent(cfg, l)), ['codex', 'claude', 'codex']);
 });
 
 test("a seat whose role's board tools changed restarts at its next idle gap, outside the daily hour, once (W-431: request_aws never reached the supervisors)", () => {
@@ -244,7 +244,7 @@ test("a seat's agent comes from its seat: a Codex supervisor or router is woken 
   const { seatAgent } = await import('../fleet/factory.mjs');
   const cfg = { routing: { supervisors: { 'sup: s1': { workspace: 'S1', worker: 'sbx: s1' }, 'sup: s2': { workspace: 'S2', worker: 'sbx: s2', agent: 'codex', supervisorKind: 'codex' } } },
     factory: { seats: [{ label: 'router', kind: 'codex', role: 'questions-router', workspace: 'M', tab: 'A' }, { label: 'lead', kind: 'claude', role: 'factory-lead', workspace: 'M', tab: 'A' }] } };
-  assert.deepEqual(['sup: s1', 'sup: s2', 'sbx: s1', 'sbx: s2', 'router', 'lead', 'nobody'].map(l => seatAgent(cfg, l)), ['claude', 'codex', 'claude', 'codex', 'codex', 'claude', 'claude']);
+  assert.deepEqual(['sup: s1', 'sup: s2', 'sbx: s1', 'sbx: s2', 'router', 'lead', 'nobody'].map(l => seatAgent(cfg, l)), ['codex', 'codex', 'codex', 'codex', 'codex', 'claude', 'codex']);
 });
 
 test('a resumed Claude seat whose session recorded its role is running in role; one that recorded another role is not (W-672)', () => {
@@ -306,4 +306,12 @@ test('an active handoff over ~4k tokens is named by the check, its history file 
   const now = Date.parse('2026-12-07T23:00:00Z'), f = (name, kb, daysAgo = 0) => ({ name, size: kb * 1024, mtimeMs: now - daysAgo * 86400000 });
   assert.deepEqual(oversizedHandoffs([f('stream-2-supervisor-handoff.md', 400), f('sup-stream-1-pending.md', 230), f('x-handoff.md', 3), f('y-handoff-history.md', 900), f('old-handoff.md', 500, 30), f('notes.md', 900)], now).map(x => x.name),
     ['stream-2-supervisor-handoff.md', 'sup-stream-1-pending.md']);
+});
+
+test('every configured AI seat and per-job host worker uses Codex', () => {
+  const config = JSON.parse(readFileSync(new URL('../config.json', import.meta.url)));
+  const seats = seatsOf(config);
+  for (const s of seats.filter(s => s.kind !== 'shell')) assert.equal(s.agent || s.kind, 'codex', s.label);
+  const host = config.routing.supervisors['sup: host'];
+  assert.equal(host.agent, 'codex');
 });

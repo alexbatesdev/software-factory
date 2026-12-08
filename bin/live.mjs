@@ -52,6 +52,7 @@ import { readFile } from 'node:fs/promises';
 import { backup, backupPlan, verifyBackup } from './backup.mjs';
 import { createRuntimeLog } from '../core/runtime-log.mjs';
 import { captureManifests, manifestsDue } from '../core/manifest.mjs';
+import { workerAgent } from '../core/agents.mjs';
 import { outcomes, outcomesMarkdown, codexSinceOf } from '../core/outcomes.mjs';
 import { usageDue, costOf, sumTokens } from '../core/usage.mjs';
 import { autoMergePlan, labelPlan, DO_NOT_MERGE } from '../core/automerge.mjs';
@@ -64,7 +65,7 @@ import { gh as liveGh, reviewState, requestReview } from '../effects/github.mjs'
 import { rerequestPlan } from '../core/rerequest.mjs';
 import { escalationAsk, escalationPlan, openEscalationAsk, currentDev } from '../core/escalation.mjs';
 import { syncStandards } from '../hosts/standards.mjs';
-import { agentOf, seatAgent } from '../fleet/factory.mjs';
+import { seatAgent } from '../fleet/factory.mjs';
 
 // Dry run (FACTORY_DRY=1, FACTORY_DB=<a copy of data/factory.db>): reads are real, nothing is typed, marked or moved.
 const DRY = process.env.FACTORY_DRY === '1';
@@ -633,7 +634,7 @@ async function fleetTick() {
     // A seat started by hand has no herdr agent name, and `herdr agent prompt <seat>` finds agents by name (W-495).
     for (const r of seatRenames(seatsOf(config), [...fleet.others, ...fleet.units.flatMap(u => [u.supervisor, u.worker].filter(Boolean))]))
       await herdrRaw('agent', 'rename', r.ref, r.name).then(() => log(`named ${r.label}'s agent ${r.name}`), e => once(`naming ${r.label}: ${e.message}`));
-    for (const u of fleet.units) if (u.worker) u.worker.agent = agentOf(config, u.worker.label);
+    for (const u of fleet.units) if (u.worker) u.worker.agent = seatAgent(config, u.worker.label);
     for (const u of fleet.units) {
       if (u.worker?.status !== 'working') { delete quiet[u.id]; delete screens[u.id]; continue; }
       const stdout = await run('herdr', ['pane', 'read', u.worker.ref, '--source', 'visible', '--lines', '40'], { timeout: 5000 }).then(r => r.stdout, () => null);
@@ -734,7 +735,7 @@ async function manifestTick() {
   if (manifestsDue(store.state).length) try { projectsRead = { ...projectsRead, planning: inferRoots(await readPlanning(undefined, undefined, planBranches(store.state.work)), store.state.work), readAt: now() }; } catch (e) { once(`planning read for a pin: ${e.message}`); }
   await captureManifests(store, { root: ARTIFACTS, now, home: homedir(), factoryVersion: FACTORY_VERSION, config: readFileSync(join(ROOT, 'config.json'), 'utf8'),
     instructions: Object.fromEntries(Object.entries(INSTRUCTIONS).map(([k, p]) => [k, p.replace(/^~/, homedir())])), read: p => readFile(p),
-    harness: stream => { const w = fleet?.units.find(u => u.supervisor?.label === stream)?.worker; return { agent: config.routing.supervisors[stream]?.agent || (w || config.routing.supervisors[stream] ? 'claude' : null), sandbox: w?.sandbox || null, model: tuned[stream]?.model ?? null, effort: tuned[stream]?.effort ?? null }; },
+    harness: stream => { const w = fleet?.units.find(u => u.supervisor?.label === stream)?.worker; return { agent: config.routing.supervisors[stream] ? workerAgent(config.routing.supervisors[stream]) : null, sandbox: w?.sandbox || null, model: tuned[stream]?.model ?? null, effort: tuned[stream]?.effort ?? null }; },
     spec: w => resolveSpec(w, specRead()) });
 }
 
@@ -817,7 +818,7 @@ async function recycleTick() {
     log(`recycle ${d.worker.label}: starting (${d.why})`);
     const r = await host.recycle(d.worker, log).catch(e => ({ ok: false, detail: e.message }));
     log(`recycle ${d.worker.label}: ${r.ok ? 'done' : 'FAILED'}: ${r.detail}`);
-    if (r.ok) { delete recycling[d.unit]; delete health[d.unit]; tell(d.to, { recycled: `${d.worker.sandbox}/${now()}` }, `${d.worker.label} was recycled (fresh sandbox, clean disk). It has none of its earlier context; brief it cold. If its pane shows Claude's bypass-permissions prompt, that one is Alex's to accept: ask local-head to tell him.${dropped ? ` Discarded with the old sandbox (replaced or stale): ${dropped}.` : ''}`); }
+    if (r.ok) { delete recycling[d.unit]; delete health[d.unit]; tell(d.to, { recycled: `${d.worker.sandbox}/${now()}` }, `${d.worker.label} was recycled (fresh sandbox, clean disk). It has none of its earlier context; brief it cold.${dropped ? ` Discarded with the old sandbox (replaced or stale): ${dropped}.` : ''}`); }
     else { recycling[d.unit] = { step: 'failed', failed: r.detail }; tell(LEAD, { recycleFailed: `${d.worker.sandbox}/${now()}` }, `Recycling ${d.worker.label} failed: ${r.detail}. Its stream takes no new work until this is fixed; file it as a factory record.`); }
   }
 }
@@ -938,7 +939,7 @@ every(300000, async function usageTick() {
   if (grew) writeFileSync(SEAT_SESSIONS, JSON.stringify(seatSessions, null, 2));
   const workers = fleet.units.filter(u => u.worker?.sandbox && supervisors.includes(u.supervisor?.label)).map(u => u.worker);
   for (const d of usageDue(store.state, { workers: workers.map(x => x.label), since: USAGE_FROM })) {
-    const wk = workers.find(x => x.label === d.a.owner), kind = agentOf(config, wk.label) === 'codex' ? 'codex' : 'claude';
+    const wk = workers.find(x => x.label === d.a.owner), kind = seatAgent(config, wk.label) === 'codex' ? 'codex' : 'claude';
     try {
       const r = await readUsage(wk.sandbox, kind, d.windows);
       store.append({ kind: 'manifest', payload: { key: d.key, usage: r.byModel, cost: costOf(r.byModel, config.prices), agent: kind, windows: d.windows } }, by('factory (usage)'));

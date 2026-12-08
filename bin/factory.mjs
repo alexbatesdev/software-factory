@@ -60,10 +60,10 @@ async function remember(seen) {
 
 // The plugin's own start line (HERDR_AGENT set, so herdr sees the agent's status); its start mode reuses an existing sandbox.
 // Typed only at a shell: into a live agent the bridge line lands as a prompt (W-652: sbx: stream-2 12-07 22:38Z ran it as a task).
-const attach = async pane => {
+const attach = async (pane, agent) => {
   const argv = await argvOf(pane);
   if (!atShellArgv(argv)) throw new Error(`not at a shell (${argv.slice(0, 80) || 'process unreadable'}), so the bridge line wasn't typed; run up again once it is`);
-  return herdr('pane', 'run', pane, await bridgeLine({ ref: pane }));
+  return herdr('pane', 'run', pane, await bridgeLine({ ref: pane, agent }));
 };
 
 // Every agent starts on current context (Alex, 11-09): built-rails skills into ~/Code, Claude's skills into Codex,
@@ -97,7 +97,7 @@ async function up(apply) {
       // Started first, so the bridge finds it running; attached at once, before its 30 s idle auto-stop (W-707).
       const known = s.action === 'reconnect' && s.seat.kind === 'sbx' ? await sandboxOf(pane) : null;
       if (known) await warm(known).catch(e => console.log(`  WARN starting ${known}: ${e.message.split('\n').at(-1)}`));
-      if (['reconnect', 'adopt'].includes(s.action)) await attach(pane); else await startSeat(s.seat, pane, herdr);
+      if (['reconnect', 'adopt'].includes(s.action)) await attach(pane, s.seat.agent); else await startSeat(s.seat, pane, herdr);
       // A reconnect may have created the sandbox afresh, with none of the factory's baseline (W-706).
       if (s.action === 'reconnect') {
         const sandbox = known || await sandboxOf(pane);

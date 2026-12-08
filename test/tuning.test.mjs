@@ -8,7 +8,7 @@ import { claudeTuned, codexTuned } from '../hosts/sbx.mjs';
 // Alex, 11-11 ("go deep-model"): a record can ask for a model and an effort, set separately; the worker restarts with them.
 const ctx = { now: '2026-11-11T18:00:00.000Z', by: 'board lead' };
 const S1 = 'sup: stream-1', S2 = 'sup: stream-2', HOST = 'sup: host';
-const cfg = { supervisors: { [S1]: { worker: 'sbx: stream-1' }, [S2]: { worker: 'sbx: stream-2', agent: 'codex' }, [HOST]: { repos: { 'teamwork-mini-mcp': '~' } } } };
+const cfg = { supervisors: { [S1]: { worker: 'sbx: stream-1', agent: 'claude' }, [S2]: { worker: 'sbx: stream-2', agent: 'codex' }, [HOST]: { repos: { 'teamwork-mini-mcp': '~' } } } };
 const w = (id, over = {}) => ({ id, title: 'x', phase: 'ready', priority: 3, owner: null, stream: null, streamPin: null, openQuestions: 0, openDeps: [], externalDeps: [], requests: [], assignments: [], links: {}, ...over });
 const plan = (works, running = {}) => Object.fromEntries(autoDispatchPlan(works, { ...cfg, running }).map(p => [p.id, p]));
 
@@ -54,7 +54,8 @@ test('W-881: a free Codex stream takes a record sized for a Claude model', () =>
 test('a host stream starts a fresh worker per job, so its dispatch carries the flags instead of a restart', () => {
   const p = plan([w('W-1', { repo: 'teamwork-mini-mcp', model: 'opus', effort: 'xhigh' })]);
   assert.equal(p['W-1'].action, 'queue');
-  assert.match(p['W-1'].reason, /--model opus --effort xhigh/);
+  assert.match(p['W-1'].reason, /start its host worker with xhigh/);
+  assert.doesNotMatch(p['W-1'].reason, /--model|--effort/);
 });
 
 test("the sandbox's own config carries the settings: set when asked, removed for the default, other keys kept", () => {

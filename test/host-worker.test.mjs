@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+
+test('host jobs and fresh reviews start Codex with their own permissions and no enabled MCP servers', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'spamton-host-worker-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const echoArgs = 'console.log(JSON.stringify(process.argv.slice(2)))';
+  writeFileSync(join(dir, 'herdr'), '#!/usr/bin/env node\n' + echoArgs, { mode: 0o700 });
+  writeFileSync(join(dir, 'codex'), `#!/usr/bin/env node
+if (process.argv.includes('list')) console.log('[{"name":"software-factory","enabled":true,"transport":{"type":"stdio"}},{"name":"new-server","enabled":true,"transport":{"type":"stdio"}}]');
+else ${echoArgs}`, { mode: 0o700 });
+  const run = args => JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL('../bin/host-worker.mjs', import.meta.url)), ...args], {
+    cwd: dir, env: { ...process.env, PATH: dir + ':' + process.env.PATH }, input: '', encoding: 'utf8',
+  }));
+  const start = run(['start', 'job-1', 'pane-1', 'high']), review = run(['review']);
+  assert.deepEqual(start.slice(0, 7), ['agent', 'start', 'job-1', '--kind', 'codex', '--pane', 'pane-1']);
+  assert.ok(start.includes('workspace-write') && start.includes('on-request') && start.includes('model_reasoning_effort="high"'));
+  assert.ok(review.includes('exec') && review.includes('--ephemeral') && review.includes('read-only'));
+  for (const args of [start, review]) {
+    assert.ok(args.includes('mcp_servers.software-factory={enabled=false,command="/usr/bin/false"}') && args.includes('mcp_servers.new-server={enabled=false,command="/usr/bin/false"}'));
+    assert.ok(args.includes('--disable') && args.includes('apps'));
+  }
+});

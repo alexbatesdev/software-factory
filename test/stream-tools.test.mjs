@@ -27,7 +27,7 @@ test('a Codex supervisor starts limited to the same named tools, with servers Co
 
 test("a Codex stream supervisor's seat starts with the stream tool set; a Claude one is untouched (W-686)", async () => {
   const { seatsOf, startSeat } = await import('../fleet/factory.mjs');
-  const config = { streamTools: ST, routing: { supervisors: { 'sup: stream-2': { workspace: 'Stream 2', supervisorKind: 'codex' }, 'sup: stream-1': { workspace: 'Stream 1' } } } };
+  const config = { streamTools: ST, routing: { supervisors: { 'sup: stream-2': { workspace: 'Stream 2', supervisorKind: 'codex' }, 'sup: stream-1': { workspace: 'Stream 1', supervisorKind: 'claude' } } } };
   const seats = seatsOf(config), calls = [], herdr = async (...a) => { calls.push(a); return {}; };
   assert.equal(seats.find(s => s.label === 'sup: stream-1').codexArgs, undefined);
   await startSeat(seats.find(s => s.label === 'sup: stream-2'), 'w9:p1', herdr);

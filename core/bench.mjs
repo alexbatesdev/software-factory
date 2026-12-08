@@ -67,7 +67,7 @@ export function qualityReport(state, since) {
 }
 
 /** The baseline's runs: eval cases with a pinned base, `repeats` times per reviewer, rounds interleaved so a cut-short night still covers every case. */
-export function benchPlan(corpus, { repeats = 3, agents = ['claude', 'codex'] } = {}) {
+export function benchPlan(corpus, { repeats = 3, agents = ['codex'] } = {}) {
   const cases = corpus.cases.filter(c => c.split === 'eval' && c.base);
   return agents.flatMap(agent => Array.from({ length: repeats }, (_, i) => i + 1).flatMap(n => cases.map(c => ({ case: c, agent, n, dir: `bench-${c.id}-${agent}-${n}` }))));
 }
