@@ -21,7 +21,7 @@ import { wakePlan, waitsForInput } from '../core/wake.mjs';
 import { serverBehindNote, routeOf, openRounds } from '../core/notifier.mjs';
 import { autoDispatchPlan, busyStreams, workersDown, resumeTold } from '../core/dispatch.mjs';
 import { scoutPlan } from '../core/scout.mjs';
-import { mergeCloses, holdReleases, closedPrWithdrawals, closedPrAsks, staleRestartParks, productionChecks, needsBackport, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
+import { mergeCloses, mergeCommands, holdReleases, closedPrWithdrawals, closedPrAsks, staleRestartParks, productionChecks, needsBackport, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
 import { TERMINAL, PRODUCTION, targetsProduction, trackOf, stranded, heldReviewed, waitsOnQuestion, observeHealth, skipNotes, REVIEW_CAP_FROM } from '../core/work.mjs';
 import { readPrLines, readPrHealth, readPrs, readMain, readCompare, readGrowth, readOpenPrFiles, readTeamPrs, readOpenPrsInto } from '../sources/github.mjs';
 import { duplicateCommands, unbuiltProposals, repoOf } from '../core/duplicates.mjs';
@@ -503,18 +503,22 @@ async function rerequestTick() {
 // A record whose PR merged (or a task whose every PR merged) closes as merged, re-verified on a fresh read. Teamwork stays human.
 async function mergeTick() {
   if (!config.mergeClose?.enabled) return;
-  const s = store.state, bySource = Object.fromEntries(sourceIndex(s));
-  for (const c of mergeCloses(s.work, bySource, { prState: u => openPrs.get(u)?.state || null, openQuestions: id => derivedCtx(s, id).openQuestions, track: w => trackOf(w, skipped()) })) {
+  const s = store.state;
+  const candidates = (state, prState, records) => mergeCloses(state.work, Object.fromEntries(sourceIndex(state)), {
+    prState, openQuestions: id => derivedCtx(state, id).openQuestions, track: w => trackOf(w, skipped()),
+  }, records);
+  for (const c of candidates(s, u => openPrs.get(u)?.state)) {
     if (c.raise) {
       if (!Object.values(s.messages).some(m => m.about?.mergedPartial === c.id))
         apply([{ kind: 'message', payload: { to: 'local-head', work: c.id, about: { mergedPartial: c.id }, text: `[software factory] ${c.id}'s PR ${c.prs.join(', ')} merged, but the record covers work beyond it (coverage ${s.work[c.id].coverage?.state}), so it stays open. Ask Alex whether it's done.` } }], 'factory');
       continue;
     }
     const prs = await readPrs(c.prs);
-    if (prs.length !== c.prs.length || prs.some(p => p.state !== 'MERGED')) continue;
-    const open = Object.entries(s.questions).filter(([, q]) => q.status === 'open' && q.work === c.id).map(([id]) => id);
-    apply([{ kind: 'event', target: c.id, payload: { type: 'merged', prs, support: supportOf(s, c.id), ...(c.outstanding.length && { outstanding: c.outstanding }) } },
-      ...open.map(id => ({ kind: 'question_close', target: id, payload: { note: `${c.id}'s PR merged, which settles it` } }))], 'poller (merged)');
+    const current = store.state;
+    const [verified] = candidates(current, url => prs.find(p => p.url === url)?.state, [current.work[c.id]]);
+    if (!verified) continue;
+    const cmds = mergeCommands(verified, prs, current.questions, supportOf(current, c.id));
+    if (cmds.length) try { store.appendAll(cmds, by('poller (merged)')); } catch (e) { once(`merge ${c.id}: ${e.message}`); }
   }
 }
 

@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { openStore, derivedCtx } from '../core/store.mjs';
+import { openStore, derivedCtx, supportOf } from '../core/store.mjs';
+import { sourceIndex } from '../core/correlate.mjs';
 import { createApi } from '../core/api.mjs';
 import { signedOff } from '../core/support.mjs';
 import { prReadyPreflight } from '../core/work.mjs';
-import { mergeCloses } from '../core/units.mjs';
+import { mergeCloses, mergeCommands, prKey } from '../core/units.mjs';
 import { boardView } from '../views/board.mjs';
 
 const S1 = 'sup: stream-1', NOW = '2026-11-30T20:00:00.000Z', PR = 'https://github.com/builtforteams/built-rails/pull/1';
@@ -140,6 +141,43 @@ test("a support PR merged from W-677 on stays open until Alex signs off the cust
     const id = await f.sign('confirmed');
     assert.equal(f.store.state.work['W-1'].phase, 'done');
     assert.equal(f.store.state.work['W-1'].completion.confirmed.question, id);
+  } finally { f.close(); }
+});
+
+test('shared Teamwork hotfixes reconcile each case and keep each customer confirmation open (W-905)', async () => {
+  const f = await serve();
+  try {
+    await f.act('local-head', 'create', { title: 'Second customer case' });
+    const { store } = f, ids = ['W-1', 'W-2'];
+    for (const id of ids) Object.assign(store.state.work[id], {
+      source: { type: 'teamwork', key: `tw-${id.slice(2)}` }, links: { pr: PR }, support: true, phase: 'awaiting_human_approval',
+    });
+    store.state.work['W-1'].aliases = [prKey(PR)];
+    store.state.work['W-1'].related = [{ kind: 'same-work', to: 'W-2' }];
+    store.state.work['W-2'].aliases = ['built-rails-9176']; // The replaced PR.
+    const candidates = () => mergeCloses(store.state.work, Object.fromEntries(sourceIndex(store.state)), {
+      prState: url => url === PR ? 'MERGED' : null, openQuestions: id => derivedCtx(store.state, id).openQuestions, track: () => 'stream',
+    });
+    const transition = c => {
+      const prs = [{ url: PR, state: 'MERGED', mergedAt: NOW }];
+      store.appendAll(mergeCommands(c, prs, store.state.questions, supportOf(store.state, c.id)), { now: NOW, by: 'poller (merged)' });
+    };
+    assert.deepEqual(candidates().map(c => c.id), ids);
+    transition(candidates()[0]);
+    // A later poll sees just the stranded case even while its partner is already awaiting confirmation.
+    assert.deepEqual(candidates().map(c => c.id), ['W-2']);
+    const checkpointIds = [];
+    for (const work of ids) {
+      assert.equal((await f.act(S1, 'ask', ask('confirmed', { work, title: `Customer confirmation for ${work}` })))[0], 200);
+      checkpointIds.push(Object.keys(store.state.questions).at(-1));
+    }
+    transition(candidates()[0]);
+    assert.deepEqual(candidates(), []);
+    assert.deepEqual(ids.map(id => store.state.work[id].phase), ['awaiting_confirmation', 'awaiting_confirmation']);
+    assert.deepEqual(checkpointIds.map(id => store.state.questions[id].status), ['open', 'open']);
+    assert.equal((await f.act('local-head', 'answer', { id: checkpointIds[0], choice: 'a' }))[0], 200);
+    assert.deepEqual(ids.map(id => store.state.work[id].phase), ['done', 'awaiting_confirmation']);
+    assert.equal(store.state.questions[checkpointIds[1]].status, 'open');
   } finally { f.close(); }
 });
 

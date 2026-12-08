@@ -34,28 +34,47 @@ export function groupIndex(works, bySource) {
   return { members, children, unitsOf: units };
 }
 
+function mergePrs(w, works, bySource) {
+  const pr = w.links?.pr, holder = works[bySource[prKey(pr)]];
+  const units = unitsOf(w, works, bySource).map(id => works[id].links?.pr);
+  // A Teamwork partner can hold this shared hotfix's key without being a standalone PR unit (W-905).
+  if (pr && holder && holder.id !== w.id && holder.links?.pr === pr && sameWorkPartners(works, w.id).includes(holder.id)) {
+    // A re-cut keeps the old PR key as an alias. Coverage recorded before the re-cut can still name it.
+    const aliases = new Set([...(w.aliases || []), ...(holder.aliases || [])]);
+    const coverage = w.coverage?.state === 'open-pr' ? w.coverage.prs || [] : [];
+    return [...new Set([pr, ...units, ...coverage.map(p => p.url).filter(url => !aliases.has(prKey(url)))])];
+  }
+  if (units.length) return [...new Set(units)];
+  return pr && (holder?.id === w.id || isPrUnit(w, bySource)) ? [pr] : [];
+}
+
 /**
- * Records a merge finishes: a unit whose PR merged, and a task once every unit it's in has merged.
- * A recorded wait, an open question or an excluded record stays open; merged ≠ every requirement met for those.
+ * Records eligible for a merge event once every PR implementing them has merged.
+ * Partial coverage is raised for a decision. A support record still needs customer confirmation after its merge.
  * @param ctx {prState: url => 'OPEN'|'MERGED'|'CLOSED'|null, openQuestions: id => n, track: w => 'excluded'|...}
  */
-export function mergeCloses(works, bySource, { prState, openQuestions, track }) {
-  const g = groupIndex(works, bySource), out = [];
+export function mergeCloses(works, bySource, { prState, openQuestions, track }, records = Object.values(works)) {
+  const out = [];
   // Alex's merge is his decision, so a wait or open question doesn't hold the record open (W-248); it is named in the close.
   const live = w => w && !TERMINAL.includes(w.phase) && w.phase !== 'awaiting_confirmation' && track(w) !== 'excluded';
-  const merged = id => prState(works[id].links?.pr) === 'MERGED';
-  for (const w of Object.values(works)) {
+  for (const w of records) {
     if (!live(w)) continue;
+    const prs = mergePrs(w, works, bySource);
+    if (!prs.length || !prs.every(url => url && prState(url) === 'MERGED')) continue;
     const n = openQuestions(w.id), outstanding = [w.waitingOn && `waiting on ${w.waitingOn.who}: ${w.waitingOn.what}`, n && `${n} open question(s)`].filter(Boolean);
     // Partial or unknown coverage means work is left beyond the PR: raised to Alex, not closed.
     const c = { id: w.id, outstanding, ...(['partial', 'unknown', 'none'].includes(w.coverage?.state) && { raise: true }) };
-    const us = g.unitsOf[w.id] || [];
-    // A task that holds its own PR's key and has no separate PR record is its own unit (W-149).
-    const ownUnit = isPrUnit(w, bySource) || (!us.length && !!w.links?.pr && bySource[prKey(w.links.pr)] === w.id);
-    if (ownUnit && merged(w.id)) out.push({ ...c, prs: [w.links.pr] });
-    if (us.length && us.every(merged)) out.push({ ...c, prs: us.map(u => works[u].links.pr) });
+    out.push({ ...c, prs });
   }
   return out;
+}
+
+/** Build the per-record transition after GitHub re-verifies the PRs. Customer confirmation is a separate decision. */
+export function mergeCommands(c, prs, questions, support) {
+  if (c.raise || !c.prs.every(url => prs.some(p => p.url === url && p.state === 'MERGED')) || prs.length !== c.prs.length) return [];
+  const open = Object.entries(questions).filter(([, q]) => q.work === c.id && q.status === 'open' && q.checkpoint !== 'confirmed');
+  return [{ kind: 'event', target: c.id, payload: { type: 'merged', prs, support, ...(c.outstanding.length && { outstanding: c.outstanding }) } },
+    ...open.map(([id]) => ({ kind: 'question_close', target: id, payload: { note: `${c.id}'s PR merged, which settles it` } }))];
 }
 
 /** Merge holds (W-292): `urls` to read, and with prState the {id, pr} holds whose PR merged (`released`) or closed unmerged (`closed`). A bare #N is in the record's repo. */
@@ -82,8 +101,7 @@ export function questionHolds(works, questions) {
 
 /** Every PR whose state a live record's merge-close needs: its own and its units', even a finished unit's (W-51). */
 export function watchedPrs(works, bySource) {
-  const g = groupIndex(works, bySource);
-  return [...new Set(Object.values(works).filter(w => !TERMINAL.includes(w.phase)).flatMap(w => [w.links?.pr, ...(g.unitsOf[w.id] || []).map(u => works[u].links?.pr)]).filter(Boolean))];
+  return [...new Set(Object.values(works).filter(w => !TERMINAL.includes(w.phase)).flatMap(w => [w.links?.pr, ...mergePrs(w, works, bySource)]).filter(Boolean))];
 }
 
 /** Review-dated holds whose date has passed (W-317): {id, by, reviewer}. The caller notifies; nothing here releases a hold. */

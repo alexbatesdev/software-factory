@@ -37,7 +37,7 @@ test('the group index lists each unit\'s members and children once', () => {
   assert.deepEqual(g.unitsOf['W-44'].sort(), ['W-75', 'W-86']);
 });
 
-import { mergeCloses } from '../core/units.mjs';
+import { mergeCloses, mergeCommands } from '../core/units.mjs';
 test('a merged PR closes its unit; a task closes only when every PR it is in has merged', () => {
   const pr = { [PR(8244)]: 'MERGED', [PR(8355)]: 'OPEN' };
   const close = (ws, extra = {}) => mergeCloses(ws, bySource, { prState: u => pr[u] || null, openQuestions: id => extra.q?.[id] || 0, track: w => /mutation/.test(w.links?.branch || '') ? 'mutation' : 'stream' }).map(c => c.id).sort();
@@ -86,6 +86,41 @@ test('a question hold is released when Alex answers, and reported (never release
 });
 
 import { watchedPrs } from '../core/units.mjs';
+test('a shared merge needs the same current PR, explicit membership and a fresh merge for every covered PR (W-905)', () => {
+  const shared = PR(9302), extra = PR(44);
+  const ws = {
+    owner: { id: 'owner', source: { type: 'teamwork' }, links: { pr: shared }, phase: 'done' },
+    task: { id: 'task', source: { type: 'teamwork' }, links: { pr: shared }, phase: 'ready', related: [{ kind: 'same-work', to: 'owner' }],
+      coverage: { state: 'open-pr', prs: [{ url: extra }] } },
+  };
+  const idx = { [prKey(shared)]: 'owner' };
+  const states = { [shared]: 'MERGED' };
+  const candidates = () => mergeCloses(ws, idx, { prState: u => states[u], openQuestions: () => 0, track: () => 'stream' });
+  assert.deepEqual(watchedPrs(ws, idx), [shared, extra]);
+  for (const state of [undefined, 'OPEN', 'CLOSED']) {
+    states[extra] = state;
+    assert.deepEqual(candidates(), []);
+  }
+  states[extra] = 'MERGED';
+  const [candidate] = candidates();
+  assert.deepEqual(candidate.prs, [shared, extra]);
+  for (const prs of [[{ url: shared, state: 'MERGED' }], [{ url: shared, state: 'MERGED' }, { url: extra, state: 'OPEN' }]]) {
+    assert.deepEqual(mergeCommands(candidate, prs, {}, true), []);
+  }
+  const replaced = PR(9176);
+  ws.task.aliases = [prKey(replaced)];
+  ws.task.coverage.prs.push({ url: replaced });
+  states[replaced] = 'CLOSED';
+  assert.deepEqual(candidates()[0].prs, [shared, extra], 'coverage from before the re-cut cannot strand the replacement');
+  ws.task.coverage = { state: 'partial' };
+  assert.equal(candidates()[0].raise, true);
+  ws.owner.links.pr = PR(77);
+  assert.deepEqual(candidates(), [], 'an alias on the owner is historical');
+  ws.owner.links.pr = shared;
+  ws.task.related = [];
+  assert.deepEqual(candidates(), [], 'an unrelated record cannot claim the shared merge');
+});
+
 test("the poll reads every PR a live record's merge-close depends on, including a finished unit's (W-51: #8265's record was done, so the task never closed)", () => {
   const PR = n => `https://github.com/acme-org/app/pull/${n}`;
   const ws = { 'W-51': { id: 'W-51', phase: 'awaiting_human_approval', links: { pr: PR(8282) }, coverage: { state: 'open-pr', prs: [{ url: PR(8265) }, { url: PR(8282) }] } }, 'W-99': { id: 'W-99', phase: 'done', parent: 'W-51', links: { pr: PR(8282) }, source: { type: 'pr', key: 'app-8282' } },
