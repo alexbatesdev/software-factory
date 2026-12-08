@@ -18,6 +18,7 @@ import { sourceCommands, sourceIndex } from '../core/correlate.mjs';
 import { parseAcs } from '../core/derive.mjs';
 import { inboxCommands, expiredMessages, restartCommands } from '../core/inbox.mjs';
 import { wakePlan, waitsForInput } from '../core/wake.mjs';
+import { loadNotifierCache, saveNotifierCache } from '../core/notifier-cache.mjs';
 import { serverBehindNote, routeOf, openRounds } from '../core/notifier.mjs';
 import { autoDispatchPlan, busyStreams, workersDown, resumeTold } from '../core/dispatch.mjs';
 import { scoutPlan } from '../core/scout.mjs';
@@ -101,7 +102,9 @@ if (CONFIG_PROBLEMS.length && !DRY) { const key = createHash('sha256').update(CO
 // Intake triage covers records created since the final import, the moment V2 became the system of record.
 const LIVE_SINCE = store.rows()[0]?.at || now();
 
-let fleet = null, watches = {}, woken = {}, openPrs = new Map(), prChecks = new Map(), prsReadAt = null, lastPlan = [], ownPrs = new Map(), heldRequests = new Set(), projectNotes = {}, lastBusy = [];
+const NOTIFIER_CACHE = join(dirname(DB), 'notifier-cache.json'), notifierCache = loadNotifierCache(NOTIFIER_CACHE);
+let notifierSaved = '';
+let fleet = null, watches = notifierCache.watches, woken = notifierCache.woken, openPrs = new Map(), prChecks = new Map(), prsReadAt = null, lastPlan = [], ownPrs = new Map(), heldRequests = new Set(), projectNotes = {}, lastBusy = [];
 // Projects (Alex, 11-16): the planning repo and each active project's Teamwork tree, read every 30 min and kept for a restart.
 const PROJECTS_CACHE = join(ROOT, 'data/projects-cache.json');
 // What spec resolution reads: the last planning read (null until there is one) and the project trees.
@@ -228,6 +231,7 @@ async function inboxTick() {
     if (r.ok) { woken[w.seat] = { at: Date.now(), ids: w.ids, reminded: w.reminder, session: r.session }; log(`woke ${w.seat}${w.reminder ? ' (reminder)' : ''}`); }
     else if (!/ is (working|blocked|unknown|not interactive-ready|holding unsent input)/.test(r.reason || '')) once(`wake ${w.seat} refused: ${r.reason}`); // a busy seat retries quietly; anything else is named (W-565)
   }
+  try { notifierSaved = saveNotifierCache(NOTIFIER_CACHE, { watches, woken }, notifierSaved); } catch (e) { once(`notifier cache: ${e.message}`); }
 }
 
 // Marking PRs ready waits on GitHub; on its own loop so a slow GitHub never holds up messages and wakes (W-199).

@@ -291,3 +291,19 @@ test('restart asks are batched: a non-urgent commit waits for the midday or end-
   assert.match(now.text, /bbb2222 \(urgent\) Stop.*aaa1111 Tidy.*bbb2222 is urgent, so ask now/, 'urgent: at once, listing everything pending');
   assert.equal(note([hot, fix], '2026-12-04T16:30:00Z', { m: { about: now.about } }), null, 'an urgent commit is told once');
 });
+
+test('a worker stop told before a factory restart is not told again after it (21:16Z: W-562/R16 told at 20:41, again at boot)', async () => {
+  const { loadNotifierCache, saveNotifierCache } = await import('../core/notifier-cache.mjs');
+  const { mkdtempSync } = await import('node:fs'), { tmpdir } = await import('node:os'), { join } = await import('node:path');
+  const path = join(mkdtempSync(join(tmpdir(), 'spamton-cache-')), 'notifier-cache.json');
+  let r = stops(stops({}, 'working', T0).watch, 'done', T0 + 30000);
+  r = stops(r.watch, 'done', T0 + 91000);
+  assert.equal(r.due.length, 1, 'told once before the restart');
+  saveNotifierCache(path, { watches: { workerStops: r.watch }, woken: { [SUP]: { at: T0, ids: ['M-1'] } } });
+  const booted = loadNotifierCache(path);
+  const afterBoot = watch => stops(stops(watch, 'done', T0 + 600000).watch, 'done', T0 + 670000).due;
+  assert.deepEqual(afterBoot(booted.watches.workerStops), [], 'not re-told after boot');
+  assert.equal(afterBoot({}).length, 1, 'without the cache, boot re-tells it');
+  assert.deepEqual(booted.woken[SUP].ids, ['M-1']);
+  assert.deepEqual(loadNotifierCache(path + '.missing'), { watches: {}, woken: {} }, 'a first boot starts empty');
+});
