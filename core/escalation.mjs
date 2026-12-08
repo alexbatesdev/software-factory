@@ -22,7 +22,8 @@ export function currentDev(setting, now) {
 }
 
 /** The weekday question to Alex when this week's dev isn't set: once a week, keyed by the week's Monday. */
-export function escalationAsk(state, now) {
+export function escalationAsk(state, now, enabled) {
+  if (!enabled) return null;
   const { monday, weekday } = weekOf(now), item = `escalation-dev:${monday}`;
   if (!weekday || currentDev(state.escalationDev, now)) return null;
   if (Object.values(state.questions || {}).some(q => q.item === item)) return null;

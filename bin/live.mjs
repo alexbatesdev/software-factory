@@ -468,7 +468,7 @@ async function githubTick() {
 // Off by default: with config.escalation.enabled false it only logs who it would request.
 async function escalationTick(prs) {
   const s = store.state, t = now();
-  const ask = escalationAsk(s, t);
+  const ask = escalationAsk(s, t, config.escalation?.enabled);
   if (ask) apply([ask], 'factory (escalation)');
   const open = currentDev(s.escalationDev, t) && openEscalationAsk(s, t);
   if (open) apply([{ kind: 'question_close', target: open, payload: { note: `Set: ${s.escalationDev.login} (by ${s.escalationDev.by}).` } }], 'factory (escalation)');

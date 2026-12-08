@@ -33,14 +33,16 @@ test('W-874: a ready support PR gets the escalation dev requested once; never a 
 });
 
 test('W-874: an unset or stale escalation dev is asked of Alex once a week, on a weekday, and the question closes once it is set', () => {
-  const ask = escalationAsk(state({ escalationDev: null }), MON);
+  const ask = escalationAsk(state({ escalationDev: null }), MON, true);
+  assert.equal(escalationAsk(state({ escalationDev: null }), MON, false), null, 'DQ-334 deferred: no roster prompt with reviewer requests off');
+  assert.equal(escalationAsk(state({ escalationDev: null }), '2026-12-14T16:00:00Z'), null, 'a new week and an unset switch also stay quiet');
   assert.equal(ask.payload.item, 'escalation-dev:2026-12-07');
   assert.match(ask.payload.title, /week of 2026-12-07/);
-  assert.equal(escalationAsk(state({ escalationDev: { login: 'x', at: LAST_WEEK } }), MON)?.payload.item, 'escalation-dev:2026-12-07', 'stale counts as unset');
-  assert.equal(escalationAsk(state(), MON), null, 'set this week');
-  assert.equal(escalationAsk(state({ escalationDev: null }), SAT), null, 'not on a weekend');
+  assert.equal(escalationAsk(state({ escalationDev: { login: 'x', at: LAST_WEEK } }), MON, true)?.payload.item, 'escalation-dev:2026-12-07', 'stale counts as unset');
+  assert.equal(escalationAsk(state(), MON, true), null, 'set this week');
+  assert.equal(escalationAsk(state({ escalationDev: null }), SAT, true), null, 'not on a weekend');
   const asked = state({ escalationDev: null, questions: { 'DQ-9': { item: 'escalation-dev:2026-12-07', status: 'open' } } });
-  assert.equal(escalationAsk(asked, MON), null, 'one question a week');
+  assert.equal(escalationAsk(asked, MON, true), null, 'one question a week');
   assert.equal(openEscalationAsk(asked, MON), 'DQ-9');
 });
 
