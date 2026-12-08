@@ -45,6 +45,44 @@ export function contextTokens(kind, sid, home) {
   } finally { closeSync(fd); }
 }
 
+/** Read each monitored seat once per tick. A resumed Main pane can lack a herdr session ID. */
+export async function readSeatContext(seats, agents, policy, processesOf, readTokens = contextTokens) {
+  const readings = {};
+  for (const seat of seats) {
+    const notice = policy.noticeTokens?.[seat.label];
+    if (!notice && !policy.contextTokens?.[seat.role]) continue;
+    const agent = agents.find(a => a.label === seat.label);
+    if (!agent?.agent) continue;
+    try {
+      let sid = agent.session;
+      if (!sid && notice && agent.agent === 'codex') {
+        const processes = await processesOf(agent.ref);
+        const argv = processes.find(p => p.name === 'codex' && p.argv?.[1] === 'resume')?.argv || [];
+        // A direct resume, or the factory launch with its -c option/value pairs before the session ID.
+        let i = 2;
+        while (argv[i] === '-c' || argv[i] === '--config') i += 2;
+        if (/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(argv[i])) sid = argv[i];
+      }
+      const tokens = sid && readTokens(agent.agent, sid);
+      if (tokens) readings[seat.label] = { sid, tokens };
+    } catch { /* A missing pane or unreadable log can be retried on the next tick. */ }
+  }
+  return readings;
+}
+
+/** The recorded inbox message is also the receipt, including after acknowledgement or a server restart. */
+export function contextNotices(readings, limits, messages) {
+  const commands = [];
+  for (const [to, limit] of Object.entries(limits || {})) {
+    const reading = readings[to];
+    if (!reading || reading.tokens < limit) continue;
+    if (Object.values(messages).some(m => m.to === to && m.about?.contextNotice === reading.sid)) continue;
+    commands.push({ kind: 'message', payload: { to, about: { contextNotice: reading.sid },
+      text: `[software factory, automated, not Alex] Your last request used ${reading.tokens} input tokens (notice threshold ${limit}). You or Alex can choose when to update your handoff and start a fresh session.` } });
+  }
+  return commands;
+}
+
 /** W-879: startup handoffs stay near 2-4k tokens (~16 KB). Docs changed in the last week whose name says handoff or pending, over that. Pure. */
 export const HANDOFF_BYTES = 16384;
 export const oversizedHandoffs = (files, now) => files

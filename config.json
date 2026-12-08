@@ -280,6 +280,8 @@
     "hourUtc": 10,
     "enabled": true,
     "contextTokens": { "stream-supervisor": 100000 },
+    "noticeTokens": { "local-head": 175000, "factory-developer": 175000, "agent-unblocker": 175000 },
+    "_noticeTokens": "DQ-335: send each named Main seat one inbox notice per session at its limit. The seat or Alex decides when to start fresh.",
     "_contextTokens": "W-879 (Alex 12-07, 100k supervisor trial): a seat whose last request's context passed its role's limit restarts at its next safe gap (idle, nothing unacked, stream not busy), once per session. Stays and resume seats are never restarted by it."
   },
   "recycle": {

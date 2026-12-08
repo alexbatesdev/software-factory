@@ -47,7 +47,7 @@ import { autoReadyTick } from '../effects/pr-ready.mjs';
 import { planRecycles, toollessWorkers, releaseFinished, blockKey, diskNote, hungWorkers, execDetail } from '../core/recycle.mjs';
 import { retainArtifacts, unretainedStreams, storeBytes, looksSecret } from '../core/artifacts.mjs';
 import { readReport, readUsage } from '../hosts/sbx.mjs';
-import { contextTokens } from '../fleet/context.mjs';
+import { contextNotices, readSeatContext } from '../fleet/context.mjs';
 import { readFile } from 'node:fs/promises';
 import { backup, backupPlan, verifyBackup } from './backup.mjs';
 import { createRuntimeLog } from '../core/runtime-log.mjs';
@@ -837,17 +837,15 @@ const SEAT_TOOLS = join(dirname(DB), 'seat-tools.json');
 const toolsDone = (() => { try { return JSON.parse(readFileSync(SEAT_TOOLS, 'utf8')); } catch { return {}; } })();
 const toolsOf = seat => toolsFor(roleOf(config, seat.label)).map(t => t.name).sort().join(',');
 const seatFailedAt = {}, contextDone = {};
-// W-879: context size for seats whose role has a limit (config seatRecycle.contextTokens); read from each session log's tail.
-const seatContext = agents => Object.fromEntries(seatsOf(config).filter(s => config.seatRecycle?.contextTokens?.[s.role]).flatMap(s => {
-  const a = agents.find(x => x.label === s.label), tokens = a?.session && a.agent ? (() => { try { return contextTokens(a.agent, a.session); } catch { return null; } })() : null;
-  return tokens ? [[s.label, { sid: a.session, tokens }]] : [];
-}));
 async function seatRestartTick() {
-  if (!fleet) return;
+  if (!fleet || !config.seatRecycle?.enabled) return;
   const agents = [...fleet.others, ...fleet.units.flatMap(u => [u.supervisor, u.worker].filter(Boolean))];
-  for (const { seat, pane, startOnly } of planSeatRestarts(seatsOf(config), agents, store.state, { now: now(), ...config.seatRecycle, done: restartedOn, toolsOf, toolsDone, failedAt: seatFailedAt, context: seatContext(agents), contextDone })) {
+  const seats = seatsOf(config);
+  const context = await readSeatContext(seats, agents, config.seatRecycle, async pane => (await herdrRaw('pane', 'process-info', '--pane', pane)).process_info.foreground_processes);
+  apply(contextNotices(context, config.seatRecycle.noticeTokens, store.state.messages), 'factory (context notice)');
+  for (const { seat, pane, startOnly } of planSeatRestarts(seats, agents, store.state, { now: now(), ...config.seatRecycle, done: restartedOn, toolsOf, toolsDone, failedAt: seatFailedAt, context, contextDone })) {
     const a = agents.find(x => x.label === seat.label);
-    const ctx = seatContext(agents)[seat.label], over = ctx && config.seatRecycle?.contextTokens?.[seat.role] <= ctx.tokens && contextDone[seat.label]?.sid !== ctx.sid;
+    const ctx = context[seat.label], over = ctx && config.seatRecycle?.contextTokens?.[seat.role] <= ctx.tokens && contextDone[seat.label]?.sid !== ctx.sid;
     const why = startOnly ? 'its last restart left it at the shell' : over ? `its context reached ${Math.round(ctx.tokens / 1000)}k` : a?.agent && a.agent !== seat.kind ? `switching from ${a.agent} to ${seat.kind}` : toolsDone[seat.label] !== toolsOf(seat) ? 'its factory tools changed' : 'daily fresh start';
     if (DRY) { once(`dry run: would restart ${seat.label}`); continue; }
     const stopped = startOnly || await stopSeat(seat, pane, herdrRaw).catch(e => { log(`seat restart ${seat.label}: ${e.message}`); return false; });

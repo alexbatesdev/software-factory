@@ -301,6 +301,51 @@ test("a seat's context is the last request's input, not the session total (W-879
   assert.equal(lastContext('codex', 'nothing'), null);
 });
 
+test('DQ-335: a Main seat receives one context notice per session and is never scheduled for a restart', async () => {
+  const { readSeatContext, contextNotices } = await import('../fleet/context.mjs');
+  const { openStore } = await import('../core/store.mjs');
+  const cfg = JSON.parse(readFileSync(new URL('../config.json', import.meta.url), 'utf8'));
+  const policy = cfg.seatRecycle, seats = seatsOf(cfg), labels = ['local-head', 'factory-developer', 'agent-unblocker'];
+  assert.deepEqual(Object.keys(policy.noticeTokens).sort(), [...labels].sort());
+  const agents = seats.map(seat => ({ label: seat.label, agent: seat.kind, ref: seat.label, status: 'working',
+    session: seat.label === 'agent-unblocker' ? null : seat.label + '-session' }));
+  const resume = seats.find(s => s.label === 'agent-unblocker').resume;
+  const processesOf = async pane => {
+    assert.equal(pane, 'agent-unblocker');
+    return [{ name: 'codex', argv: ['codex', 'resume', '-c', 'option=true', resume] }];
+  };
+  const context = await readSeatContext(seats, agents, policy, processesOf, () => 175000);
+  const s = openStore();
+  try {
+    const notices = () => contextNotices(context, policy.noticeTokens, s.state.messages);
+    const cmds = notices();
+    assert.deepEqual(cmds.map(c => c.payload.to).sort(), [...labels].sort());
+    assert.deepEqual(context['agent-unblocker'], { sid: resume, tokens: 175000 });
+    const at = { now: '2026-12-08T19:00:00Z', by: 'factory' };
+    const receipts = s.appendAll(cmds, at);
+    assert.deepEqual(notices(), []);
+    for (const r of receipts) {
+      assert.equal(s.state.messages[r.id].ackedAt, null, 'delivered to the seat inbox');
+      s.append({ kind: 'ack_message', target: r.id, payload: {} }, { ...at, by: s.state.messages[r.id].to });
+    }
+    assert.deepEqual(contextNotices(context, policy.noticeTokens, s.replay().messages), [], 'acknowledgement and replay preserve deduplication');
+    context['local-head'] = { sid: 'new-session', tokens: 174999 };
+    assert.deepEqual(notices(), []);
+    context['local-head'].tokens++;
+    assert.deepEqual(notices().map(c => c.payload.to), ['local-head']);
+
+    const main = seats.filter(seat => labels.includes(seat.label));
+    const opts = { ...policy, now: at.now, context, failedAt: Object.fromEntries(labels.map(label => [label, { at: '2026-12-07T00:00:00Z', pane: label }])) };
+    assert.deepEqual(planSeatRestarts(main, agents.map(a => ({ ...a, status: 'idle' })), s.state, opts), []);
+    assert.deepEqual(planSeatRestarts(main, [], s.state, opts), [], 'the start-only retry also respects protected seats');
+    const other = '11111111-2222-4333-8444-555555555555';
+    const resumed = await readSeatContext(main, agents, policy, async () => [{ name: 'codex', argv: ['codex', 'resume', other] }], () => 190000);
+    assert.deepEqual(resumed['agent-unblocker'], { sid: other, tokens: 190000 }, 'a manually resumed session can differ from the startup config');
+    const unknown = await readSeatContext(main, agents, policy, async () => [{ name: 'codex', argv: ['codex', 'resume', '--last'] }], () => 190000);
+    assert.equal(unknown['agent-unblocker'], undefined, 'the configured resume target alone does not prove which session is running');
+  } finally { s.close(); }
+});
+
 test('an active handoff over ~4k tokens is named by the check, its history file and old docs are not (W-879)', async () => {
   const { oversizedHandoffs } = await import('../fleet/context.mjs');
   const now = Date.parse('2026-12-07T23:00:00Z'), f = (name, kb, daysAgo = 0) => ({ name, size: kb * 1024, mtimeMs: now - daysAgo * 86400000 });

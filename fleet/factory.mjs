@@ -139,8 +139,9 @@ export function planSeatRestarts(seats, agents, state, { now, hourUtc = 10, enab
   const overContext = s => { const c = context[s.label], lim = contextTokens[s.role], last = contextDone[s.label];
     return !!(lim && c?.tokens >= lim && last?.sid !== c.sid && !(last && Date.parse(now) - Date.parse(last.at) < 3600000)); };
   // A restart that left its pane at the shell (W-879): the fleet no longer lists the seat, so start it again, start only.
-  const down = seats.filter(s => failedAt[s.label]?.pane && !resting(s) && !agents.some(a => a.label === s.label && a.agent)).map(seat => ({ seat, pane: failedAt[seat.label].pane, startOnly: true }));
-  return [...down, ...seats.filter(s => isAgent(s) && !s.resume && !s.stays && due(s) && !resting(s)).flatMap(seat => {
+  const restartable = seats.filter(s => isAgent(s) && !s.resume && !s.stays);
+  const down = restartable.filter(s => failedAt[s.label]?.pane && !resting(s) && !agents.some(a => a.label === s.label && a.agent)).map(seat => ({ seat, pane: failedAt[seat.label].pane, startOnly: true }));
+  return [...down, ...restartable.filter(s => due(s) && !resting(s)).flatMap(seat => {
     const a = agents.find(x => x.label === seat.label);
     if (!a || !['idle', 'done'].includes(a.status)) return [];
     if (Object.values(state.messages).some(m => m.to === seat.label && !m.ackedAt)) return [];
