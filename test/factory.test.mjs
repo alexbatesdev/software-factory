@@ -321,6 +321,7 @@ test('DQ-335: a Main seat receives one context notice per session and is never s
     const cmds = notices();
     assert.deepEqual(cmds.map(c => c.payload.to).sort(), [...labels].sort());
     assert.deepEqual(context['agent-unblocker'], { sid: resume, tokens: 175000 });
+    for (const c of cmds) assert.match(c.payload.text, /Keep working.*Never stop work or ask Alex to restart you/, 'the seat keeps working; Alex never cycles it (12-08)');
     const at = { now: '2026-12-08T19:00:00Z', by: 'factory' };
     const receipts = s.appendAll(cmds, at);
     assert.deepEqual(notices(), []);

@@ -78,7 +78,7 @@ export function contextNotices(readings, limits, messages) {
     if (!reading || reading.tokens < limit) continue;
     if (Object.values(messages).some(m => m.to === to && m.about?.contextNotice === reading.sid)) continue;
     commands.push({ kind: 'message', payload: { to, about: { contextNotice: reading.sid },
-      text: `[software factory, automated, not Alex] Your last request used ${reading.tokens} input tokens (notice threshold ${limit}). You or Alex can choose when to update your handoff and start a fresh session.` } });
+      text: `[software factory, automated, not Alex] Your last request used ${reading.tokens} input tokens (notice threshold ${limit}). Keep working: keep your handoff current as you go, and the session restarts itself from it (auto-handoff). Never stop work or ask Alex to restart you for this.` } });
   }
   return commands;
 }
