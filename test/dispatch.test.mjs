@@ -716,3 +716,12 @@ test("in an ignored repo only the job Alex asked for in his own words dispatches
   assert.equal(x.action, null);
   assert.match(x.reason, /its fixes waits for Alex/);
 });
+
+test("a worker holding a started job is never restarted for another record's retune (W-987: W-918 R2 lost to W-967's retune)", async () => {
+  const { startedOn } = await import('../core/dispatch.mjs');
+  const works = { 'W-918': { id: 'W-918', assignments: [{ id: 'R1', status: 'done', owner: 'sbx: stream-1' }, { id: 'R2', status: 'started', owner: 'sbx: stream-1' }] },
+    'W-967': { id: 'W-967', assignments: [{ id: 'R1', status: 'started', owner: 'sbx: stream-2' }] } };
+  assert.equal(startedOn(works, ['sup: stream-1', 'sbx: stream-1']), 'W-918/R2');
+  works['W-918'].assignments[1].status = 'blocked';
+  assert.equal(startedOn(works, ['sup: stream-1', 'sbx: stream-1']), null, 'a parked job has its handoff: the worker is free');
+});

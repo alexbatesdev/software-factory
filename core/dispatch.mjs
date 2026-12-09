@@ -73,6 +73,9 @@ export function busyStreams(works, cfg) {
   return busy;
 }
 
+/** The started job a stream's worker holds, if any: a retune restarting that worker would kill it (W-987). */
+export const startedOn = (works, labels) => Object.values(works).flatMap(w => (w.assignments || []).filter(a => a.status === 'started' && labels.includes(a.owner)).map(a => `${w.id}/${a.id}`))[0] || null;
+
 /** Streams whose sbx worker can't start a job (W-698): no pane, or a pane with no `sbx exec` in it (fleet/herdr.mjs sandboxOf). */
 export function workersDown(units, supervisors) {
   const down = new Map();

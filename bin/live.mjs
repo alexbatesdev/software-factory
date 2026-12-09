@@ -20,7 +20,7 @@ import { inboxCommands, expiredMessages, restartCommands } from '../core/inbox.m
 import { wakePlan, waitsForInput } from '../core/wake.mjs';
 import { loadNotifierCache, saveNotifierCache } from '../core/notifier-cache.mjs';
 import { serverBehindNote, routeOf, openRounds } from '../core/notifier.mjs';
-import { autoDispatchPlan, busyStreams, workersDown, resumeTold, toldRequests as toldNow, dispatches } from '../core/dispatch.mjs';
+import { autoDispatchPlan, busyStreams, workersDown, resumeTold, toldRequests as toldNow, dispatches, startedOn } from '../core/dispatch.mjs';
 import { scoutPlan } from '../core/scout.mjs';
 import { mergeCloses, mergeCommands, holdReleases, closedPrWithdrawals, closedPrAsks, staleRestartParks, productionChecks, needsBackport, watched, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
 import { TERMINAL, PRODUCTION, targetsProduction, trackOf, stranded, heldReviewed, waitsOnQuestion, observeHealth, skipNotes, REVIEW_CAP_FROM } from '../core/work.mjs';
@@ -171,7 +171,9 @@ function autoDispatchTick() {
   }
   lastPlan = plan;
   lastBusy = [...busyStreams(views, { supervisors: config.routing.supervisors, drain: held, toldRequests })];
-  for (const p of plan.filter(p => p.action === 'retune')) if (!retune.has(p.to)) { retune.set(p.to, p); log(`retune ${p.to} for ${p.id}: ${p.reason}`); }
+  // Only this tick's plan: a retune planned while the stream was briefly free must not outlive it (W-987).
+  retune.clear();
+  for (const p of plan.filter(p => p.action === 'retune')) if (!retune.has(p.to)) { retune.set(p.to, p); once(`retune ${p.to} for ${p.id}: ${p.reason}`); }
   for (const p of plan.filter(p => p.action === 'resume')) {
     const key = `${p.id}/${p.assignmentId}/v${p.version}`;
     if (resumeTold(store.state.work, store.state.messages, key, p.to)) continue;
@@ -805,6 +807,8 @@ async function recycleTick() {
     const u = fleet.units.find(x => x.supervisor?.label === to);
     if (!u?.worker || !['idle', 'done'].includes(u.worker.status) || plan.due.some(d => d.unit === u.id)) continue;
     retune.delete(to);
+    const job = startedOn(store.state.work, [to, u.worker.label]);
+    if (job) { once(`retune ${u.worker.label} for ${p.id} skipped: ${job} is started there (W-987)`); continue; }
     if (DRY) { once(`dry run: would restart ${u.worker.label} with ${JSON.stringify(p.want)}`); continue; }
     const r = await host.restart(u.worker, p.want).catch(e => ({ ok: false, detail: e.message }));
     log(`retune ${u.worker.label} for ${p.id}: ${r.ok ? 'done' : 'FAILED'}: ${r.detail}`);
