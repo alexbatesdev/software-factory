@@ -174,3 +174,14 @@ test('the away report lists what was asked, the replies, the answer and what the
   assert.match(md, /Still open[\s\S]*### TB-2[\s\S]*Teamwork task 41323957[\s\S]*Replies: none/);
   assert.doesNotMatch(awayReport(store.state, { since: '2026-11-22' }), /TB-1/);
 });
+
+test('an ask carries an optional escalation tag from the fixed list (Phase 5)', async () => {
+  const { commandsFor } = await import('../core/actions.mjs');
+  const store = setup(), ctx = { now: T, by: 'sup: stream-1' };
+  const [cmd] = commandsFor('ask', { ...ask, threadId: undefined, tag: 'prod-query' });
+  store.append(cmd, ctx); store.append({ kind: 'ask', payload: { ...ask, threadId: undefined } }, ctx);
+  const ids = Object.keys(store.state.questions);
+  assert.equal(store.state.questions[ids.at(-2)].tag, 'prod-query');
+  assert.equal(store.state.questions[ids.at(-1)].tag, undefined, 'untagged asks still file');
+  assert.throws(() => store.append({ kind: 'ask', payload: { ...ask, threadId: undefined, tag: 'urgent' } }, ctx), /tag is one of/);
+});

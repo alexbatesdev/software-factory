@@ -6,6 +6,8 @@ export const QUESTION_ID = /^(TB|DQ|SO)-\d+$/;
 export const DECISION_ID = /^(TB|DQ)-\d+$/;
 // From here a new decision is DQ-n (Alex 11-30, W-683); the number continues TB-n's, so no number names two questions.
 const DQ_FROM = '2026-12-04T20:15:00.000Z';
+/** Phase 5: what kind of escalation a question is, so Slack routing (Phase 5.5) can pick who it goes to. Optional. */
+export const ESCALATION_TAGS = ['pr-proposal', 'key-decision', 'ambiguous-task', 'prod-query', 'product-decision', 'other'];
 
 /** Apply an ask / answer / route / question_ack / question_amend row to state.questions in place; returns the question id. */
 export function foldQuestion(state, { kind, target, payload: p, ctx }) {
@@ -14,6 +16,7 @@ export function foldQuestion(state, { kind, target, payload: p, ctx }) {
     if (p.work && !state.work[p.work]) fail(`There is no work item ${p.work}.`);
     // A question raised by PR feedback names its review thread, so the factory can ask it there (Alex, 11-20, W-639).
     if (p.audience != null && !['product', 'dev'].includes(p.audience)) fail('audience is product (the Teamwork task decides it) or dev (the PR decides it).');
+    if (p.tag != null && !ESCALATION_TAGS.includes(p.tag)) fail(`tag is one of ${ESCALATION_TAGS.join(', ')}.`);
     let thread = null;
     if (p.threadId) {
       const w = state.work[p.work] || fail('A question on a review thread needs the work item whose PR has it.');
@@ -24,7 +27,7 @@ export function foldQuestion(state, { kind, target, payload: p, ctx }) {
     const id = p.series === 'SO' ? `SO-${(state.nextCheckpoint = (state.nextCheckpoint || 1) + 1) - 1}` : `${ctx.now >= DQ_FROM ? 'DQ' : 'TB'}-${state.nextQuestion++}`;
     // Origin fields carry where the question came from (Alex, 10-22: every decision names what prompted it).
     const origin = Object.fromEntries(['promptedBy', 'why', 'ac', 'recommendWhy', 'item', 'wwbd'].map(k => [k, p[k] ?? null]));
-    state.questions[id] = { title: p.title, options: p.options || [], recommend: p.recommend || null, work: p.work || null, ...origin, from: ctx.by, source: 'inbox', verification: 'verified', status: 'open', at: ctx.now, ...(thread && { thread }), ...(p.audience && { audience: p.audience }), ...(p.checkpoint && { checkpoint: p.checkpoint, details: p.details || {}, ...(p.head && { head: p.head }), ...(p.covers && { covers: p.covers }) }) };
+    state.questions[id] = { title: p.title, options: p.options || [], recommend: p.recommend || null, work: p.work || null, ...origin, from: ctx.by, source: 'inbox', verification: 'verified', status: 'open', at: ctx.now, ...(thread && { thread }), ...(p.audience && { audience: p.audience }), ...(p.tag && { tag: p.tag }), ...(p.checkpoint && { checkpoint: p.checkpoint, details: p.details || {}, ...(p.head && { head: p.head }), ...(p.covers && { covers: p.covers }) }) };
     return id;
   }
   const q = state.questions[target] || fail(`There is no question ${target}.`);
