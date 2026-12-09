@@ -447,3 +447,12 @@ test('growth since the reviewed head counts the PR\'s own files only, so merging
   assert.deepEqual(await readGrowth('o', 'app', 'main', 'old', 'new', { pct: 30, lines: 1000 }, run), { status: 'ahead', grown: 300, size: 1000, limit: 300 });
   assert.equal((await readGrowth('o', 'app', 'main', 'old', 'new', { pct: 30, lines: 200 }, run)).limit, 200, 'the line cap when it is smaller');
 });
+
+test('a repo the factory ignores is never read: neither Alex\'s open PRs there nor a record\'s linked PR (W-926: built-architecture)', async () => {
+  const { readPrLines } = await import('../sources/github.mjs');
+  const read = [];
+  const { own } = await readPrLines({ owner: 'o', tracked: ['built-architecture:72', 'built-rails:9300'], ignore: ['built-architecture'] },
+    async (cmd, a) => cmd === 'gh' ? { stdout: 'built-architecture:80\nbuilt-rails:9228\n' } : (read.push(...a), { stdout: '' }));
+  assert.deepEqual([...own], ['built-rails:9228']);
+  assert.deepEqual(read, ['built-rails:9228', 'built-rails:9300']);
+});

@@ -59,6 +59,8 @@
     "model": "sonnet",
     "concurrency": 2
   },
+  "ignoreRepos": ["built-architecture"],
+  "_ignoreRepos": "W-926 (Alex 12-09): repos the factory never reads PRs from or dispatches work in.",
   "scout": {
     "_doc": "Spare sandbox capacity scans unresolved production issues by project, Enterprise Client Error first. Each complete pass advances its own hourly UTC watermark. retryHours spaces incomplete attempts on the same scope.",
     "projects": ["built", "built-rails-eu"],

@@ -9,12 +9,14 @@ const exec = promisify(execFile);
 const THREADS_SH = join(homedir(), '.claude/skills/triage/threads.sh');
 
 /** threads.sh lines for Alex's open PRs and for PRs that tracked records link. `own` is the set of Alex's open PR specs. */
-export async function readPrLines({ owner, tracked = [] }, run = exec) {
+export async function readPrLines({ owner, tracked = [], ignore = [] }, run = exec) {
   const { stdout } = await run('gh', ['search', 'prs', '--author=@me', '--state=open', `--owner=${owner}`,
     // The search index lags a merge, but each result carries its own fresh state.
     '--limit', '1000', '--json', 'repository,number,state', '--jq', '.[] | select(.state == "open") | "\\(.repository.name):\\(.number)"'], { maxBuffer: 1 << 22 });
-  const own = stdout.split('\n').filter(Boolean);
-  const extra = tracked.filter(x => !own.includes(x));
+  // W-926 (Alex 12-09): a repo the factory ignores is never read, whether the PR is Alex's or a record links it.
+  const kept = x => !ignore.includes(x.split(':')[0]);
+  const own = stdout.split('\n').filter(Boolean).filter(kept);
+  const extra = tracked.filter(kept).filter(x => !own.includes(x));
   const lines = [];
   if (own.length) lines.push(...(await run(THREADS_SH, own, { maxBuffer: 1 << 25 })).stdout.split('\n').filter(Boolean));
   // An unreachable linked PR stays unverified rather than failing the whole read.

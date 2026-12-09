@@ -700,3 +700,8 @@ test('W-908: a project outside scout.enterprise.projects gets no Enterprise pass
   }
   assert.deepEqual(seen, ['enterprise/web', 'other/web', 'other/app-eu']);
 });
+
+test('a record in a repo the factory ignores is never dispatched (W-926: built-architecture)', () => {
+  const p = autoDispatchPlan([loose('W-106', { repo: 'built-architecture' }), loose('W-107', { links: { pr: 'https://github.com/acme-org/built-architecture/pull/72' } })], { ...cfg, ignoreRepos: ['built-architecture'] });
+  for (const id of ['W-106', 'W-107']) { const x = p.find(q => q.id === id); assert.equal(x.action, null); assert.match(x.reason, /ignores \(W-926\)/); }
+});

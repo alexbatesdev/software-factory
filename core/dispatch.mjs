@@ -137,6 +137,7 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
     if (track === 'excluded') { wait('Excluded in config.autoDispatch.exclude'); return; }
     if (track === 'trusted-review') { wait('a trusted review, not stream work'); return; }
     if (isFactoryWork(w)) { wait('a factory record: the factory developer builds it'); return; }
+    if ((cfg.ignoreRepos || []).includes(w.repo) || (cfg.ignoreRepos || []).some(r => w.links?.pr?.includes(`/${r}/pull/`))) { wait(`${w.repo || 'its PR\'s repo'} is a repo the factory ignores (W-926)`); return; }
     if (w.intakeHold) { wait(`intake hold by ${w.intakeHold.by}`); return; }
     // A project's task starts only once the project is ready for it (projects phase B, Alex 11-16).
     if (!job && w.projectGate && !w.projectGate.ready) { wait(`project ${w.projectGate.slug} isn't ready for it: ${w.projectGate.reasons.join('; ')}`); return; }
