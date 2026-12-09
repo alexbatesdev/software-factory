@@ -486,7 +486,7 @@ export function applyEvent(work, e, ctx) {
       const allSettled = settles && e.findings?.length && w.findings.filter(f => f.reviewHead === e.head).every(f => f.status !== 'open');
       if (e.result === 'findings' && w.phase !== 'fixes' && !allSettled) {
         w.phase = 'fixes';
-        w.requests.push({ id: nextId(w.requests, 'R'), type: 'fixes', at: ctx.now, by: ctx.by, delivery: 'pending', ack: null, head: w.head });
+        w.requests.push(fixesRequest(w, ctx, ctx.by));
       }
       else if (w.phase === 'ready_for_human') w.phase = 'rereview';
       note(w, ctx, `Review at ${e.head} by ${e.by}: ${e.result}${e.findings?.length ? ` (${e.findings.length} finding(s))` : ''}.`);
@@ -671,7 +671,8 @@ export function applyEvent(work, e, ctx) {
       if (e.outcome === 'declined' && r.type === 'fixes' && ctx.now >= DECLINE_SETTLES_FROM) {
         // A red-CI finding settles only with its verdict (flake, red on main) or a fix, never by a decline (W-810: W-708 F71).
         const assessed = f => !(f.source?.type === 'ci' && ctx.now >= DECLINE_SPARES_CI_FROM);
-        const open = w.findings.filter(f => f.status === 'open'), ci = open.filter(f => !assessed(f));
+        const own = f => !r.findings || ctx.now < DECLINE_OWN_FINDINGS_FROM || r.findings.includes(f.id);
+        const open = w.findings.filter(f => f.status === 'open' && own(f)), ci = open.filter(f => !assessed(f));
         for (const f of open.filter(assessed)) Object.assign(f, { status: 'accepted', note: `Declined with ${r.id} by ${e.by}${e.note ? `: ${e.note}` : ''}`, at: ctx.now });
         if (ci.length) note(w, ctx, `${ci.map(f => f.id).join(', ')} (red CI) stay${ci.length > 1 ? '' : 's'} open: a decline doesn't assess CI. Settle with settle_finding: "flake: <test>", "red on main: <test>", or the fixing commit (W-810).`);
       }
@@ -797,7 +798,7 @@ export function applyEvent(work, e, ctx) {
       if (ctx.now >= QUEUED_FIXES_REQUEST_FROM && e.kind === 'fixes' && e.status === 'queued' && prLinked(w) && ['ready_for_human', 'awaiting_human_approval', ...REVIEWING].includes(w.phase)
         && !w.requests.some(r => r.type === 'fixes' && !r.ack)) {
         w.phase = 'fixes'; w.approvalWait = null;
-        w.requests.push({ id: nextId(w.requests, 'R'), type: 'fixes', at: ctx.now, by: ctx.by, delivery: 'pending', ack: null, head: w.head });
+        w.requests.push(fixesRequest(w, ctx, ctx.by));
       }
       note(w, ctx, `Assignment ${a.id} (${a.kind}) recorded as queued${a.owner ? ` for ${a.owner}` : ''}${a.dependsOn.length ? `, depending on ${a.dependsOn.join(', ')}` : ''}${a.after.length ? `, after ${a.after.join(', ')}'s worker finishes` : ''}${waits.length ? `, after ${waits.join(', ')} ends` : ''}${a.parallel ? `, in parallel with ${other?.id}` : ''}. Evidence: ${e.evidence}.`);
       if (e.status === 'started') startAssignment(w, a, ctx, false); // recorded as started: still version 1
@@ -1185,7 +1186,7 @@ export function observeHealth(work, { head, conflict, base, failing = [], inheri
   note(w, ctx, `GitHub at ${head.slice(0, 7)}: ${said.join('; ')}.`);
   if (HEALTH_REOPENS.includes(w.phase)) {
     w.phase = 'fixes'; w.approvalWait = null;
-    w.requests.push({ id: nextId(w.requests, 'R'), type: 'fixes', at: ctx.now, by: ctx.by || 'github', delivery: 'pending', ack: null, head: w.head });
+    w.requests.push(fixesRequest(w, ctx, ctx.by || 'github'));
   } else if (w.phase === 'fixes' && ctx.now >= PARKED_FIXES_HEAR_FROM) {
     // A parked fixes job never reports done, so the open-findings request on done can't tell the supervisor (W-454).
     const live = liveAssignment(w);
@@ -1279,12 +1280,23 @@ const heldFindings = (w, ctx) => w.findings.filter(f => f.status === 'open' && f
 function openFixesRound(w, ctx) {
   if (!prLinked(w) || !['ready_for_human', 'awaiting_human_approval', ...REVIEWING].includes(w.phase) || liveAssignment(w) || w.requests.some(r => r.type === 'fixes' && !r.ack)) return;
   w.phase = 'fixes'; w.approvalWait = null;
-  w.requests.push({ id: nextId(w.requests, 'R'), type: 'fixes', at: ctx.now, by: ctx.by, delivery: 'pending', ack: null, head: w.head });
+  w.requests.push(fixesRequest(w, ctx, ctx.by));
   note(w, ctx, 'The finding needs a fixes round: requested.');
+}
+// W-991: a fixes request names the findings open when it was raised, so a decline settles only those, and the factory
+// can tell its supervisor when a later round settled them all first.
+const fixesRequest = (w, ctx, by) => ({ id: nextId(w.requests, 'R'), type: 'fixes', at: ctx.now, by, delivery: 'pending', ack: null, head: w.head, findings: w.findings.filter(f => f.status === 'open').map(f => f.id) });
+const DECLINE_OWN_FINDINGS_FROM = '2026-12-09T21:30:00.000Z';
+/** W-991: fixes requests a supervisor took (received) whose findings all settled since, with no round of its own stream done after it took them. */
+export function settledRequests(works, workerOf = () => null) {
+  return Object.values(works).flatMap(w => (w.requests || []).filter(r => r.type === 'fixes' && r.at >= DECLINE_OWN_FINDINGS_FROM && r.ack?.outcome === 'received' && r.findings?.length
+    && r.findings.every(id => (w.findings || []).find(f => f.id === id)?.status !== 'open')
+    && !(w.assignments || []).some(a => a.kind === 'fixes' && a.at >= r.ack.at && [r.ack.by, workerOf(r.ack.by)].includes(a.owner)))
+    .map(r => ({ work: w.id, request: r.id, to: r.ack.by, findings: r.findings.map(id => w.findings.find(f => f.id === id)) })));
 }
 function requestFixes(w, ctx) {
   if (w.requests.some(r => r.type === 'fixes' && !r.ack && sameSha(r.head, w.head))) return;
-  w.requests.push({ id: nextId(w.requests, 'R'), type: 'fixes', at: ctx.now, by: ctx.by, delivery: 'pending', ack: null, head: w.head });
+  w.requests.push(fixesRequest(w, ctx, ctx.by));
 }
 function legacyNoChangePhase(w, a, ctx, baseline, remote) {
   if (!liveAssignment(w)) {

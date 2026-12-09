@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createWork, applyEvent, updateWork, gate, migrate, syncIntake, observeHead, unverifyHead, prReadyPreflight, observeHealth, stranded, trackOf, heldReviewed, waitsOnQuestion } from '../core/work.mjs';
+import { createWork, applyEvent, updateWork, gate, migrate, syncIntake, observeHead, unverifyHead, prReadyPreflight, observeHealth, stranded, trackOf, heldReviewed, waitsOnQuestion, settledRequests } from '../core/work.mjs';
 
 const T = '2026-10-26T15:00:00.000Z';
 const ctx = (over = {}) => ({ now: T, by: 'test', openQuestions: 0, ...over });
@@ -1117,4 +1117,24 @@ test('W-842: a review whose findings the round already fixed records them settle
     findings: [{ text: 'nil guard', status: 'resolved', note: 'fixed at aaa1111' }, 'still broken'] });
   assert.deepEqual([mixed.phase, mixed.requests.filter(r => r.type === 'fixes').length], ['fixes', 1], 'one open finding still needs the round');
   assert.throws(() => run(inReview, { type: 'review', head: 'aaa1111', by: 'reviewer', result: 'findings', ctx: { now }, findings: [{ text: 'x', status: 'resolved' }] }), /needs a note/);
+});
+
+test('a fixes request a later round settled tells its supervisor, and its decline settles only its own findings (W-991: W-760 R4)', () => {
+  const H1 = 'a71c77f6', H2 = '1759db7c', at = now => ctx({ now }), S1 = 'sup: stream-1';
+  let w = run(updateWork(build(), { links: { pr: PR } }, ctx()), { type: 'transition', to: 'ready' }, { type: 'transition', to: 'queued' },
+    { type: 'transition', to: 'implementation', owner: 'sbx: s' }, { type: 'implementation_done', head: H1 });
+  w = observeHealth(w, { head: H1, conflict: true }, at('2026-12-09T22:00:00.000Z'));
+  const r4 = w.requests.at(-1);
+  assert.deepEqual(r4.findings, [w.findings.at(-1).id]);
+  w = applyEvent(w, { type: 'ack', requestId: r4.id, outcome: 'received', by: S1 }, at('2026-12-09T22:01:00.000Z')).work;
+  assert.deepEqual(settledRequests({ 'W-1': w }), [], 'its conflict is still open');
+  w = observeHead(w, { sha: H2, via: 'github' }, at('2026-12-09T22:20:00.000Z'));
+  const [told] = settledRequests({ 'W-1': w }, l => l === S1 ? 'sbx: stream-1' : null);
+  assert.deepEqual([told.request, told.to, told.findings[0].status], [r4.id, S1, 'resolved']);
+  w = observeHealth(w, { head: H2, conflict: true }, at('2026-12-09T22:21:00.000Z'));
+  const f7 = w.findings.at(-1);
+  const declined = applyEvent(w, { type: 'ack', requestId: r4.id, outcome: 'declined', by: S1, note: 'superseded' }, at('2026-12-09T22:30:00.000Z')).work;
+  assert.equal(declined.findings.find(f => f.id === f7.id).status, 'open', 'the newer conflict stays with its own round');
+  const ran = { ...w, assignments: [...w.assignments, { id: 'R9', kind: 'fixes', owner: 'sbx: stream-1', status: 'started', at: '2026-12-09T22:02:00.000Z' }] };
+  assert.deepEqual(settledRequests({ 'W-1': ran }, l => l === S1 ? 'sbx: stream-1' : null), [], 'its own stream took a round after the ack');
 });

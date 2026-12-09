@@ -23,7 +23,7 @@ import { serverBehindNote, routeOf, openRounds } from '../core/notifier.mjs';
 import { autoDispatchPlan, busyStreams, workersDown, resumeTold, toldRequests as toldNow, dispatches, startedOn } from '../core/dispatch.mjs';
 import { scoutPlan } from '../core/scout.mjs';
 import { mergeCloses, mergeCommands, holdReleases, closedPrWithdrawals, closedPrAsks, staleRestartParks, productionChecks, needsBackport, watched, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
-import { TERMINAL, PRODUCTION, targetsProduction, trackOf, stranded, heldReviewed, waitsOnQuestion, observeHealth, skipNotes, REVIEW_CAP_FROM } from '../core/work.mjs';
+import { TERMINAL, PRODUCTION, targetsProduction, trackOf, stranded, heldReviewed, waitsOnQuestion, observeHealth, skipNotes, REVIEW_CAP_FROM, settledRequests } from '../core/work.mjs';
 import { readPrLines, readPrHealth, readPrs, readMain, readCompare, readGrowth, readOpenPrFiles, readTeamPrs, readOpenPrsInto } from '../sources/github.mjs';
 import { duplicateCommands, unbuiltProposals, repoOf } from '../core/duplicates.mjs';
 import { readTasks, readTopParents, readTaskFeedback, createTask, getTask, findTask, readTree, postTaskComment, taskComments, taskThread } from '../sources/teamwork.mjs';
@@ -260,6 +260,13 @@ const readyTick = () => autoReadyTick(store, gh, { standing: config.prReady?.ena
 const strandedSince = {};
 function healTick() {
   const t = Date.now();
+  // W-991: a supervisor holding a fixes request that a later round settled hears it before it briefs a worker.
+  const sups = config.routing?.supervisors || {};
+  for (const r of settledRequests(store.state.work, l => sups[l]?.worker || null)) {
+    const key = `${r.work}/${r.request}`;
+    if (Object.values(store.state.messages).some(m => m.about?.settledRequest === key)) continue;
+    apply([{ kind: 'message', payload: { to: r.to, work: r.work, about: { settledRequest: key }, text: `[software factory, automated, not Alex] ${key} needs no worker: ${r.findings.map(f => `${f.id} is ${f.status}${f.note ? ` (${f.note})` : ''}`).join('; ')}. Decline ${r.request} with that note; it settles only its own findings, so later ones stay with their own round. If your worker already started on it, stop it before it writes and tell it why.` } }], 'factory');
+  }
   for (const w of Object.values(store.state.work)) {
     // Only open PRs on a stream: a closed PR's record is the merge/close path's, a trusted review is Alex's to rerun.
     if (!stranded(w, new Date(t).toISOString()) || trackOf(w, skipped()) !== 'stream' || openPrs.get(w.links?.pr)?.state !== 'OPEN'
