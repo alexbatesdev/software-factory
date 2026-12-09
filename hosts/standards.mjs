@@ -25,3 +25,10 @@ export function standardsClaudeMd(dir = MIRROR) {
   return `# Team standards\n\nWritten by the software factory from Benny's documents; it is replaced at every sandbox restore, so don't edit it here. The Definition of Done is the bar for finishing any task: close with its exit report. Before asking your supervisor a question, check "What Would Benny Do?": if a passage settles it, act and name the passage.\n\n`
     + STANDARDS.map(name => readFileSync(join(dir, name), 'utf8').trim()).join('\n\n---\n\n') + '\n';
 }
+
+/** W-892: the factory lead hears about a failed scheduled skill sync once per script, error and day. Null when already told. */
+export function skillSyncNotice(messages, script, error, today, to) {
+  const line = String(error).split('\n').find(Boolean) || 'unknown error', key = `${script}/${today}/${line.slice(0, 120)}`;
+  if (Object.values(messages).some(m => m.about?.skillSync === key)) return null;
+  return { kind: 'message', payload: { to, about: { skillSync: key }, text: `[software factory, automated, not Alex] The hourly skill sync ${script} failed: ${line}. Seats keep running on the skills they have; file a factory record for the factory developer if it repeats.` } };
+}

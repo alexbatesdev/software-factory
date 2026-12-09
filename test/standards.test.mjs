@@ -23,3 +23,15 @@ test("a sandbox's own CLAUDE.md carries both documents in full, so every worker 
   assert.match(md, /gate one/); assert.match(md, /instinct one/);
   assert.match(md, /^# Team standards/);
 });
+
+test('a failed scheduled skill sync reaches the factory lead once per script, error and day (W-892)', async () => {
+  const { skillSyncNotice } = await import('../hosts/standards.mjs');
+  const err = 'ln: /Users/a/.codex/skills/ponytail-audit: Operation not permitted\nmore';
+  const first = skillSyncNotice({}, 'sync-codex-skills.sh', err, '2026-12-09', 'factory lead');
+  assert.equal(first.payload.to, 'factory lead');
+  assert.match(first.payload.text, /sync-codex-skills\.sh failed: ln: .*Operation not permitted\./);
+  const told = { 'M-1': { about: first.payload.about } };
+  assert.equal(skillSyncNotice(told, 'sync-codex-skills.sh', err, '2026-12-09', 'factory lead'), null, 'same error, same day: told already');
+  assert.ok(skillSyncNotice(told, 'sync-codex-skills.sh', err, '2026-12-10', 'factory lead'), 'next day it is told again');
+  assert.ok(skillSyncNotice(told, 'sync-peer-skills.sh', err, '2026-12-09', 'factory lead'), 'another script is its own notice');
+});

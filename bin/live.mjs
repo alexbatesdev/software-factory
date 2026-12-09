@@ -65,7 +65,7 @@ import { ROLES } from '../core/capabilities.mjs';
 import { gh as liveGh, reviewState, requestReview } from '../effects/github.mjs';
 import { rerequestPlan } from '../core/rerequest.mjs';
 import { escalationAsk, escalationPlan, openEscalationAsk, currentDev } from '../core/escalation.mjs';
-import { syncStandards } from '../hosts/standards.mjs';
+import { syncStandards, skillSyncNotice } from '../hosts/standards.mjs';
 import { agentOf, seatAgent } from '../fleet/factory.mjs';
 import { refreshAgents } from '../core/agents.mjs';
 
@@ -908,6 +908,19 @@ async function restartQueueTick() {
   });
 }
 
+// W-892 (Alex): skills sync on a schedule, not only at factory.mjs up. The server runs outside the sandbox, so links land;
+// a failure goes to the factory lead once per distinct error a day and never blocks a seat. Standards mirror every inbox tick.
+async function skillSyncTick() {
+  if (DRY) return;
+  for (const script of ['sync-peer-skills.sh', 'sync-codex-skills.sh']) {
+    // A script that warns on stderr and exits 0 (a link the OS refused) counts as failed too.
+    const problem = await run('bash', [join(homedir(), 'Code/.claude', script)], { timeout: 120000 }).then(r => r.stderr.trim() || null, e => e.stderr || e.message);
+    if (!problem) continue;
+    log(`skill sync ${script}: ${String(problem).split('\n').find(Boolean)}`);
+    const notice = skillSyncNotice(store.state.messages, script, problem, now().slice(0, 10), LEAD);
+    if (notice) apply([notice], 'factory');
+  }
+}
 const every = (ms, fn) => { let running = false; const run = async () => { if (running) return; running = true; const t0 = Date.now(); let err; try { await fn(); } catch (e) { err = e; log(e.message); } finally { running = false; runtime.tick(fn.name || 'tick', Date.now() - t0, err); if (Date.now() - t0 > 60000) log(`slow tick: ${fn.name || 'tick'} took ${Math.round((Date.now() - t0) / 1000)}s`); } }; run(); setInterval(run, ms); };
 setInterval(runtime.flush, 3600000);
 await fleetTick();
@@ -917,6 +930,7 @@ every(config.notify?.intervalMs ?? 15000, readyTick);
 every(config.notify?.intervalMs ?? 15000, questionHoldTick);
 every(config.poll.githubMs, githubTick);
 every(1800000, projectsTick);
+every(3600000, skillSyncTick);
 every(config.poll.githubMs, rerequestTick);
 every(config.poll.teamworkMs, teamworkTick);
 // W-685: the factory reads every open support record's whole Teamwork thread, so an intake never depends on what a seat can reach.
