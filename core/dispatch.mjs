@@ -4,7 +4,7 @@ import { AGENT_NAME, streamAgent, isCodex, reviewAgent, takesReview } from './ag
 // Pure: the server applies the plan through ordinary events and logs each one on its record.
 import { routeOf, currentRequest } from './notifier.mjs';
 import { prKey } from './units.mjs';
-import { BUILDING, REVIEWING, TERMINAL, LIVE_ASSIGNMENT, isFactoryWork, parked, trackOf, queueOrder, isHotfix, needsPrApproval, DEFAULT_REPO, enteredAt, sameWorkPartners } from './work.mjs';
+import { BUILDING, REVIEWING, TERMINAL, LIVE_ASSIGNMENT, isFactoryWork, parked, trackOf, queueOrder, scoredOrder, isHotfix, needsPrApproval, DEFAULT_REPO, enteredAt, sameWorkPartners } from './work.mjs';
 
 const live = w => (w.assignments || []).some(a => a.kind !== 'review' && LIVE_ASSIGNMENT.includes(a.status));
 const pendingDispatch = w => (w.requests || []).some(r => r.type === 'dispatch' && !r.ack);
@@ -128,7 +128,7 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
   for (const [to, why] of cfg.drain || []) runningOn.set(to, why);
   const out = [], byId = new Map(works.map(w => [w.id, w])), load = streamLoad(works, labels);
   const order = works.filter(w => (['ready', 'queued'].includes(w.phase) && !(w.phase === 'queued' && !unrequested(w))) || waitingRequest(w, told))
-    .sort(queueOrder);
+    .sort(cfg.score ? scoredOrder(works, cfg.score) : queueOrder);
   // W-628: one internal review per PR at a time, and none while another record's job on that PR is moving its head.
   const reviewing = new Map(), onPr = w => w.links?.pr && prKey(w.links.pr);
   for (const o of works) if (onPr(o) && !TERMINAL.includes(o.phase) && (o.assignments || []).some(a => a.kind === 'review' && ['started', 'blocked'].includes(a.status) && !parked(a))) reviewing.set(onPr(o), o.id);

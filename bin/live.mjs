@@ -123,6 +123,8 @@ let health = {}, recycling = {}, drain = new Map(), drainRead = false, restartFa
 const TUNED = join(dirname(DB), 'worker-tuning.json');
 const tuned = (() => { try { return JSON.parse(readFileSync(TUNED, 'utf8')); } catch { return {}; } })();
 const retune = new Map();
+// Teamwork due dates by task id, from the last poll: the priority score's deadline (Phase 5, toggle priorityScore).
+let taskDue = new Map();
 // A refusal that repeats every tick is logged once.
 const seen = new Set(), once = line => { if (!seen.has(line)) { seen.add(line); log(line); } };
 const quiet = {}, screens = {};
@@ -160,7 +162,7 @@ function autoDispatchTick() {
   // A stream whose worker isn't running takes no new work either (W-698); only a fresh fleet read says so.
   const hung = hungWorkers(failing, Date.now()).map(h => fleet?.units.find(u => u.id === h.unit)).filter(u => u?.supervisor).map(u => [u.supervisor.label, `${u.worker.label}'s sandbox isn't answering`]);
   const held = new Map([...(fleet ? workersDown(fleet.units, config.routing.supervisors) : []), ...hung, ...drain]);
-  const plan = autoDispatchPlan(views, { supervisors: config.routing.supervisors, ...skipped(), drain: held, prApproval: config.prApproval, reviewAgent: config.reviewAgent, ignoreRepos: config.ignoreRepos, running: tuned, toldRequests, now: now(), agentFallbackMs: config.autoDispatch?.agentFallbackMs }, { terminals });
+  const plan = autoDispatchPlan(views, { supervisors: config.routing.supervisors, ...skipped(), drain: held, prApproval: config.prApproval, reviewAgent: config.reviewAgent, ignoreRepos: config.ignoreRepos, running: tuned, toldRequests, now: now(), agentFallbackMs: config.autoDispatch?.agentFallbackMs, score: featureOn(store.state, config, 'priorityScore') ? { due: new Map(views.map(w => [w.id, taskDue.get(taskIdOf(w))]).filter(([, d]) => d)), nowMs: Date.parse(now()) } : null }, { terminals });
   heldRequests = new Set(plan.filter(p => !p.action && p.request).map(p => p.request));
   // One factory queue (W-505): a waiting round moves to the free stream; its owner follows when it was the old stream's.
   for (const p of plan.filter(p => p.action === 'route')) {
@@ -633,7 +635,11 @@ async function alexReviewTick() {
 
 const parents = new Map();
 async function teamworkTick() {
-  try { apply(sourceCommands(store.state, projectTasks(await readTasks(), process.env.TEAMWORK_SITE, config.support?.projects), 'teamwork', parseAcs), 'poller'); }
+  try {
+    const tasks = projectTasks(await readTasks(), process.env.TEAMWORK_SITE, config.support?.projects);
+    taskDue = new Map([...tasks.values()].filter(t => t.due).map(t => [t.ref, t.due]));
+    apply(sourceCommands(store.state, tasks, 'teamwork', parseAcs), 'poller');
+  }
   catch (e) { log(`teamwork: ${e.message}`); }
   // Each record's project, for the page's "waiting on you" breakdown.
   try {

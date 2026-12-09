@@ -88,6 +88,21 @@ export const isHotfix = w => !!w.hotfix || isHotfixBranch(w.links?.branch);
 // Support goes ahead of every non-support job, Alex-prioritised ones included (Alex, 11-30, W-680); within a rank, priority then oldest.
 const rank = w => isHotfix(w) ? 0 : w.support ? 1 : (w.findings || []).some(isBlocker) ? 2 : 2 + (w.priority ?? 3);
 export const queueOrder = (a, b) => Number(a.kind === 'scout') - Number(b.kind === 'scout') || rank(a) - rank(b) || (a.priority ?? 3) - (b.priority ?? 3) || Number(a.id.slice(2)) - Number(b.id.slice(2));
+// Phase 5 (toggle priorityScore): a score orders work inside the hotfix, support and rest tiers (W-680 keeps support ahead).
+// A blocking review outranks any priority, as today; each open record depending on this one adds 1 (up to 3);
+// a due date two weeks out or nearer multiplies the score up to 2x on the day it's due or later.
+export function priorityScore(w, { due, dependents = 0, nowMs }) {
+  const score = ((w.findings || []).some(isBlocker) ? 10 : 0) + 6 - (w.priority ?? 3) + Math.min(3, dependents);
+  const days = due && nowMs ? (Date.parse(due) - nowMs) / 86400000 : null;
+  return days === null || Number.isNaN(days) ? score : score * (1 + Math.min(1, Math.max(0, (14 - days) / 14)));
+}
+const tier = w => isHotfix(w) ? 0 : w.support ? 1 : 2;
+/** queueOrder with the score inside each tier. @param due Map(record id → Teamwork due date) */
+export function scoredOrder(works, { due = new Map(), nowMs }) {
+  const open = works.filter(o => !TERMINAL.includes(o.phase)), scores = new Map();
+  const score = w => scores.get(w.id) ?? scores.set(w.id, priorityScore(w, { due: due.get(w.id), dependents: open.filter(o => (o.deps || []).includes(w.id)).length, nowMs })).get(w.id);
+  return (a, b) => Number(a.kind === 'scout') - Number(b.kind === 'scout') || tier(a) - tier(b) || score(b) - score(a) || Number(a.id.slice(2)) - Number(b.id.slice(2));
+}
 // A dependency counts as finished once its work is through internal review.
 export const SATISFIES_DEPS = ['ready_for_human', 'awaiting_human_approval', 'awaiting_confirmation', 'done'];
 const UPDATABLE = ['title', 'objective', 'priority', 'deps', 'owner', 'stream', 'streamPin', 'parent', 'links', 'kind', 'checksApplicable', 'requiredChecks', 'repo', 'externalDeps', 'aliases', 'support', 'model', 'effort', 'alexAsked', 'designCheck'];

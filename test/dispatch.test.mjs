@@ -725,3 +725,17 @@ test("a worker holding a started job is never restarted for another record's ret
   works['W-918'].assignments[1].status = 'blocked';
   assert.equal(startedOn(works, ['sup: stream-1', 'sbx: stream-1']), null, 'a parked job has its handoff: the worker is free');
 });
+
+test('Phase 5 priority score: off or with no deadlines and no dependents it keeps today\'s order; a near due date and waiting records lift work inside its tier, never past support', async () => {
+  const { queueOrder, scoredOrder } = await import('../core/work.mjs');
+  const at = '2026-12-10T00:00:00.000Z', nowMs = Date.parse(at);
+  const blocker = { status: 'open', source: { type: 'changes_requested', at } };
+  const base = () => [w('W-1', { priority: 5 }), w('W-2', { priority: 1 }), w('W-3', { priority: 3, findings: [blocker] }), w('W-4', { support: true, priority: 5 }), w('W-5', { hotfix: true }), w('W-6', { priority: 3 })];
+  const ids = (xs, cmp) => [...xs].sort(cmp).map(x => x.id).join(' ');
+  assert.equal(ids(base(), scoredOrder(base(), { nowMs })), ids(base(), queueOrder), 'no deadline, no dependents: same order as today');
+  assert.equal(ids(base(), queueOrder), 'W-5 W-4 W-3 W-2 W-6 W-1');
+  assert.equal(ids(base(), scoredOrder(base(), { due: new Map([['W-6', '2026-12-01']]), nowMs })), 'W-5 W-4 W-3 W-6 W-2 W-1', 'overdue priority 3 doubles (3 -> 6) past priority 1 (5), still behind support and a blocking review');
+  assert.equal(ids(base(), scoredOrder(base(), { due: new Map([['W-6', '2026-12-31']]), nowMs })), ids(base(), queueOrder), 'due three weeks out: no lift');
+  const waited = [...base(), ...['W-7', 'W-8', 'W-9', 'W-10'].map(id => w(id, { phase: 'implementation', deps: ['W-1'] }))];
+  assert.equal(ids(base(), scoredOrder(waited, { nowMs })), 'W-5 W-4 W-3 W-2 W-1 W-6', 'four records waiting on W-1 lift it by 3 (1 -> 4), past priority 3');
+});

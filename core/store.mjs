@@ -28,7 +28,7 @@ export const emptyState = () => ({ work: {}, questions: {}, threads: {}, taskReq
 const SAME_WORK_BOTH_FROM = '2026-12-04T19:45:00.000Z';
 export const SAFETY_STOP = /\bsafety stop\b/i;
 // W-885: features Alex flips from the dashboard; the logged flip wins over config.json until flipped again.
-export const FEATURE_TOGGLES = ['prThreadQuestions', 'decisionRouting', 'escalation', 'rerequest', 'ciRerun', TWO_GATES];
+export const FEATURE_TOGGLES = ['prThreadQuestions', 'decisionRouting', 'escalation', 'rerequest', 'ciRerun', TWO_GATES, 'priorityScore'];
 export const featureOn = (state, cfg, name) => state.toggles?.[name]?.enabled ?? cfg?.[name]?.enabled === true;
 export const supportOf = (state, id, now = SAME_WORK_BOTH_FROM) => supportChain(state, id, new Set(), now).some(w => w.support);
 /** The record and those it was filed from, under or as the same work as, nearest first, stopping at a record marked not support: the one chain support follows. */
