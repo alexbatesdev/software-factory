@@ -14,3 +14,19 @@ export const reviewAgent = cfg => cfg?.reviewAgent || 'claude';
 
 /** Whether a stream, or its worker, may take an internal review. A label that is no stream's (a trusted reviewer, a host job worker) isn't refused here. */
 export const takesReview = (cfg, supervisors, label) => !streamOf(supervisors, label) || streamAgent(supervisors, label) === reviewAgent(cfg);
+
+/**
+ * Copy every agent choice from a fresh read of config.json onto the running config (W-891 item 2), so flipping a seat's
+ * agent applies at the next tick with no restart. Only agent fields of seats the running config already knows change.
+ * @returns labels whose agent changed
+ */
+export function refreshAgents(config, fresh) {
+  const changed = [], set = (o, k, v, label) => { if ((o[k] ?? null) !== (v ?? null)) { if (v == null) delete o[k]; else o[k] = v; changed.push(label); } };
+  for (const [label, s] of Object.entries(config.routing?.supervisors || {})) {
+    const f = fresh.routing?.supervisors?.[label];
+    if (f) { set(s, 'agent', f.agent, label); set(s, 'supervisorKind', f.supervisorKind, label); }
+  }
+  for (const s of config.factory?.seats || []) { const f = (fresh.factory?.seats || []).find(x => x.label === s.label); if (f) set(s, 'kind', f.kind, s.label); }
+  if (fresh.routing) set(config, 'reviewAgent', fresh.reviewAgent, 'reviewAgent');
+  return [...new Set(changed)];
+}

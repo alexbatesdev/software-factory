@@ -668,3 +668,17 @@ test('routing rules read a seat agent only through core/agents.mjs, never a hard
   for (const f of ['core/dispatch.mjs', 'core/api.mjs', 'fleet/factory.mjs', 'bin/bench.mjs', 'core/outcomes.mjs'])
     assert.doesNotMatch(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'), /\.agent\s*(===|!==|\|\|)\s*'(codex|claude)'/, f);
 });
+
+test("a seat's agent flipped in config.json reaches the running config without a restart; nothing else changes (W-891 item 2)", async () => {
+  const { refreshAgents, streamAgent, reviewAgent } = await import('../core/agents.mjs');
+  const running = { routing: { supervisors: { 'sup: a': { worker: 'sbx: a' }, 'sup: b': { worker: 'sbx: b', agent: 'codex' } } }, factory: { seats: [{ label: 'factory lead', kind: 'claude' }] } };
+  const fresh = { reviewAgent: 'codex', routing: { supervisors: { 'sup: a': { worker: 'sbx: RENAMED', agent: 'codex' }, 'sup: b': { worker: 'sbx: b' }, 'sup: new': { agent: 'codex' } } }, factory: { seats: [{ label: 'factory lead', kind: 'codex' }] } };
+  assert.deepEqual(refreshAgents(running, fresh).sort(), ['factory lead', 'reviewAgent', 'sup: a', 'sup: b']);
+  assert.equal(streamAgent(running.routing.supervisors, 'sbx: a'), 'codex');
+  assert.equal(streamAgent(running.routing.supervisors, 'sup: b'), 'claude');
+  assert.equal(running.factory.seats[0].kind, 'codex');
+  assert.equal(reviewAgent(running), 'codex');
+  assert.equal(running.routing.supervisors['sup: a'].worker, 'sbx: a', 'only agent fields change');
+  assert.equal(running.routing.supervisors['sup: new'], undefined, 'a new stream still needs a restart');
+  assert.deepEqual(refreshAgents(running, fresh), [], 'a second read changes nothing');
+});

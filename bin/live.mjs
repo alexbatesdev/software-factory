@@ -3,7 +3,7 @@
 // Run: FACTORY_MODE=live node --env-file="$HOME/Code/repos/teamwork mini mcp/.env" bin/live.mjs
 if (process.env.FACTORY_MODE !== 'live') { console.error('Refusing to run: set FACTORY_MODE=live.'); process.exit(2); }
 import { homedir } from 'node:os';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import { dirname, join } from 'node:path';
@@ -67,6 +67,7 @@ import { rerequestPlan } from '../core/rerequest.mjs';
 import { escalationAsk, escalationPlan, openEscalationAsk, currentDev } from '../core/escalation.mjs';
 import { syncStandards } from '../hosts/standards.mjs';
 import { agentOf, seatAgent } from '../fleet/factory.mjs';
+import { refreshAgents } from '../core/agents.mjs';
 
 // Dry run (FACTORY_DRY=1, FACTORY_DB=<a copy of data/factory.db>): reads are real, nothing is typed, marked or moved.
 const DRY = process.env.FACTORY_DRY === '1';
@@ -209,7 +210,19 @@ function autoDispatchTick() {
   else try { const { id } = store.append({ kind: 'create', payload: scout.create }, by('factory (scout)')); log(`scout ${id} for ${scout.to}`); } catch (e) { log(`scout refused: ${e.message}`); }
 }
 
+// W-891: a seat's agent flipped in config.json applies at the next tick, with no restart.
+let configMtime = 0;
+function refreshConfigAgents() {
+  try {
+    const at = statSync(join(ROOT, 'config.json')).mtimeMs;
+    if (at === configMtime) return;
+    configMtime = at;
+    for (const label of refreshAgents(config, JSON.parse(readFileSync(join(ROOT, 'config.json'), 'utf8')))) log(`config: ${label}'s agent changed; it applies from this tick`);
+  } catch (e) { once(`config re-read failed: ${e.message}`); }
+}
+
 async function inboxTick() {
+  refreshConfigAgents();
   ingestInbox();
   autoDispatchTick();
   const seats = [...supervisors, config.routing.questionsRouter, ...Object.keys(config.roles || {}), ...(config.factory?.seats || []).map(s => s.label)];
