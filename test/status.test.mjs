@@ -63,11 +63,11 @@ test('a PR unit with no lifecycle of its own shows where its lead task is, never
   assert.equal(own.label, 'Waiting for review / approval', 'a unit with its own lifecycle keeps its own label');
 });
 
-test('a stream pane parked at a dialog while the record has started work reaches Alex', () => {
+test('a stream pane parked at a dialog while the record has started work waits on the agent unblocker, never Alex (W-995)', () => {
   const s = statusOf(base({ phase: 'fixes', stream: 'sup: stream-conf-stack', assignments: [{ id: 'R3', kind: 'fixes', status: 'started' }], liveAssignments: [{ id: 'R3', kind: 'fixes', status: 'started' }], paneBlocked: 'sbx: stream-conf-stack' }));
-  assert.equal(s.needs.me, true);
-  assert.equal(s.waiting.who, 'you');
-  assert.match(s.waiting.text, /sbx: stream-conf-stack is waiting at a prompt/);
+  assert.equal(s.needs.me, false);
+  assert.equal(s.waiting.who, 'other');
+  assert.match(s.waiting.text, /agent unblocker: sbx: stream-conf-stack is waiting at a prompt/);
 });
 
 test('a record whose clean review is held only by an open question is labelled by that question, not "In review"', () => {

@@ -16,7 +16,7 @@ const UNCOVERED = ['unknown'];
 
 function needsOf(w, open) {
   // ready_for_human reaches Alex only when the board's own PR-ready attempt needs a person (derive.mjs waitingOn).
-  const me = open.some(reachesAlex) || w.phase === 'awaiting_alex_review' || !!w.paneBlocked || (w.phase === 'ready_for_human' && waitingOn(w, { questions: [] })?.who === 'you');
+  const me = open.some(reachesAlex) || w.phase === 'awaiting_alex_review' || (w.phase === 'ready_for_human' && waitingOn(w, { questions: [] })?.who === 'you');
   const stale = (w.staleReports || []).at(-1);
   // An open PR's feedback lane covers the task; closed work only resurfaces if its source changed.
   const closed = W.TERMINAL.includes(w.phase), covered = w.coverage?.state === 'open-pr';

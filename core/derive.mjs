@@ -68,8 +68,8 @@ export function waitingOn(w, { questions = [] } = {}) {
   if (open.length) return { who: 'triage', text: `Waiting on verification of ${open[0].id} — ${open[0].title}`, question: open[0], more: open.length - 1 };
   const lost = lostAnswer(w, questions);
   if (lost) return { who: 'you', text: `Waiting on you: pick a stream for ${w.id} so your answer to ${lost.id} reaches someone, or say it isn't stream work`, question: lost };
-  // A permission prompt in the stream's pane: only a person can answer it (server baseView sets paneBlocked).
-  if (w.paneBlocked) return { who: 'you', text: `Waiting on you: ${w.paneBlocked} is waiting at a prompt; answer it in that pane` };
+  // A prompt in the stream's pane is the agent unblocker's, alerted by the factory (W-995); Alex is not at the panes.
+  if (w.paneBlocked) return { who: 'other', text: `Waiting on the agent unblocker: ${w.paneBlocked} is waiting at a prompt` };
   const unackedAnswer = questions.find(q => q.status === 'answered' && q.answer?.ackAsked && !q.answer.ack && !q.answer.supersededBy);
   if (unackedAnswer) return { who: unackedAnswer.answer.sentTo, text: `Waiting on ${unackedAnswer.answer.sentTo}: your answer to ${unackedAnswer.id} was delivered but not acknowledged` };
   if (w.intakeHold) return { who: w.intakeHold.by, text: `Held out of triage by ${w.intakeHold.by}: ${w.intakeHold.reason}` };

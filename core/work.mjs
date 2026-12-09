@@ -672,7 +672,8 @@ export function applyEvent(work, e, ctx) {
       if (e.outcome === 'declined' && r.type === 'fixes' && ctx.now >= DECLINE_SETTLES_FROM) {
         // A red-CI finding settles only with its verdict (flake, red on main) or a fix, never by a decline (W-810: W-708 F71).
         const assessed = f => !(f.source?.type === 'ci' && ctx.now >= DECLINE_SPARES_CI_FROM);
-        const own = f => !r.findings || ctx.now < DECLINE_OWN_FINDINGS_FROM || r.findings.includes(f.id);
+        const later = w.requests.filter(x => x.type === 'fixes' && x.at > r.at);
+        const own = f => !r.findings || ctx.now < DECLINE_OWN_FINDINGS_FROM || r.findings.includes(f.id) || !later.some(x => x.findings?.includes(f.id));
         const open = w.findings.filter(f => f.status === 'open' && own(f)), ci = open.filter(f => !assessed(f));
         for (const f of open.filter(assessed)) Object.assign(f, { status: 'accepted', note: `Declined with ${r.id} by ${e.by}${e.note ? `: ${e.note}` : ''}`, at: ctx.now });
         if (ci.length) note(w, ctx, `${ci.map(f => f.id).join(', ')} (red CI) stay${ci.length > 1 ? '' : 's'} open: a decline doesn't assess CI. Settle with settle_finding: "flake: <test>", "red on main: <test>", or the fixing commit (W-810).`);
@@ -1287,11 +1288,11 @@ function openFixesRound(w, ctx) {
 // W-991: a fixes request names the findings open when it was raised, so a decline settles only those, and the factory
 // can tell its supervisor when a later round settled them all first.
 const fixesRequest = (w, ctx, by) => ({ id: nextId(w.requests, 'R'), type: 'fixes', at: ctx.now, by, delivery: 'pending', ack: null, head: w.head, findings: w.findings.filter(f => f.status === 'open').map(f => f.id) });
-const DECLINE_OWN_FINDINGS_FROM = '2026-12-09T21:30:00.000Z';
+const DECLINE_OWN_FINDINGS_FROM = '2026-12-10T12:00:00.000Z';
 /** W-991: fixes requests a supervisor took (received) whose findings all settled since, with no round of its own stream done after it took them. */
 export function settledRequests(works, workerOf = () => null) {
   return Object.values(works).flatMap(w => (w.requests || []).filter(r => r.type === 'fixes' && r.at >= DECLINE_OWN_FINDINGS_FROM && r.ack?.outcome === 'received' && r.findings?.length
-    && r.findings.every(id => (w.findings || []).find(f => f.id === id)?.status !== 'open')
+    && !sameSha(r.head, w.head) && r.findings.every(id => (w.findings || []).find(f => f.id === id)?.status !== 'open')
     && !(w.assignments || []).some(a => a.kind === 'fixes' && a.at >= r.ack.at && [r.ack.by, workerOf(r.ack.by)].includes(a.owner)))
     .map(r => ({ work: w.id, request: r.id, to: r.ack.by, findings: r.findings.map(id => w.findings.find(f => f.id === id)) })));
 }

@@ -37,11 +37,11 @@ const started = () => {
 };
 const unit = (sup = 'idle', worker = 'working') => ({ id: 'u1', supervisor: { label: S1, status: sup }, worker: { label: 'sbx: stream-1', status: worker } });
 
-test("a stream pane stuck at a prompt puts the record in front of Alex", () => {
+test("a stream pane stuck at a prompt shows on the card as the agent unblocker's, not in front of Alex (W-995)", () => {
   const s = started();
   const c = boardView(s.state, { supervisors: [S1], units: [unit('idle', 'blocked')] }).find(x => x.id === 'W-1');
-  assert.match(c.waiting.text, /sbx: stream-1 is waiting at a prompt/);
-  assert.equal(c.needs.me, true);
+  assert.match(c.waiting.text, /agent unblocker: sbx: stream-1 is waiting at a prompt/);
+  assert.equal(c.needs.me, false);
 });
 
 test('queued work on a free stream says when the board will wake its supervisor', () => {

@@ -1123,18 +1123,32 @@ test('a fixes request a later round settled tells its supervisor, and its declin
   const H1 = 'a71c77f6', H2 = '1759db7c', at = now => ctx({ now }), S1 = 'sup: stream-1';
   let w = run(updateWork(build(), { links: { pr: PR } }, ctx()), { type: 'transition', to: 'ready' }, { type: 'transition', to: 'queued' },
     { type: 'transition', to: 'implementation', owner: 'sbx: s' }, { type: 'implementation_done', head: H1 });
-  w = observeHealth(w, { head: H1, conflict: true }, at('2026-12-09T22:00:00.000Z'));
+  w = observeHealth(w, { head: H1, conflict: true }, at('2026-12-10T13:00:00.000Z'));
   const r4 = w.requests.at(-1);
   assert.deepEqual(r4.findings, [w.findings.at(-1).id]);
-  w = applyEvent(w, { type: 'ack', requestId: r4.id, outcome: 'received', by: S1 }, at('2026-12-09T22:01:00.000Z')).work;
+  w = applyEvent(w, { type: 'ack', requestId: r4.id, outcome: 'received', by: S1 }, at('2026-12-10T13:01:00.000Z')).work;
   assert.deepEqual(settledRequests({ 'W-1': w }), [], 'its conflict is still open');
-  w = observeHead(w, { sha: H2, via: 'github' }, at('2026-12-09T22:20:00.000Z'));
+  w = observeHead(w, { sha: H2, via: 'github' }, at('2026-12-10T13:20:00.000Z'));
   const [told] = settledRequests({ 'W-1': w }, l => l === S1 ? 'sbx: stream-1' : null);
   assert.deepEqual([told.request, told.to, told.findings[0].status], [r4.id, S1, 'resolved']);
-  w = observeHealth(w, { head: H2, conflict: true }, at('2026-12-09T22:21:00.000Z'));
+  w = observeHealth(w, { head: H2, conflict: true }, at('2026-12-10T13:21:00.000Z'));
   const f7 = w.findings.at(-1);
-  const declined = applyEvent(w, { type: 'ack', requestId: r4.id, outcome: 'declined', by: S1, note: 'superseded' }, at('2026-12-09T22:30:00.000Z')).work;
+  const declined = applyEvent(w, { type: 'ack', requestId: r4.id, outcome: 'declined', by: S1, note: 'superseded' }, at('2026-12-10T13:30:00.000Z')).work;
   assert.equal(declined.findings.find(f => f.id === f7.id).status, 'open', 'the newer conflict stays with its own round');
-  const ran = { ...w, assignments: [...w.assignments, { id: 'R9', kind: 'fixes', owner: 'sbx: stream-1', status: 'started', at: '2026-12-09T22:02:00.000Z' }] };
+  const ran = { ...w, assignments: [...w.assignments, { id: 'R9', kind: 'fixes', owner: 'sbx: stream-1', status: 'started', at: '2026-12-10T13:02:00.000Z' }] };
   assert.deepEqual(settledRequests({ 'W-1': ran }, l => l === S1 ? 'sbx: stream-1' : null), [], 'its own stream took a round after the ack');
+});
+
+test('a declined fixes request still settles a finding that joined it with no request of its own, and settling without a new head sends no notice (W-991)', () => {
+  const H1 = 'a71c77f6', at = now => ctx({ now }), S1 = 'sup: stream-1';
+  let w = run(updateWork(build(), { links: { pr: PR } }, ctx()), { type: 'transition', to: 'ready' }, { type: 'transition', to: 'queued' },
+    { type: 'transition', to: 'implementation', owner: 'sbx: s' }, { type: 'implementation_done', head: H1 });
+  w = observeHealth(w, { head: H1, conflict: true }, at('2026-12-10T13:00:00.000Z'));
+  const r = w.requests.at(-1);
+  w = { ...w, findings: [...w.findings, { id: 'F99', text: 'joined later', status: 'open', source: null }] };
+  w = applyEvent(w, { type: 'ack', requestId: r.id, outcome: 'received', by: S1 }, at('2026-12-10T13:01:00.000Z')).work;
+  const settled = { ...w, findings: w.findings.map(f => ({ ...f, status: f.id === r.findings[0] ? 'resolved' : f.status })) };
+  assert.deepEqual(settledRequests({ 'W-1': settled }), [], 'same head: the supervisor settled it itself');
+  const x = applyEvent(w, { type: 'ack', requestId: r.id, outcome: 'declined', by: S1, note: 'nothing to do' }, at('2026-12-10T13:05:00.000Z')).work;
+  assert.equal(x.findings.find(f => f.id === 'F99').status, 'accepted');
 });

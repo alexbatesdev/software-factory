@@ -50,3 +50,13 @@ test('the factory\'s 5-minute blocked notice skips a dialog the unblocker was al
   const eps = { 'block-1': { pane: 'p-7', status: 'active', notification: 'notified', at: T } };
   assert.equal(planBlockedWorkers({ ...base, alerted: alertedPanes(eps) }).due.length, 0);
 });
+
+test('approved, then blocked at the next prompt between two polls, is a second episode and a second alert', () => {
+  const newId = ids();
+  let eps = reconcile({}, [worker('blocked', { screen: 'aaa' }), unblocker()], opts(newId));
+  eps[nextAlert(eps, unblocker()).id].notification = 'notified';
+  eps = reconcile(eps, [worker('blocked', { screen: 'aaa' }), unblocker()], opts(newId));
+  assert.equal(nextAlert(eps, unblocker()), null, 'the same dialog');
+  eps = reconcile(eps, [worker('blocked', { screen: 'bbb' }), unblocker()], opts(newId));
+  assert.deepEqual([eps['block-1'].resolution, nextAlert(eps, unblocker()).id], ['a different dialog', 'block-2']);
+});

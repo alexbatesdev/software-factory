@@ -74,10 +74,11 @@ test('an approval wait with our own fixes queued says the fixes come first', () 
   assert.equal(v.text, 'Waiting on the stream: R1 fixes queued on #8245, then 1 QA + 1 dev approval');
 });
 
-test('a pane parked at a prompt outranks an answer still waiting for its ack', () => {
+test('a pane parked at a prompt outranks an answer still waiting for its ack, and waits on the unblocker, not Alex (W-995)', () => {
   const answered = { id: 'TB-9', status: 'answered', title: 'Pick', answer: { choice: 'a', sentTo: 'sup: stream-1', ackAsked: true } };
   const w = { phase: 'fixes', stream: 'sup: stream-1', assignments: [], paneBlocked: 'sbx: stream-1' };
-  assert.equal(waitingOn(w, { questions: [answered] }).who, 'you');
+  assert.equal(waitingOn(w, { questions: [answered] }).who, 'other');
+  assert.match(waitingOn(w, { questions: [answered] }).text, /agent unblocker: sbx: stream-1 is waiting at a prompt/);
   assert.match(waitingOn({ ...w, paneBlocked: null }, { questions: [answered] }).text, /TB-9.*not acknowledged/);
 });
 
