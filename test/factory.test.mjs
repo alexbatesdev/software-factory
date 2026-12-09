@@ -188,8 +188,8 @@ test('a seat switched to Codex while Claude still runs in its pane is reported, 
   const cfg = { routing: { supervisors: { 'sup: s1': { workspace: 'Stream 1', supervisorKind: 'codex' } } }, factory: { seats: [{ label: 'router', kind: 'codex', role: 'questions-router', workspace: 'Main', tab: 'A' }] } };
   const seats = seatsOf(cfg);
   assert.equal(seats.find(s => s.label === 'sup: s1').kind, 'codex', 'a supervisor seat takes its stream\'s supervisorKind');
-  const plan = planFactory(seats, [pane('router', 'Main', 'A', 'claude --agent questions-router'), pane('sup: s1', 'Stream 1', 'Orchestrator', 'codex')]);
-  assert.deepEqual(actionsOf(plan), { router: 'report-kind', 'sup: s1': 'none' }, 'a running Codex seat has no --agent to check');
+  const plan = planFactory(seats, [pane('router', 'Main', 'A', 'claude --agent questions-router'), pane('sup: s1', 'Stream 1', 'Orchestrator', 'codex -c x You are the "sup: s1" seat. Read /Users/a/Code/.claude/agents/stream-supervisor.md now')]);
+  assert.deepEqual(actionsOf(plan), { router: 'report-kind', 'sup: s1': 'none' }, 'a running Codex seat whose first prompt names its role file is in role');
   assert.match(plan[0].why, /claude.*codex/i);
   assert.equal(actionsOf(planStop(seats, [pane('router', 'Main', 'A', 'claude --agent questions-router')])).router, 'stop', 'down stops whichever agent runs there');
 });
@@ -352,4 +352,12 @@ test('an active handoff over ~4k tokens is named by the check, its history file 
   const now = Date.parse('2026-12-07T23:00:00Z'), f = (name, kb, daysAgo = 0) => ({ name, size: kb * 1024, mtimeMs: now - daysAgo * 86400000 });
   assert.deepEqual(oversizedHandoffs([f('stream-2-supervisor-handoff.md', 400), f('sup-stream-1-pending.md', 230), f('x-handoff.md', 3), f('y-handoff-history.md', 900), f('old-handoff.md', 500, 30), f('notes.md', 900)], now).map(x => x.name),
     ['stream-2-supervisor-handoff.md', 'sup-stream-1-pending.md']);
+});
+
+test("a fresh Codex seat whose first prompt doesn't name its role file is reported, like a Claude seat without --agent (W-891 item 5)", () => {
+  const cfg = { factory: { seats: [{ label: 'factory lead', kind: 'codex', role: 'factory-lead', workspace: 'Services', tab: 'Factory' }, { label: 'agent-unblocker', kind: 'codex', resume: 'abc', workspace: 'Main', tab: 'U' }] }, routing: { supervisors: {} } };
+  const lead = argv => actionsOf(planFactory(seatsOf(cfg), [pane('factory lead', 'Services', 'Factory', argv), pane('agent-unblocker', 'Main', 'U', 'codex resume abc')]));
+  assert.equal(lead('codex -c x You are the "factory lead" seat. Read /Users/a/Code/.claude/agents/factory-lead.md now')['factory lead'], 'none');
+  assert.equal(lead('codex -c x You are the "factory lead" seat. Read /Users/a/Code/.claude/agents/stream-supervisor.md now')['factory lead'], 'report-role');
+  assert.equal(lead('codex')['agent-unblocker'], 'none', 'a resumed Codex chat carries its own role');
 });

@@ -70,6 +70,8 @@ export function planFactory(seats, panes) {
     if (isAgent(seat) && !running(seat, p.argv) && agentIn(p.argv)) return { ...base, action: 'report-kind', why: `running ${agentIn(p.argv)}, the config says ${seat.kind}; it switches at the seat restart's next gap, or stop it (factory.mjs down) and run up` };
     if (!running(seat, p.argv)) return { ...base, action: { shell: 'run', sbx: 'reconnect' }[seat.kind] || 'start', why: 'pane is up, its process is not' };
     if (seat.kind === 'claude' && seat.role && !p.argv.includes(`--agent ${seat.role}`) && p.agentSetting !== seat.role) return { ...base, action: 'report-role', why: `running without --agent ${seat.role}; restart it fresh to load the role` };
+    // Codex has no --agent: a fresh Codex seat's first prompt names its role file (W-891 item 5); a resumed chat carries its own.
+    if (seat.kind === 'codex' && seat.role && !seat.resume && !p.argv.includes(`/agents/${seat.role}.md`)) return { ...base, action: 'report-role', why: `its first prompt doesn't name ${seat.role}.md; restart it fresh to load the role` };
     return { ...base, action: 'none', why: 'running' };
   });
 }
