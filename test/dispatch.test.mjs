@@ -739,3 +739,9 @@ test('Phase 5 priority score: off or with no deadlines and no dependents it keep
   const waited = [...base(), ...['W-7', 'W-8', 'W-9', 'W-10'].map(id => w(id, { phase: 'implementation', deps: ['W-1'] }))];
   assert.equal(ids(base(), scoredOrder(waited, { nowMs })), 'W-5 W-4 W-3 W-2 W-1 W-6', 'four records waiting on W-1 lift it by 3 (1 -> 4), past priority 3');
 });
+
+test('Phase 5 priority score: an overdue due date keeps the full 2x for 30 days past due, then gives no lift (Alex 12-09)', async () => {
+  const { priorityScore } = await import('../core/work.mjs');
+  const nowMs = Date.parse('2026-12-09T12:00:00.000Z'), w = { priority: 3, findings: [] }, at = d => priorityScore(w, { due: new Date(nowMs + d * 86400000).toISOString(), nowMs });
+  assert.deepEqual([at(-1), at(-30), at(-31), at(-130), priorityScore(w, { nowMs })], [6, 6, 3, 3, 3]);
+});

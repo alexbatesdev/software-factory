@@ -94,7 +94,8 @@ export const queueOrder = (a, b) => Number(a.kind === 'scout') - Number(b.kind =
 export function priorityScore(w, { due, dependents = 0, nowMs }) {
   const score = ((w.findings || []).some(isBlocker) ? 10 : 0) + 6 - (w.priority ?? 3) + Math.min(3, dependents);
   const days = due && nowMs ? (Date.parse(due) - nowMs) / 86400000 : null;
-  return days === null || Number.isNaN(days) ? score : score * (1 + Math.min(1, Math.max(0, (14 - days) / 14)));
+  // Alex 12-09: overdue keeps the full lift for 30 days past due, then none (a stale due date no longer counts).
+  return days === null || Number.isNaN(days) || days < -30 ? score : score * (1 + Math.min(1, Math.max(0, (14 - days) / 14)));
 }
 const tier = w => isHotfix(w) ? 0 : w.support ? 1 : 2;
 /** queueOrder with the score inside each tier. @param due Map(record id → Teamwork due date) */
