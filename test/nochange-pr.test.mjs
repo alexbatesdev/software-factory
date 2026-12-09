@@ -67,7 +67,7 @@ test('W-80 shape: a CI finding from an old head closes when the head moves, and 
  assert.ok(x.requests.some(r => r.type === 'fixes' && !r.ack && r.head === B), 'fixes with nothing pending would strand the record');
 });
 
-test('a CI finding accepted as "red on main" asks for a merge of main once main is green again, once per main commit (W-208 part 3)', () => {
+test('a CI finding accepted as "red on main" asks for a merge of main once main is green again, once per PR head (W-208 part 3, W-983)', () => {
  const later = { ...ctx, now: '2026-11-06T00:00:00Z' };
  const red = W.observeHealth(ready(), { head, conflict: false, failing: ['ci/circleci: test'] }, later);
  const x = ev(ev(red, { type: 'assign', assignmentId: 'R6', kind: 'fixes', status: 'started', owner: 'worker', evidence: 'probe' }, later),
@@ -79,6 +79,8 @@ test('a CI finding accepted as "red on main" asks for a merge of main once main 
  assert.equal(m.phase, 'fixes');
  assert.deepEqual([m.findings.at(-1).source.type, m.requests.at(-1).type], ['merge_main', 'fixes']);
  assert.equal(W.observeHealth(m, { ...still, mainGreen: 'main0001' }, later), m, 'once per green main commit');
+ const now = { ...ctx, now: '2026-12-10T00:00:00Z' }, m2 = W.observeHealth(x, { ...still, mainGreen: 'main0001' }, now);
+ assert.equal(W.observeHealth(m2, { ...still, mainGreen: 'main0002' }, now), m2, 'once per PR head, even when main moves on');
  assert.equal(W.observeHealth(x, { ...still, failing: [], mainGreen: 'main0001' }, later), x, 'green at the head: nothing to do');
 });
 

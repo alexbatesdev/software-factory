@@ -418,7 +418,7 @@ async function githubTick() {
     // W-883: the checks red at each own PR's head, for its card.
     prChecks = new Map([...health].map(([k, h]) => [`https://github.com/${owner}/${k.replace(':', '/pull/')}`, { head: h.head, failing: h.failing }]));
     const main = await readMain([...new Set([...own].map(k => k.split(':')[0]))], owner).catch(e => { once(`main CI read: ${e.message}`); return new Map(); });
-    const mainGreen = new Map([...main].map(([r, m]) => [r, m.green])), mainFailing = new Map([...main].map(([r, m]) => [r, m.failing])), mainPassing = new Map([...main].map(([r, m]) => [r, m.passing]));
+    const mainGreen = new Map([...main].map(([r, m]) => [r, m.head])), mainFailing = new Map([...main].map(([r, m]) => [r, m.failing])), mainPassing = new Map([...main].map(([r, m]) => [r, m.passing]));
     const ciCompare = await compareCi(health, mainFailing, prs, owner), ciTests = await readCiTests(health, prs, owner);
     await compareAudit(health, ciCompare);
     // Ancestry is read here and logged on the row, so a replay never asks GitHub; a failed read retries next tick.

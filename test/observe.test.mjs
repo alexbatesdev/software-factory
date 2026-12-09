@@ -264,8 +264,8 @@ test('a CI proposal waits in New PRs for Alex, like any new PR nobody asked for 
 test('the main read returns the green head and the names of the checks failing on main (W-459)', async () => {
   const { readMain } = await import('../sources/github.mjs');
   const reply = (state, nodes) => async () => ({ stdout: JSON.stringify({ data: { r0: { ref: { target: { oid: 'main0001', statusCheckRollup: { state, contexts: { nodes } } } } } } }) });
-  assert.deepEqual((await readMain(['app'], 'o', reply('SUCCESS', [{ name: 'rspec', conclusion: 'SUCCESS' }]))).get('app'), { green: 'main0001', failing: [], passing: ['rspec'] });
-  assert.deepEqual((await readMain(['app'], 'o', reply('FAILURE', [{ name: 'Audit Ruby', conclusion: 'FAILURE' }, { name: 'rspec', conclusion: null, status: 'IN_PROGRESS' }]))).get('app'), { green: null, failing: ['Audit Ruby'], passing: [] });
+  assert.deepEqual((await readMain(['app'], 'o', reply('SUCCESS', [{ name: 'rspec', conclusion: 'SUCCESS' }]))).get('app'), { head: 'main0001', green: 'main0001', failing: [], passing: ['rspec'] });
+  assert.deepEqual((await readMain(['app'], 'o', reply('FAILURE', [{ name: 'Audit Ruby', conclusion: 'FAILURE' }, { name: 'rspec', conclusion: null, status: 'IN_PROGRESS' }]))).get('app'), { head: 'main0001', green: null, failing: ['Audit Ruby'], passing: [] });
 });
 
 test("a PR's note on a check red on main names the open record already tracking it, rather than promising a new proposal (W-470: W-221, W-463)", async () => {
@@ -326,6 +326,19 @@ test('main counts as green for a PR only when every check failing on the PR pass
     { owner: OWNER, now: ctx.now, mainGreen: new Map([['app', main.green]]), mainPassing: new Map([['app', main.passing]]) })[0].payload;
   assert.equal(payload(['Audit Ruby']).mainGreen, null, 'Brakeman never ran on main: not cleared');
   assert.equal(payload(['rspec']).mainGreen, 'main0002');
+});
+
+test("a check fixed on main clears a PR that inherited it even while another of main's checks is red (W-983)", async () => {
+  const { healthCommands } = await import('../core/observe.mjs');
+  const { readMain } = await import('../sources/github.mjs');
+  const nodes = [{ name: 'Lint Ruby with Rubocop', conclusion: 'SUCCESS' }, { name: 'ci/circleci: feature', conclusion: 'FAILURE' }];
+  const reply = async () => ({ stdout: JSON.stringify({ data: { r0: { ref: { target: { oid: 'main0003', statusCheckRollup: { state: 'FAILURE', contexts: { nodes } } } } } } }) });
+  const main = (await readMain(['app'], 'o', reply)).get('app');
+  const pr = { ...createWork({ id: 'W-1', title: 'x', kind: 'build', links: { pr: PR(1), branch: 'a/1' } }, ctx), phase: 'awaiting_human_approval', head: 'aaaaaaa1' };
+  const payload = failing => healthCommands({ work: { 'W-1': pr } }, new Map([['app:1', { head: 'aaaaaaa1', base: 'main', conflict: false, failing, changesRequested: [], threads: [], comments: [] }]]),
+    { owner: OWNER, now: ctx.now, mainGreen: new Map([['app', main.head]]), mainPassing: new Map([['app', main.passing]]), mainFailing: new Map([['app', main.failing]]) })[0].payload;
+  assert.equal(payload(['Lint Ruby with Rubocop']).mainGreen, 'main0003', 'lint passed on main: merging main clears it');
+  assert.equal(payload(['Lint Ruby with Rubocop', 'ci/circleci: feature']).inherited?.join(), 'ci/circleci: feature', 'the check still red on main stays inherited');
 });
 
 test("a CircleCI check red on main by name stays the PR's when its failing tests differ from main's, or it died before its tests; the comparison is on the record (W-501: #8638)", async () => {

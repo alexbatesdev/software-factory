@@ -1106,6 +1106,7 @@ export const ownTasks = w => new Set([w.source?.key, ...(w.aliases || [])].map(k
 /** GitHub's merge and CI state at the record's head: one finding per problem per commit, so a red build is assessed once. */
 const CI_MESSAGES_FROM = '2026-12-07T21:00:00.000Z';
 const CI_RERUN_FROM = '2026-12-07T21:00:00.000Z';
+const MERGE_MAIN_PER_HEAD_FROM = '2026-12-09T19:30:00.000Z';
 const BODY_ACCEPT_KEEPS_FROM = '2026-12-03T18:30:00.000Z';
 export function observeHealth(work, { head, conflict, base, failing = [], inherited = [], trackedOn = {}, changesRequested = [], threads = [], comments = [], mainGreen = null, ciCompare = {}, prBodyTasks = null, prOwnTasks = [], ciTests = null, ciMessages = null }, ctx) {
   const atHead = !!head && sameSha(head, work.head);
@@ -1118,7 +1119,7 @@ export function observeHealth(work, { head, conflict, base, failing = [], inheri
   const reviews = changesRequested.filter(r => !told.has(r.id)), newThreads = threads.filter(t => !told.has(t.id)), newComments = comments.filter(c => !told.has(c.id));
   // W-208: CI still red at a head whose failure was judged "red on main", and main is green now: merging main reruns CI.
   const redOnMain = (work.findings || []).some(f => f.source?.type === 'ci' && sameSha(f.source.head, head) && f.status === 'accepted' && /red on main/i.test(f.note || ''));
-  const mergeMain = !!(mainGreen && failing.length && redOnMain && !(work.findings || []).some(f => f.source?.type === 'merge_main' && f.source.main === mainGreen));
+  const mergeMain = !!(mainGreen && failing.length && redOnMain && !(work.findings || []).some(f => f.source?.type === 'merge_main' && (f.source.main === mainGreen || (ctx.now >= MERGE_MAIN_PER_HEAD_FROM && sameSha(f.source.head, head)))));
   // W-445: a comments finding that holds only ids takes the comments' text when a read brings it.
   const byId = new Map(comments.filter(c => c.text).map(c => [c.id, c]));
   const unquoted = (work.findings || []).filter(f => f.status === 'open' && f.source?.type === 'comments' && !f.source.quoted && f.source.ids.some(id => byId.has(id)));
