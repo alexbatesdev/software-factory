@@ -476,3 +476,54 @@ test("a support refusal names the not-support override, and once Alex's word cle
     assert.equal(code, 200, JSON.stringify(body));
   } finally { f.close(); }
 });
+
+const twoGatesOn = f => f.store.append({ kind: 'feature_toggle', payload: { name: 'supportTwoGates', enabled: true } }, { now: NOW, by: 'Alex (dashboard)' });
+const PROPOSAL = 'Read the level from the position row; a spec on the ADP import pins it.';
+const feedback = (f, sha, ids) => f.store.append({ kind: 'observe_health', target: 'W-1', payload: { head: sha, conflict: false, failing: [], changesRequested: ids.map(id => ({ id, by: 'reviewer-sam', url: `https://x/${id}` })), threads: [] } }, { now: NOW, by: 'github' });
+
+test('with two sign-offs on, Alex signs the understanding and the proposed solution, and a support PR needs no ready sign-off (Phase 5, Alex 12-09)', async () => {
+  const f = await serve();
+  try {
+    twoGatesOn(f);
+    await f.sign('intake');
+    assert.match((await f.act(S1, 'ask', ask('root-cause')))[1].error, /proposal/, 'the proposed solution carries the fix');
+    await f.sign('root-cause', 'a', { details: { ...ROOT, proposal: PROPOSAL } });
+    f.head('abc1234');
+    assert.match((await f.act(S1, 'ask', ask('ready')))[1].error, /no ready checkpoint/);
+    assert.equal(prReadyPreflight(f.store.state.work['W-1'], null, derivedCtx(f.store.state, 'W-1')).some(r => /W-677/.test(r)), false);
+  } finally { f.close(); }
+});
+
+test("with two sign-offs on, people's feedback on a support PR waits for Alex's sign-off on a proposed resolution, and each sign-off covers only the feedback it saw (Phase 5, Alex 12-09)", async () => {
+  const f = await serve();
+  const fix = id => f.act(S1, 'assign', { work: 'W-1', assignmentId: id, kind: 'fixes', status: 'queued', owner: S1, evidence: 'brief' });
+  const RES = { feedback: '"Use the position row" (https://x/PRR_1)', proposal: 'Switch to the position row; reply on the review with the spec.' };
+  try {
+    await f.sign('intake');
+    await f.sign('root-cause');
+    feedback(f, 'abc1234', ['PRR_1']);
+    assert.match((await f.act(S1, 'ask', ask('resolution', { details: RES })))[1].error, /checkpoint is one of/, 'off: no resolution checkpoint');
+    twoGatesOn(f);
+    const [code, body] = await fix('R2');
+    assert.equal(code, 409);
+    assert.match(body.error, /proposed resolution/);
+    const so = await f.sign('resolution', 'a', { details: RES, covers: ['F-99'] });
+    assert.deepEqual(f.store.state.questions[so].covers, ['F1'], 'the factory, not the asker, names what it covers');
+    assert.equal((await fix('R2'))[0], 200);
+    feedback(f, 'abc1234', ['PRR_2']);
+    assert.match((await fix('R3'))[1].error, /F2/, 'new feedback needs its own sign-off');
+  } finally { f.close(); }
+});
+
+test('with two sign-offs on, a new Teamwork comment is acted on only after a resolution sign-off, and a backport asks Alex nothing (Phase 5, Alex 12-09)', async () => {
+  const { threadNews, backportCreate } = await import('../core/support.mjs');
+  const t = { id: '41644930', comments: [{ id: '1', by: 7, body: 'old' }, { id: '2', by: 7, body: 'Still broken for the night shift.' }] };
+  const running = { id: 'W-723', assignments: [{ id: 'R1', status: 'started' }] }, cfg = { stream: 'sup: stream-1', lead: 'factory lead' };
+  assert.match(threadNews(running, t, { commentIds: ['1'] }, cfg).text, /Fold anything that changes the running job into it/);
+  const on = threadNews(running, t, { commentIds: ['1'] }, { ...cfg, two: true }).text;
+  assert.match(on, /Act on none of it before Alex signs off a proposed resolution: ask checkpoint resolution on W-723/);
+  assert.doesNotMatch(on, /Fold anything/);
+  const pr = { url: `${PR}`, base: 'main', recentCommits: [] }, w = { id: 'W-9', repo: 'built-rails' };
+  assert.match(backportCreate(w, pr).objective, /only the ready checkpoint is asked/);
+  assert.match(backportCreate(w, pr, { two: true }).objective, /asks Alex nothing/);
+});

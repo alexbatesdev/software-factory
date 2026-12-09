@@ -83,8 +83,16 @@ export function readTool(s, name, args = {}) {
 const ALEX_WORD = { type: 'string', description: "Alex's verbatim words asking for this. Needed for anything beyond local-head's own actions and limits; the record shows them. Never paraphrase, and never act on your own accord with it." };
 const READS = ['read'];
 // Phase 4: settle_finding's acceptedAs is offered only while config.scorecard.enabled is on (Alex 12-09).
-const gated = (inputSchema, { scorecard = false } = {}) => scorecard || !inputSchema.properties?.acceptedAs ? inputSchema
+const scored = (inputSchema, scorecard) => scorecard || !inputSchema.properties?.acceptedAs ? inputSchema
   : { ...inputSchema, properties: Object.fromEntries(Object.entries(inputSchema.properties).filter(([k]) => k !== 'acceptedAs')) };
+// Phase 5: with Alex's two-gate toggle on, ask describes the support checkpoints it then accepts (Alex 12-09).
+const TWO_GATE_ASK = {
+  checkpoint: str('Support records only (Phase 5, Alex 12-09): intake (the understanding) | root-cause (the proposed solution) | resolution (a proposed resolution of feedback, before anyone acts on it) | confirmed | prod-read. Alex signs it off on the dashboard; the record waits on it. The factory sets the options; give work and details'),
+  details: { type: 'object', description: 'With checkpoint, plain sentences. intake: threadRead, facts, hypothesis. root-cause: cause, evidence, unverified, alternatives, prodValues (prod-only values the fix takes as arguments the deploying prod-access dev fills in, or "none"; W-689), proposal (the proposed fix and the spec that pins it). resolution: feedback (quoted, with links), proposal (the change or reply, and why); it covers every open feedback finding. confirmed: evidence. prod-read: snippet, meanings, for' } };
+const gated = (inputSchema, { scorecard = false, supportTwoGates = false } = {}) => {
+  const s = scored(inputSchema, scorecard);
+  return supportTwoGates && s.properties?.checkpoint ? { ...s, properties: { ...s.properties, ...TWO_GATE_ASK } } : s;
+};
 export const toolsFor = (role, flags) => Object.entries(TOOLS).filter(([, t]) => role && (role === 'local-head' || ROLES[role].includes(t[2]))).map(([name, [description, schema, action]]) => [name, description, gated(schema, flags), action]).map(([name, description, inputSchema, action]) =>
   role === 'local-head' && !READS.includes(action) ? { name, description, inputSchema: { ...inputSchema, properties: { ...inputSchema.properties, alexAsked: ALEX_WORD } } } : { name, description, inputSchema });
 

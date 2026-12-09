@@ -14,6 +14,22 @@ export const CHECKPOINTS = {
   'prod-read': { snippet: 'the exact read-only console snippet or SQL', meanings: 'what each possible result would mean for the diagnosis', for: 'who runs it: the prod-access developer on support this week' },
 };
 
+// Phase 5 (Alex 12-09): two routine sign-offs, understanding (intake) and proposed solution (root cause with the fix), and a
+// proposed resolution before acting on feedback. A dashboard toggle; off, the W-677 checkpoints above stand.
+export const TWO_GATES = 'supportTwoGates';
+export const twoGates = state => state?.toggles?.[TWO_GATES]?.enabled === true;
+export const TWO_GATE_CHECKPOINTS = (({ ready, ...rest }) => ({ ...rest,
+  'root-cause': { ...rest['root-cause'], proposal: 'the proposed fix: what changes and where, and the spec that will pin the failure' },
+  resolution: { feedback: 'the feedback, quoted, with its link (PR review, thread, comment or Teamwork comment)', proposal: 'the proposed resolution: the change, or the reply, and why' } }))(CHECKPOINTS);
+export const checkpointsOf = state => twoGates(state) ? TWO_GATE_CHECKPOINTS : CHECKPOINTS;
+/** People's feedback on the PR (not CI, conflicts or bot threads): what a resolution sign-off covers. */
+export const feedbackFindings = w => (w?.findings || []).filter(f => f.status === 'open' && (['changes_requested', 'comments'].includes(f.source?.type) || (f.source?.type === 'threads' && f.source.human)));
+/** Open feedback findings no signed resolution covers yet. */
+export const unresolvedFeedback = (state, id) => {
+  const covered = new Set(Object.values(state.questions || {}).filter(q => q.work === id && q.checkpoint === 'resolution' && q.status === 'answered' && q.answer?.choice === 'a').flatMap(q => q.covers || []));
+  return feedbackFindings(state.work?.[id]).map(f => f.id).filter(f => !covered.has(f));
+};
+
 /** The answer keys every checkpoint ask has; only "a" passes it. */
 export const checkpointOptions = cp => cp === 'prod-read'
   ? [{ key: 'a', text: "Sent to the prod-access developer; the result is in Alex's note" }, { key: 'b', text: "Don't send it" }]
@@ -25,9 +41,10 @@ export const HOTFIX_RULE = 'every support PR is a hotfix: branch off origin/prod
 /** W-797: why a support PR whose GitHub base isn't production can't go ready, or null. */
 export const hotfixBaseProblem = (pr, base) => base && !targetsProduction(base) ? `${pr} targets ${base}, but ${HOTFIX_RULE}. Re-cut it before its ready checkpoint.` : null;
 
-export function checkpointAsk(a, w, { base = null } = {}) {
+export function checkpointAsk(a, w, { base = null, set = CHECKPOINTS } = {}) {
   if (!a.checkpoint) return null;
-  const need = CHECKPOINTS[a.checkpoint] || fail(`checkpoint is one of ${Object.keys(CHECKPOINTS).join(', ')}.`);
+  if (a.checkpoint === 'ready' && set === TWO_GATE_CHECKPOINTS) fail('Alex signs off two things on support work, the understanding (intake) and the proposed solution (root-cause): a support PR has no ready checkpoint (Phase 5, Alex 12-09).');
+  const need = set[a.checkpoint] || fail(`checkpoint is one of ${Object.keys(set).join(', ')}.`);
   if (!w) fail('A checkpoint is asked on a support record: give work.');
   if (a.audience || a.threadId) fail('A checkpoint goes to Alex only: no audience or threadId, nothing is posted outside the factory.');
   // A seat may send a detail as a list or an object: it is kept readable, never "[object Object]" (W-681).
@@ -38,7 +55,7 @@ export function checkpointAsk(a, w, { base = null } = {}) {
   if (a.checkpoint === 'ready' && !w.head) fail('A ready checkpoint is asked on a PR head; this record has none yet.');
   if (a.checkpoint === 'ready' && hotfixRepo(w) && hotfixBaseProblem(w.links?.pr, base)) fail(hotfixBaseProblem(w.links?.pr, base));
   if (a.checkpoint === 'confirmed' && w.production?.on === false) fail(`${w.id} merged but isn't on production (${w.production.prs.filter(p => !p.on).map(p => `${p.url} into ${p.base}`).join(', ')}): the customer can't have the fix yet. Get it onto production first (W-800).`);
-  return { checkpoint: a.checkpoint, details: Object.fromEntries(Object.keys(need).map(k => [k, text(details[k]).slice(0, 4000)])), ...(a.checkpoint === 'ready' && { head: w.head }) };
+  return { checkpoint: a.checkpoint, details: Object.fromEntries(Object.keys(need).map(k => [k, text(details[k]).slice(0, 4000)])), ...(a.checkpoint === 'ready' && { head: w.head }), ...(a.checkpoint === 'resolution' && { covers: feedbackFindings(w).map(f => f.id) }) };
 }
 
 /** True once Alex signed off this checkpoint on the record (a ready one at that head); a withdrawn, superseded or sent-back one never counts. */
@@ -53,17 +70,17 @@ export const hotfixBranch = w => `hotfix/${w.id.toLowerCase()}`;
 export const hotfixStamp = (support, w) => support && hotfixRepo(w) && !isHotfixBranch(w.links?.branch) && !w.links?.pr ? [{ kind: 'update', target: w.id, payload: { links: { branch: hotfixBranch(w) } } }] : [];
 
 /** W-800: the record that carries a merged-off-production support fix to production. Pure. */
-export function backportCreate(w, pr) {
+export function backportCreate(w, pr, { two = false } = {}) {
   const n = String(pr.url).split('/pull/')[1];
   return { title: `Hotfix: backport ${w.id} (#${n}) to production`, kind: 'build', repo: w.repo || 'built-rails', parent: w.id, backportOf: w.id, backportPr: pr.url, phase: 'ready', priority: 1,
     links: { branch: `hotfix/${w.id.toLowerCase()}-backport` }, source: { type: 'agent', by: 'factory (production)' },
     objective: [`${w.id}'s fix ${pr.url} merged into ${pr.base}, so the customer does not have it: ${HOTFIX_RULE}.`,
       `Branch hotfix/${w.id.toLowerCase()}-backport off origin/production, cherry-pick the PR's own commits (${(pr.recentCommits || []).join(', ') || 'see the PR'}; skip merges from ${pr.base}), resolve conflicts against production's code, run the touched specs, and open the PR with base production and a "Hotfix:" title. No new main PR: production merges back into main.`,
-      `Intake and root cause are ${w.id}'s, already signed off; only the ready checkpoint is asked here, at this PR's head.`].join('\n') };
+      two ? `Intake and root cause are ${w.id}'s, already signed off: this backport asks Alex nothing.` : `Intake and root cause are ${w.id}'s, already signed off; only the ready checkpoint is asked here, at this PR's head.`].join('\n') };
 }
 
 /** The checkpoints Alex signs before this one, in his order: intake, root cause, then ready. */
-export const BEFORE = { 'root-cause': ['intake'], ready: ['intake', 'root-cause'] };
+export const BEFORE = { 'root-cause': ['intake'], ready: ['intake', 'root-cause'], resolution: ['intake', 'root-cause'] };
 
 /** W-685: the thread snapshot a supervisor hands its worker, and what the intake sign-off must cover. */
 export function threadSnapshot(w, t) {
@@ -81,12 +98,13 @@ export const unreadComments = (thread, threadRead) => (thread?.commentIds || [])
 // New comments since the factory's last read go to a seat that can judge them: the stream running a job on the record,
 // else the factory lead. Only a comment that settles the case reaches Alex, as one close-or-keep question.
 const clip = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n)}…` : t; };
-export function threadNews(w, t, prev, { stream = null, lead }) {
+export function threadNews(w, t, prev, { stream = null, lead, two = false }) {
   if (!prev?.commentIds) return null;
   const fresh = (t.comments || []).filter(c => !prev.commentIds.includes(c.id));
   if (!fresh.length) return null;
   const live = (w.assignments || []).some(a => ['started', 'blocked'].includes(a.status));
   const to = live && stream ? stream : lead;
   const settle = `If they settle the case (a cause outside Built's code, a fix needing no code such as an admin step, or someone saying it's resolved), file one ask on ${w.id} for Alex: "Close ${w.id} as resolved without code?", quoting the comment, options a) close it, b) keep working. Otherwise nothing to do.`;
-  return { to, key: `${w.id}/${fresh.at(-1).id}`, text: `[software factory, automated, not Alex] ${w.id} (support): ${fresh.length} new Teamwork comment(s) on task ${t.id} since the factory last read it: ${fresh.map(c => `${c.id} (user ${c.by}): "${clip(c.body, 300)}"`).join('; ')}. Full thread: data/support-threads/${w.id}.md. ${live ? 'Fold anything that changes the running job into it. ' : ''}${settle}` };
+  const act = two ? `Act on none of it before Alex signs off a proposed resolution: ask checkpoint resolution on ${w.id} (feedback: the comment quoted with its link; proposal: the change or reply, and why), and park any round it changes on that sign-off. ` : live ? 'Fold anything that changes the running job into it. ' : '';
+  return { to, key: `${w.id}/${fresh.at(-1).id}`, text: `[software factory, automated, not Alex] ${w.id} (support): ${fresh.length} new Teamwork comment(s) on task ${t.id} since the factory last read it: ${fresh.map(c => `${c.id} (user ${c.by}): "${clip(c.body, 300)}"`).join('; ')}. Full thread: data/support-threads/${w.id}.md. ${act}${settle}` };
 }

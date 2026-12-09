@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { boardView } from '../views/board.mjs';
 import { reachesAlex } from './derive.mjs';
 import { supportOf, prGateView, supportThreadOf, derivedCtx, FEATURE_TOGGLES, featureOn } from './store.mjs';
-import { HOTFIX_RULE, checkpointAsk, checkpointOptions, signedOff, BEFORE, unreadComments } from './support.mjs';
+import { HOTFIX_RULE, checkpointAsk, checkpointOptions, signedOff, BEFORE, unreadComments, twoGates, checkpointsOf, unresolvedFeedback } from './support.mjs';
 import { priorDecisions } from './decisions.mjs';
 import { decideTaskRequests, STUCK_MS } from './task-requests.mjs';
 import { decideAwsRequests } from './aws-access.mjs';
@@ -183,10 +183,14 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     // W-677: support work is diagnosed and signed off before anyone builds a fix, however the round is assigned.
     const unsigned = action === 'assign' && ['implementation', 'fixes'].includes(args.kind) && supportOf(s, args.work) ? ['intake', 'root-cause'].filter(cp => !signedOff(s, args.work, cp)) : [];
     if (unsigned.length) return [409, { error: `${args.work} is support work: a fix round starts only after Alex signs off its ${unsigned.join(' and ')} checkpoint${unsigned.length > 1 ? 's' : ''} (W-677). Assign a discovery round to diagnose it, then ask checkpoint ${unsigned[0]} with its details and park the round on that TB-n. ${NOT_SUPPORT}` }];
+    // Phase 5 (Alex 12-09): people's feedback on a support PR is acted on only after Alex signs off a proposed resolution.
+    const unresolved = action === 'assign' && args.kind === 'fixes' && twoGates(s) && supportOf(s, args.work) ? unresolvedFeedback(s, args.work) : [];
+    if (unresolved.length) return [409, { error: `${args.work} is support work: feedback ${unresolved.join(', ')} is acted on only after Alex signs off a proposed resolution (Phase 5, Alex 12-09). Have your worker propose one without changing code, then ask checkpoint resolution with feedback (quoted, with links) and proposal; it covers every open feedback finding. ${NOT_SUPPORT}` }];
     // W-677: a support checkpoint goes to Alex alone, with the details he signs off and options only the factory sets.
+    if (action === 'ask') delete args.covers;
     if (action === 'ask' && args.checkpoint) {
       if (!supportOf(s, args.work)) return [409, { error: `${args.work || 'A record'} is not a support record; checkpoints are for support work (W-677).` }];
-      try { args = { ...args, ...checkpointAsk(args, s.work[args.work], { base: observed().prs?.get?.(s.work[args.work]?.links?.pr)?.base || null }), options: checkpointOptions(args.checkpoint), recommend: null }; } catch (e) { return [400, { error: e.message }]; }
+      try { args = { ...args, ...checkpointAsk(args, s.work[args.work], { base: observed().prs?.get?.(s.work[args.work]?.links?.pr)?.base || null, set: checkpointsOf(s) }), options: checkpointOptions(args.checkpoint), recommend: null }; } catch (e) { return [400, { error: e.message }]; }
       const { thread: th, hasTask } = supportThreadOf(s, args.work);
       // A support record with no Teamwork task anywhere on its chain has no thread to read; one with a task waits for the snapshot.
       if (args.checkpoint === 'intake' && !th && hasTask) return [409, { error: `${args.work}'s Teamwork thread snapshot isn't fetched yet: the factory reads the whole thread for every support record within 10 minutes (W-685). File the intake after it appears.` }];
@@ -293,7 +297,7 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
         const until = url.searchParams.get('until') || now(), since = url.searchParams.get('since') || new Date(Date.parse(until) - 7 * 86400000).toISOString();
         return send(res, 200, { since, until, rows: scorecard(store.state, { since, until, codexSince: codexSinceOf(config) }), replayable: replayable(store.state) });
       }
-      if (req.method === 'GET' && url.pathname === '/api/tools') return send(res, 200, toolsFor(roleOf(config, seat), { scorecard: scorecardEnabled(config) }));
+      if (req.method === 'GET' && url.pathname === '/api/tools') return send(res, 200, toolsFor(roleOf(config, seat), { scorecard: scorecardEnabled(config), supportTwoGates: twoGates(store.state) }));
       if (req.method === 'GET' && url.pathname === '/api/whoami') return send(res, 200, { ip: req.socket.remoteAddress, headers: req.headers });
       if (req.method === 'GET' && url.pathname === '/api/inbox') return send(res, 200, { seat, messages: Object.values(store.state.messages).filter(m => m.to === seat && !m.ackedAt) });
       const tc = req.method === 'GET' && url.pathname.match(/^\/api\/threads\/(RT-\d+)\/comments$/);
@@ -390,7 +394,7 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
         if (req.headers['x-factory'] !== '1') return send(res, 403, { error: 'Missing x-factory header.' });
         if (readOnly) return send(res, 405, { error: 'This factory is read-only (shadow mode).' });
         const { action, args = {} } = await readBody(req);
-        if (READ_TOOLS.includes(action)) return toolsFor(roleOf(config, seat), { scorecard: scorecardEnabled(config) }).some(t => t.name === action) ? send(res, 200, readTool(store.state, action, args)) : send(res, 403, { error: `${seat} has no ${action} tool.` });
+        if (READ_TOOLS.includes(action)) return toolsFor(roleOf(config, seat), { scorecard: scorecardEnabled(config), supportTwoGates: twoGates(store.state) }).some(t => t.name === action) ? send(res, 200, readTool(store.state, action, args)) : send(res, 403, { error: `${seat} has no ${action} tool.` });
         return send(res, ...await act(seat, action, args));
       }
       return send(res, 404, { error: 'not found' });

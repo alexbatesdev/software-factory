@@ -33,7 +33,7 @@ import { rerunsDue, rerunVerdict } from '../core/reruns.mjs';
 import { compareCheck, compareWarnings, withStaleness } from '../core/ci-compare.mjs';
 import { runBrakeman, AUDIT_CHECK } from '../sources/audit.mjs';
 import { buildProjects, planBranches, planningMergeWaits, inferRoots, projectNote, projectRoots, resolveSpec, specFollowUps, specView, triageCreates, taskOf } from '../core/projects.mjs';
-import { threadSnapshot, threadNews, backportCreate, hotfixStamp } from '../core/support.mjs';
+import { threadSnapshot, threadNews, backportCreate, hotfixStamp, twoGates } from '../core/support.mjs';
 import { list as readFleet, herdrRaw } from '../fleet/herdr.mjs';
 import { seatsOf, planSeatRestarts, stopSeat, startSeat, seatUp, seatRenames } from '../fleet/factory.mjs';
 import { toolsFor } from '../mcp/server.mjs';
@@ -563,7 +563,7 @@ async function productionTick() {
     if (read.includes(null)) { once(`production check ${c.id}: GitHub compare unread`); continue; }
     apply([{ kind: 'event', target: c.id, payload: { type: 'production', prs: read } }], 'poller (production)');
     const off = prs.filter((p, i) => needsBackport(read[i]));
-    if (off.length && !c.backport) try { const { id } = store.append({ kind: 'create', payload: backportCreate(s.work[c.id], off[0]) }, by('factory (production)')); log(`backport ${id} for ${c.id}`); } catch (e) { once(`backport ${c.id}: ${e.message}`); }
+    if (off.length && !c.backport) try { const { id } = store.append({ kind: 'create', payload: backportCreate(s.work[c.id], off[0], { two: twoGates(s) }) }, by('factory (production)')); log(`backport ${id} for ${c.id}`); } catch (e) { once(`backport ${c.id}: ${e.message}`); }
     if (!read.every(p => p.on) && !Object.values(store.state.messages).some(m => m.about?.offProduction === c.id))
       apply([{ kind: 'message', payload: { to: 'local-head', work: c.id, about: { offProduction: c.id }, text: `[software factory] ${c.id} is support work whose PR merged into ${read.filter(p => !p.on).map(p => `${p.base} (${p.url})`).join(', ')}, not production: the customer does not have the fix, though it reads as merged. Tell Alex; ${off.length ? (c.backport ? 'it already has a backport record (W-800).' : 'the factory queued a production backport record for it (W-800).') : `it rides ${[...new Set(read.map(p => p.release).filter(Boolean))].join(', ')} into production, so no backport: it is live once that release merges (W-808).`}` } }], 'factory');
   }
@@ -945,7 +945,7 @@ async function supportThreadTick() {
       writeFileSync(path, snap.text);
       // Kept as the record's artifact too, so a worker reads it through the factory, never through a credential (W-686).
       const bytes = Buffer.from(snap.text), art = looksSecret(bytes) ? null : { sha256: storeBytes(ARTIFACTS, bytes), bytes: bytes.length };
-      const news = threadNews(w, thread, w.supportThread, { stream: routeOf(w, Object.keys(config.routing.supervisors || {})), lead: LEAD });
+      const news = threadNews(w, thread, w.supportThread, { stream: routeOf(w, Object.keys(config.routing.supervisors || {})), lead: LEAD, two: twoGates(store.state) });
       if (news && !Object.values(store.state.messages).some(m => m.about?.supportNews === news.key)) apply([{ kind: 'message', payload: { to: news.to, work: w.id, about: { supportNews: news.key }, text: news.text } }], 'factory');
       apply([{ kind: 'event', target: w.id, payload: { type: 'support_thread', path, commentIds: snap.commentIds, total: snap.total, hash: snap.hash } },
         ...(art ? [{ kind: 'artifact', payload: { key: `${w.id}@thread:${snap.hash}`, work: w.id, head: null, link: path, from: 'host', status: 'retained', found: path, ...art } }] : [])], 'teamwork');

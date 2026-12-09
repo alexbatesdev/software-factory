@@ -2,7 +2,7 @@ import { taskOf } from './projects.mjs';
 // The factory's decision log: every command is one append-only row, and state is the fold of the rows.
 // Observations a reducer reads (now, GitHub reads) are stored on the row, so a replay never consults live data.
 import { RESTART_KINDS, foldRestart } from './restart.mjs';
-import { signedOff } from './support.mjs';
+import { signedOff, TWO_GATES, twoGates } from './support.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import * as W from './work.mjs';
 import { parseAcs } from './derive.mjs';
@@ -28,7 +28,7 @@ export const emptyState = () => ({ work: {}, questions: {}, threads: {}, taskReq
 const SAME_WORK_BOTH_FROM = '2026-12-04T19:45:00.000Z';
 export const SAFETY_STOP = /\bsafety stop\b/i;
 // W-885: features Alex flips from the dashboard; the logged flip wins over config.json until flipped again.
-export const FEATURE_TOGGLES = ['prThreadQuestions', 'decisionRouting', 'escalation', 'rerequest', 'ciRerun'];
+export const FEATURE_TOGGLES = ['prThreadQuestions', 'decisionRouting', 'escalation', 'rerequest', 'ciRerun', TWO_GATES];
 export const featureOn = (state, cfg, name) => state.toggles?.[name]?.enabled ?? cfg?.[name]?.enabled === true;
 export const supportOf = (state, id, now = SAME_WORK_BOTH_FROM) => supportChain(state, id, new Set(), now).some(w => w.support);
 /** The record and those it was filed from, under or as the same work as, nearest first, stopping at a record marked not support: the one chain support follows. */
@@ -68,7 +68,7 @@ export function derivedCtx(state, id, { prState = () => null, owner, now } = {})
     openDeps: (rec(id)?.deps || []).filter(d => !W.SATISFIES_DEPS.includes(rec(d)?.phase)),
     samePr: samePrHolds(state, w),
     // W-677: a support PR goes ready only on Alex's sign-off at its current head.
-    supportReady: supportOf(state, id, now) ? ['intake', 'root-cause'].every(cp => signedOff(state, id, cp)) && signedOff(state, id, 'ready', { head: w?.head }) : null,
+    supportReady: supportOf(state, id, now) ? ['intake', 'root-cause'].every(cp => signedOff(state, id, cp)) && (twoGates(state) || signedOff(state, id, 'ready', { head: w?.head })) : null,
     depPhase: d => rec(d)?.phase,
     depWorkerDone: d => [...(rec(d)?.assignments || [])].reverse().find(a => a.kind !== 'review')?.status === 'done',
     parked: (w?.assignments || []).filter(W.parked).map(a => {
