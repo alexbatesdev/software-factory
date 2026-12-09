@@ -69,6 +69,7 @@ export function derivedCtx(state, id, { prState = () => null, owner, now } = {})
     samePr: samePrHolds(state, w),
     // W-677: a support PR goes ready only on Alex's sign-off at its current head.
     supportReady: supportOf(state, id, now) ? ['intake', 'root-cause'].every(cp => signedOff(state, id, cp)) && (twoGates(state) || signedOff(state, id, 'ready', { head: w?.head })) : null,
+    twoGates: twoGates(state),
     depPhase: d => rec(d)?.phase,
     depWorkerDone: d => [...(rec(d)?.assignments || [])].reverse().find(a => a.kind !== 'review')?.status === 'done',
     parked: (w?.assignments || []).filter(W.parked).map(a => {

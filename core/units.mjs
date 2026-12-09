@@ -180,12 +180,19 @@ export function closedPrWithdrawals(works, prs) {
       note: `its PR #${w.links.pr.split('/pull/')[1]} was closed on GitHub without merging, so it left the approval wait (W-571). If the work still matters, reopen the PR and the record.` } } }));
 }
 
+/** Phase 5: a merged support record closed as done but not yet confirmed complete in Teamwork. */
+export const watched = w => w.phase === 'done' && !!w.completion?.watch && !w.completion.confirmed;
+const STALE_MS = 7 * 86400000;
+/** Phase 5 (Alex 12-09): watched records merged over a week ago, for a human to verify. */
+export const staleWatched = (works, nowMs) => Object.values(works).filter(w => watched(w) && nowMs - Date.parse(w.completion.mergedAt) >= STALE_MS)
+  .map(w => ({ id: w.id, title: w.title, mergedAt: w.completion.mergedAt, prs: w.completion.prs.map(p => p.url) }));
+
 /** A PR read off production needs a backport unless an open release PR into production already holds it (W-808). */
 export const needsBackport = r => !r.on && !r.release;
 
 /** W-800: merged support records whose production state is unread, or read off production more than everyMs ago (a release may carry it). */
 export function productionChecks(works, isSupport, nowMs, everyMs = 3600000) {
-  return Object.values(works).filter(w => w.phase === 'awaiting_confirmation' && w.completion?.kind === 'merged' && isSupport(w.id) && hotfixRepo(w)
+  return Object.values(works).filter(w => (w.phase === 'awaiting_confirmation' || watched(w)) && w.completion?.kind === 'merged' && isSupport(w.id) && hotfixRepo(w)
     && (!w.production || (!w.production.on && nowMs - Date.parse(w.production.at) >= everyMs)))
     .map(w => {
       // Once its backport merged, that PR is what carries the fix to production.

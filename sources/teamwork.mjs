@@ -115,6 +115,6 @@ export async function taskComments(id) {
 export async function taskThread(id) {
   const c = await client(), { task } = await c.getTask(Number(id)), { comments, total } = await c.getTaskComments(Number(id), { limit: 250 });
   const files = [...(task?.attachments || []), ...comments.flatMap(x => x.attachments || [])].map(a => a?.name || a?.originalName || a?.fileName).filter(Boolean);
-  return { id: String(id), name: task?.name || '', description: stripHtml(task?.description || ''), total: total ?? comments.length, attachments: files,
+  return { id: String(id), name: task?.name || '', status: task?.status || null, description: stripHtml(task?.description || ''), total: total ?? comments.length, attachments: files,
     comments: comments.filter(x => !x.deleted).map(x => ({ id: String(x.id), by: x.postedByUserId ?? null, at: x.postedDateTime ?? '', body: stripHtml(x.body || '') })).reverse() };
 }

@@ -8,7 +8,7 @@ import { scorecard, scorecardEnabled, codexSinceOf } from './outcomes.mjs';
 import { refusal, isTrustedReviewSeat, ROLES, onAlexWord } from './capabilities.mjs';
 import { pathsIn } from './duplicates.mjs';
 import { sentryTracked } from './scout.mjs';
-import { prRefUrl, PR_REF } from './units.mjs';
+import { prRefUrl, PR_REF, staleWatched } from './units.mjs';
 import { queueView } from '../views/queue.mjs';
 import { commandsFor } from './actions.mjs';
 import { existsSync, readFileSync } from 'node:fs';
@@ -277,6 +277,7 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
         return send(res, 200, { mode: readOnly ? 'shadow (read-only)' : 'live', seq: s.seq, buckets: config.buckets, questions, checkpoints: readTool(s, 'checkpoints'), checkpointsName: config.checkpoints?.name || CHECKPOINTS_NAME, decisionsName: config.decisions?.name || DECISIONS_NAME, inbox,
           newPrs: Object.values(s.work).filter(w => awaitsPrApproval(prGateView(s, w), config.prApproval)).map(w => ({ id: w.id, title: w.title, objective: w.objective || null, from: w.proposedFrom || w.source?.by || w.source?.type || null, repo: w.repo || null, support: supportOf(s, w.id), proposal: w.proposal || null, duplicateHits: w.duplicateHits || null })),
           awsRequests: Object.values(s.awsRequests || {}).filter(r => ['requested', 'approved', 'failed'].includes(r.status)).map(r => ({ ...r, title: s.work[r.work]?.title || null, support: supportOf(s, r.work) })),
+          stale: staleWatched(s.work, Date.parse(now())),
           taskRequests: Object.values(s.taskRequests || {}).filter(t => ['requested', 'approved', 'failed'].includes(t.status)).map(t => ({ ...t, stuck: t.status === 'approved' && Date.parse(now()) - Date.parse(t.approvedAt) > STUCK_MS, waitsOnAlex: t.status === 'requested', support: supportOf(s, t.work) })),
           threads: Object.values(s.threads || {}).filter(t => !['resolved', 'dismissed'].includes(t.status)).map(t => ({ ...t, title: s.work[t.work]?.title || null, support: supportOf(s, t.work) })),
           drain: Object.fromEntries(o.drain || []), disk, supportPause: s.supportPause || null, restart: s.restartRequest ? { ...s.restartRequest, waiting: o.restartWaiting || [] } : null, toggles: Object.fromEntries(FEATURE_TOGGLES.map(n => [n, { enabled: featureOn(s, config, n), ...s.toggles?.[n] && { at: s.toggles[n].at, by: s.toggles[n].by } }])), escalationDev: s.escalationDev ? { ...s.escalationDev, current: currentDev(s.escalationDev, now()) } : null, megamap: !!config.megamap, cards: boardView(s, { supervisors: Object.keys(config.routing?.supervisors || {}), prApproval: config.prApproval, githubOwner: config.githubOwner, ...o })

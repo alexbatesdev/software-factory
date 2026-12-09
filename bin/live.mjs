@@ -22,7 +22,7 @@ import { loadNotifierCache, saveNotifierCache } from '../core/notifier-cache.mjs
 import { serverBehindNote, routeOf, openRounds } from '../core/notifier.mjs';
 import { autoDispatchPlan, busyStreams, workersDown, resumeTold, toldRequests as toldNow, dispatches } from '../core/dispatch.mjs';
 import { scoutPlan } from '../core/scout.mjs';
-import { mergeCloses, mergeCommands, holdReleases, closedPrWithdrawals, closedPrAsks, staleRestartParks, productionChecks, needsBackport, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
+import { mergeCloses, mergeCommands, holdReleases, closedPrWithdrawals, closedPrAsks, staleRestartParks, productionChecks, needsBackport, watched, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
 import { TERMINAL, PRODUCTION, targetsProduction, trackOf, stranded, heldReviewed, waitsOnQuestion, observeHealth, skipNotes, REVIEW_CAP_FROM } from '../core/work.mjs';
 import { readPrLines, readPrHealth, readPrs, readMain, readCompare, readGrowth, readOpenPrFiles, readTeamPrs, readOpenPrsInto } from '../sources/github.mjs';
 import { duplicateCommands, unbuiltProposals, repoOf } from '../core/duplicates.mjs';
@@ -937,9 +937,11 @@ every(config.poll.teamworkMs, teamworkTick);
 const THREADS = join(ROOT, 'data/support-threads');
 async function supportThreadTick() {
   mkdirSync(THREADS, { recursive: true });
-  for (const w of Object.values(store.state.work).filter(x => supportOf(store.state, x.id) && !['done', 'cancelled'].includes(x.phase) && taskOf(x))) {
+  for (const w of Object.values(store.state.work).filter(x => supportOf(store.state, x.id) && (!['done', 'cancelled'].includes(x.phase) || watched(x)) && taskOf(x))) {
     try {
       const thread = await taskThread(taskOf(w)), snap = threadSnapshot(w, thread);
+      // Phase 5 (Alex 12-09): a watched merged support record is confirmed once its Teamwork task is complete.
+      if (watched(w) && /^complete/i.test(thread.status || '')) { apply([{ kind: 'event', target: w.id, payload: { type: 'support_confirmed', via: 'teamwork', status: thread.status } }], 'teamwork'); continue; }
       if (snap.hash === w.supportThread?.hash) continue;
       const path = join(THREADS, `${w.id}.md`);
       writeFileSync(path, snap.text);

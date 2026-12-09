@@ -363,7 +363,9 @@ export function applyEvent(work, e, ctx) {
   let spawn;
   const terminal = TERMINAL.includes(w.phase);
   // A closed record may still clear a leftover job (W-383) or hand over its key (W-365).
-  if (terminal && !['note', 'ack', 'delivery', 'relate', 'cancel_assignment', 'reopen_support'].includes(e.type) && !(e.type === 'absorb' && w.phase === 'cancelled')) fail(`${w.id} is ${w.phase}.`);
+  // Phase 5: a merged support record done on merge is still watched: its production state, thread and confirmation land on it.
+  const watching = w.phase === 'done' && w.completion?.watch && !w.completion.confirmed && ['production', 'support_thread', 'support_confirmed'].includes(e.type);
+  if (terminal && !watching && !['note', 'ack', 'delivery', 'relate', 'cancel_assignment', 'reopen_support'].includes(e.type) && !(e.type === 'absorb' && w.phase === 'cancelled')) fail(`${w.id} is ${w.phase}.`);
 
   switch (e.type) {
     case 'waive_internal_review':
@@ -500,15 +502,23 @@ export function applyEvent(work, e, ctx) {
       if (was !== on) note(w, ctx, on ? `On production: ${e.prs.map(p => p.url).join(', ')}.` : `Merged, not on production: ${e.prs.filter(p => !p.on).map(p => `${p.url} merged into ${p.base}${rides(p)}`).join(', ')}. A support fix is live only on production (Alex, 12-04).`);
       break;
     }
+    case 'support_confirmed': {
+      if (!w.completion?.watch || w.completion.confirmed) fail(`${w.id} isn't a merged support record being watched.`);
+      w.completion = { ...w.completion, confirmed: { via: e.via, at: ctx.now, by: ctx.by } };
+      note(w, ctx, `Confirmed complete: its Teamwork task is ${e.status}. The factory stops watching it.`);
+      break;
+    }
     case 'merged': {
       // The poller saw the PR(s) this work is implemented in merge, verified on GitHub just now. Teamwork closure stays human.
       if (!e.prs?.length || e.prs.some(p => p.state !== 'MERGED')) fail('Closing as merged needs every PR verified merged just now.');
       const mergedAt = e.prs.map(p => p.mergedAt).filter(Boolean).sort().at(-1) || ctx.now;
       // A backport (W-800) is done on merge: the customer's confirmation lives on the record it carries to production.
       const confirms = (e.support ?? w.support) && !w.backportOf && mergedAt >= SUPPORT_CONFIRMS_FROM;
-      w.phase = confirms ? 'awaiting_confirmation' : 'done';
-      w.completion = { kind: 'merged', prs: e.prs.map(p => ({ url: p.url, mergedAt: p.mergedAt || null })), at: ctx.now, by: ctx.by };
-      note(w, ctx, `${confirms ? 'Merged' : 'Done'}: ${e.prs.map(p => `#${String(p.url).split('/pull/')[1]}`).join(', ')} merged. ${confirms ? "Open until the customer's case is confirmed fixed: ask checkpoint confirmed with who confirmed it and the link (W-677)." : 'Not closed in Teamwork.'}${e.outstanding?.length ? ` Alex merged past: ${e.outstanding.join('; ')}.` : ''}`);
+      // Phase 5 (Alex 12-09): with two sign-offs on, merged support is done and watched until its Teamwork task is complete.
+      const watch = confirms && ctx.twoGates, waits = confirms && !watch;
+      w.phase = waits ? 'awaiting_confirmation' : 'done';
+      w.completion = { kind: 'merged', prs: e.prs.map(p => ({ url: p.url, mergedAt: p.mergedAt || null })), at: ctx.now, by: ctx.by, ...(watch && { watch: true, mergedAt }) };
+      note(w, ctx, `${waits ? 'Merged' : 'Done'}: ${e.prs.map(p => `#${String(p.url).split('/pull/')[1]}`).join(', ')} merged. ${waits ? "Open until the customer's case is confirmed fixed: ask checkpoint confirmed with who confirmed it and the link (W-677)." : watch ? "The factory watches its Teamwork task and comments until the task is complete; a week unconfirmed puts it on Alex's stale list." : 'Not closed in Teamwork.'}${e.outstanding?.length ? ` Alex merged past: ${e.outstanding.join('; ')}.` : ''}`);
       if (e.outstanding?.length) w.waitingOn = null;
       if (ctx.now >= MERGE_CANCELS_JOBS_FROM) {
         const live = (w.assignments || []).filter(x => LIVE_ASSIGNMENT.includes(x.status));

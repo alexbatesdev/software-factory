@@ -527,3 +527,25 @@ test('with two sign-offs on, a new Teamwork comment is acted on only after a res
   assert.match(backportCreate(w, pr).objective, /only the ready checkpoint is asked/);
   assert.match(backportCreate(w, pr, { two: true }).objective, /asks Alex nothing/);
 });
+
+test("with two sign-offs on, a merged support fix is done at once, watched until its Teamwork task is complete, and listed for a human after a week unconfirmed (Phase 5, Alex 12-09)", async () => {
+  const { staleWatched, productionChecks } = await import('../core/units.mjs');
+  const { threadNews } = await import('../core/support.mjs');
+  const f = await serve();
+  try {
+    twoGatesOn(f);
+    f.store.append({ kind: 'event', target: 'W-1', payload: { type: 'merged', prs: [{ url: PR, state: 'MERGED', mergedAt: NOW }] } }, { now: NOW, by: 'poller (merged)' });
+    const w = () => f.store.state.work['W-1'];
+    assert.equal(w().phase, 'done');
+    assert.equal(productionChecks(f.store.state.work, () => true, Date.parse(NOW)).length, 1, 'its production state is still read, so a backport can follow');
+    const t = { id: '41', comments: [{ id: '1', by: 7, body: 'Still broken for the night shift.' }] };
+    assert.match(threadNews(w(), t, { commentIds: [] }, { stream: S1, lead: 'factory lead' }).text, /Reopen W-1\?/);
+    const day = 86400000, at = d => Date.parse(NOW) + d * day;
+    assert.deepEqual(staleWatched(f.store.state.work, at(6)), [], 'under a week: not stale yet');
+    assert.deepEqual(staleWatched(f.store.state.work, at(7)).map(x => x.id), ['W-1']);
+    f.store.append({ kind: 'event', target: 'W-1', payload: { type: 'support_confirmed', via: 'teamwork', status: 'completed' } }, { now: NOW, by: 'teamwork' });
+    assert.equal(w().completion.confirmed.via, 'teamwork');
+    assert.deepEqual(staleWatched(f.store.state.work, at(30)), [], 'confirmed: off the list');
+    assert.throws(() => f.store.append({ kind: 'event', target: 'W-1', payload: { type: 'support_confirmed', via: 'teamwork', status: 'completed' } }, { now: NOW, by: 'teamwork' }), /W-1 is done/, 'a second confirmation is refused');
+  } finally { f.close(); }
+});
