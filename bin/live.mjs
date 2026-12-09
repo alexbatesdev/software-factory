@@ -808,7 +808,10 @@ async function recycleTick() {
     if (!u?.worker || !['idle', 'done'].includes(u.worker.status) || plan.due.some(d => d.unit === u.id)) continue;
     retune.delete(to);
     const job = startedOn(store.state.work, [to, u.worker.label]);
-    if (job) { once(`retune ${u.worker.label} for ${p.id} skipped: ${job} is started there (W-987)`); continue; }
+    if (job) {
+      if (!Object.values(store.state.messages).some(m => m.about?.retuneSkipped === `${to}/${p.id}/${job}`)) apply([{ kind: 'message', payload: { to: LEAD, work: p.id, about: { retuneSkipped: `${to}/${p.id}/${job}` }, text: `[software factory] ${p.id} waits to restart ${u.worker.label} with model ${p.want.model || 'default'}, effort ${p.want.effort || 'default'}: ${job} is still started there while ${to} shows as free (W-987). Check ${job}: record what its worker reported, or park it.` } }], 'factory');
+      continue;
+    }
     if (DRY) { once(`dry run: would restart ${u.worker.label} with ${JSON.stringify(p.want)}`); continue; }
     const r = await host.restart(u.worker, p.want).catch(e => ({ ok: false, detail: e.message }));
     log(`retune ${u.worker.label} for ${p.id}: ${r.ok ? 'done' : 'FAILED'}: ${r.detail}`);
