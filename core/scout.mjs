@@ -30,10 +30,13 @@ export function sentryTracked(works, projects, text) {
   return out;
 }
 
+// W-909: Enterprise is the event tag built.customer_tier's alias (lib/observability_context.rb); built-rails-eu events carry no tier.
+const ENTERPRISE = { query: 'built.customer_tier:cedar' };
+
 /** The scout's brief, one template. */
-export function scoutBrief({ projects, maxProposals }, skip, recheck = [], scan) {
+export function scoutBrief({ projects, maxProposals, enterprise: { query } = ENTERPRISE }, skip, recheck = [], scan) {
   const scope = scan ? `Project ${scan.project} only. Search unresolved production issues with lastSeen >= ${scan.start} and lastSeen < ${scan.end} (UTC).` : `Search unresolved production issues seen in the last 14 days in ${projects.join(', ')}.`;
-  const priority = 'Enterprise Client Error. Read the classification evidence on W-908 from the W-909 supervised scout. Use the exact logger, exception type, tag key/value or title verified on an actual issue/event, citing its short ID. If the field is still unknown, inspect candidate issue metadata with the existing read access. A title search alone cannot establish absence.';
+  const priority = `Enterprise Client Error: any production error from an Enterprise tenant, JS or Ruby. Select it with the event tag (W-909, verified on BUILT-GJ5): \`is:unresolved environment:production ${query || ENTERPRISE.query}\`, on issues, or on errors with fields issue, count(), count_unique(user), min/max(timestamp). The tier value is an alias, not the word; free-text "enterprise" finds nothing. Some Ruby events carry built.company_id but no tier, so this can under-count.`;
   const pass = scan?.pass === 'other' ? 'Search other fixable errors. Exclude verified Enterprise Client Error matches already covered by the priority pass.' : `Check ${priority}${scan ? ' This pass covers that class only.' : ' Check this class across the configured projects before other fixable errors.'}`;
   return [
     `Sentry scout: find up to ${maxProposals} production errors worth a small, safe fix in built-rails. No code, no branch, no PR.`,
@@ -56,7 +59,7 @@ function nextScan(scouts, sc, now, occupied) {
   const finishedAt = w => w.completion?.at || w.updatedAt;
   const choices = [];
   for (const pass of ['enterprise', 'other']) for (const project of sc.projects) {
-    if (occupied.has(project)) continue;
+    if (occupied.has(project) || (pass === 'enterprise' && !(sc.enterprise?.projects ?? sc.projects).includes(project))) continue;
     const history = scouts.filter(w => w.source?.scan?.project === project && w.source.scan.pass === pass && w.assignments?.length)
       .sort((a, b) => finishedAt(b).localeCompare(finishedAt(a)) || Number(b.id.slice(2)) - Number(a.id.slice(2)));
     const last = history[0];

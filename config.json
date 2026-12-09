@@ -62,6 +62,7 @@
   "scout": {
     "_doc": "Spare sandbox capacity scans unresolved production issues by project, Enterprise Client Error first. Each complete pass advances its own hourly UTC watermark. retryHours spaces incomplete attempts on the same scope.",
     "projects": ["built", "built-rails-eu"],
+    "enterprise": { "_doc": "W-909: Enterprise events carry built.customer_tier=cedar; built-rails-eu events carry no tier, so its enterprise pass is skipped.", "query": "built.customer_tier:cedar", "projects": ["built"] },
     "maxProposals": 3,
     "retryHours": 6,
     "maxUntriaged": 5

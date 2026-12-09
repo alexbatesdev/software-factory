@@ -682,3 +682,21 @@ test("a seat's agent flipped in config.json reaches the running config without a
   assert.equal(running.routing.supervisors['sup: new'], undefined, 'a new stream still needs a restart');
   assert.deepEqual(refreshAgents(running, fresh), [], 'a second read changes nothing');
 });
+
+test('W-908: the Enterprise pass uses the verified tag and skips a project whose events carry no tier (W-909)', async () => {
+  const { scoutBrief } = await import('../core/scout.mjs');
+  const brief = scoutBrief({ projects: ['built', 'built-rails-eu'], maxProposals: 3, enterprise: { query: 'built.customer_tier:cedar', projects: ['built'] } }, [], [], { project: 'built', pass: 'enterprise', start: 'a', end: 'b' });
+  assert.match(brief, /is:unresolved environment:production built\.customer_tier:cedar/);
+  assert.doesNotMatch(brief, /If the field is still unknown/);
+});
+
+test('W-908: a project outside scout.enterprise.projects gets no Enterprise pass, only general errors (W-909: EU has no tier)', () => {
+  const cfg = { ...scfg, scout: { ...scfg.scout, enterprise: { query: 'built.customer_tier:cedar', projects: ['web'] } } };
+  const history = [], seen = [];
+  for (let i = 0; i < 3; i++) {
+    const run = scoutPlan(history, [], cfg, NOW).create, { scan } = run.source;
+    seen.push(`${scan.pass}/${scan.project}`);
+    history.push(scout('W-' + (i + 1), { source: run.source, completion: { at: NOW, kind: 'no-change', evidence: 'Coverage: complete\nnone' } }));
+  }
+  assert.deepEqual(seen, ['enterprise/web', 'other/web', 'other/app-eu']);
+});
