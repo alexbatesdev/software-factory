@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-test('host jobs and fresh reviews start Codex with their own permissions and no enabled MCP servers', t => {
+test('a host job starts the agent config names for sup: host (Claude by default, M-8448), and a fresh review starts read-only Codex, each with no enabled MCP servers', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'spamton-host-worker-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const echoArgs = 'console.log(JSON.stringify(process.argv.slice(2)))';
@@ -17,7 +17,13 @@ else ${echoArgs}`, { mode: 0o700 });
   const run = args => JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL('../bin/host-worker.mjs', import.meta.url)), ...args], {
     cwd: dir, env: { ...process.env, PATH: dir + ':' + process.env.PATH }, input: '', encoding: 'utf8',
   }));
-  const start = run(['start', 'job-1', 'pane-1', 'high']), review = run(['review']);
+  const claude = run(['start', 'job-1', 'pane-1', 'high']), review = run(['review']);
+  assert.deepEqual(claude, ['agent', 'start', 'job-1', '--kind', 'claude', '--pane', 'pane-1', '--', '--strict-mcp-config', '--effort', 'high']);
+  const { startArgs } = await import('../bin/host-worker.mjs');
+  const cwd = process.cwd(), path = process.env.PATH;
+  process.chdir(dir); process.env.PATH = dir + ':' + path;
+  t.after(() => { process.chdir(cwd); process.env.PATH = path; });
+  const start = startArgs('codex', 'job-1', 'pane-1', 'high');
   assert.deepEqual(start.slice(0, 7), ['agent', 'start', 'job-1', '--kind', 'codex', '--pane', 'pane-1']);
   assert.ok(start.includes('workspace-write') && start.includes('on-request') && start.includes('model_reasoning_effort="high"'));
   assert.ok(review.includes('exec') && review.includes('--ephemeral') && review.includes('read-only'));

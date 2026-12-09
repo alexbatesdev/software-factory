@@ -1,19 +1,28 @@
 // Run from the job's worktree so the worker and its reviewer see the same scoped settings.
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { restrictMcp, runReview } from './codex-review.mjs';
 import { TUNING } from '../core/work.mjs';
+import { streamAgent } from '../core/agents.mjs';
 
-const [mode, label, pane, effort] = process.argv.slice(2);
-if (!(mode === 'review' && !label) && !(mode === 'start' && label && pane && (!effort || TUNING.effort.includes(effort))))
-  throw new Error('Expected start <worker-label> <pane> [effort], or review with the prompt on stdin');
+/** The host job worker's launch: its agent is `routing.supervisors["sup: host"].agent` (default claude, Alex 12-09 M-8448), with no MCP servers and the record's effort. */
+export function startArgs(agent, label, pane, effort) {
+  const tail = agent === 'codex'
+    ? ['--no-daemon', ...restrictMcp([]), '-c', 'check_for_update_on_startup=false', ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), '--sandbox', 'workspace-write', '--ask-for-approval', 'on-request']
+    : ['--strict-mcp-config', ...(effort ? ['--effort', effort] : [])];
+  return ['agent', 'start', label, '--kind', agent, '--pane', pane, '--', ...tail];
+}
 
-if (mode === 'review') {
-  process.exitCode = runReview();
-} else {
-  const options = [...restrictMcp([]), '-c', 'check_for_update_on_startup=false'];
-  if (effort) options.push('-c', `model_reasoning_effort="${effort}"`);
-  const child = spawnSync('herdr', ['agent', 'start', label, '--kind', 'codex', '--pane', pane, '--',
-    '--no-daemon', ...options, '--sandbox', 'workspace-write', '--ask-for-approval', 'on-request'], { stdio: 'inherit' });
-  if (child.error) throw child.error;
-  process.exitCode = child.status ?? 1;
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [mode, label, pane, effort] = process.argv.slice(2);
+  if (!(mode === 'review' && !label) && !(mode === 'start' && label && pane && (!effort || TUNING.effort.includes(effort))))
+    throw new Error('Expected start <worker-label> <pane> [effort], or review with the prompt on stdin');
+  if (mode === 'review') process.exitCode = runReview();
+  else {
+    const config = JSON.parse(readFileSync(new URL('../config.json', import.meta.url), 'utf8'));
+    const child = spawnSync('herdr', startArgs(streamAgent(config.routing.supervisors, 'sup: host'), label, pane, effort), { stdio: 'inherit' });
+    if (child.error) throw child.error;
+    process.exitCode = child.status ?? 1;
+  }
 }
