@@ -54,7 +54,7 @@ import { readFile } from 'node:fs/promises';
 import { backup, backupPlan, verifyBackup } from './backup.mjs';
 import { createRuntimeLog } from '../core/runtime-log.mjs';
 import { captureManifests, manifestsDue } from '../core/manifest.mjs';
-import { outcomes, outcomesMarkdown, codexSinceOf } from '../core/outcomes.mjs';
+import { outcomes, outcomesMarkdown, codexSinceOf, scorecard, scorecardEnabled, scorecardMarkdown } from '../core/outcomes.mjs';
 import { usageDue, costOf, sumTokens } from '../core/usage.mjs';
 import { autoMergePlan, labelPlan, DO_NOT_MERGE } from '../core/automerge.mjs';
 import { readHostUsage } from '../hosts/usage.mjs';
@@ -1022,7 +1022,7 @@ every(3600000, async function outcomesTick() {
   const since = new Date(Date.parse(`${day}T00:00:00Z`) - 7 * 86400000).toISOString(), until = `${day}T00:00:00.000Z`;
   const cfg = { since, until, codexSince: codexSinceOf(config), supervisorUsage: await supervisorUsage(since, until) };
   const out = join(homedir(), 'Code/plans', `factory-outcomes-${day}.md`);
-  writeFileSync(out, outcomesMarkdown(outcomes(store.state, cfg), cfg));
+  writeFileSync(out, outcomesMarkdown(outcomes(store.state, cfg), cfg) + (scorecardEnabled(config) ? `\n${scorecardMarkdown(scorecard(store.state, cfg))}` : ''));
   apply([{ kind: 'message', payload: { to: 'local-head', about: { outcomesReport: day }, text: `[software factory, automated, not Alex] This week's outcomes by agent (Claude vs Codex, W-558): ${out}. Give Alex the headline numbers.` } }], 'factory (outcomes)');
 });
 // W-732: a pushed factory fix isn't live until the server restarts; say so instead of letting the record read done.

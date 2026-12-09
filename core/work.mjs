@@ -559,7 +559,8 @@ export function applyEvent(work, e, ctx) {
         openFixesRound(w, ctx);
         break;
       }
-      Object.assign(f, { status: e.status, note: e.note || null, at: ctx.now }); delete f.heldOn;
+      Object.assign(f, { status: e.status, note: e.note || null, at: ctx.now }); delete f.heldOn; delete f.verdict;
+      if (e.verdict) f.verdict = e.verdict;
       if (e.rerun && e.status === 'accepted' && (ctx.now || '') >= CI_RERUN_FROM) f.rerun = { id: e.rerun, head: f.source?.head || w.head, at: ctx.now };
       note(w, ctx, `Finding ${f.id} ${e.status}${e.note ? `: ${e.note}` : ''}${f.rerun?.at === ctx.now ? `; the factory follows CircleCI rerun ${e.rerun}` : ''}.`);
       break;

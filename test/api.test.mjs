@@ -714,3 +714,29 @@ test('W-883: a flake verdict on a CI finding with CircleCI failure messages must
     assert.equal((await settle(`flake: ${T}. CircleCI said "Mysql2::Error: You have an error", a timeout on retry`))[0], 200);
   } finally { f.close(); }
 });
+
+test('Phase 4: an accepted finding can say why it stands (not-a-bug or wont-fix); a verdict on anything else is refused', async () => {
+  const f = await serveWith({});
+  try {
+    f.store.appendAll([{ kind: 'create', payload: { title: 'Calendar fix', links: { pr: PRURL } } }, { kind: 'update', target: 'W-1', payload: { owner: S1, stream: S1 } }], { now: 'n', by: 'test' });
+    f.store.state.work['W-1'].findings = ['F1', 'F2'].map(id => ({ id, text: 'x', status: 'open', note: null, reviewHead: 'a'.repeat(40) }));
+    const settle = (findingId, status, verdict) => f.act(S1, 'settle_finding', { work: 'W-1', findingId, status, note: 'why', verdict });
+    assert.equal((await settle('F1', 'resolved', 'not-a-bug'))[0], 400);
+    assert.equal((await settle('F1', 'accepted', 'meh'))[0], 400);
+    assert.equal((await settle('F1', 'accepted', 'not-a-bug'))[0], 200);
+    assert.equal(f.store.state.work['W-1'].findings[0].verdict, 'not-a-bug');
+    assert.equal((await settle('F1', 'resolved'))[0], 200);
+    assert.equal(f.store.state.work['W-1'].findings[0].verdict, undefined, 'settling again drops the old verdict');
+  } finally { f.close(); }
+});
+
+test('Phase 4: /api/scorecard answers only while config.scorecard.enabled is on (Alex 12-09: off until Phases 2 and 3 are tested)', async () => {
+  for (const [enabled, want] of [[false, 404], [true, 200]]) {
+    const f = await serveWith({ config: { ...config, scorecard: { enabled } } });
+    try {
+      const r = await fetch(`${f.base}/api/scorecard?since=2026-10-01T00:00:00Z`);
+      assert.equal(r.status, want);
+      if (enabled) assert.deepEqual(Object.keys(await r.json()), ['since', 'until', 'rows']);
+    } finally { f.close(); }
+  }
+});

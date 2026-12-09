@@ -5,6 +5,8 @@
 //        → each eval case reviewed headless in its stream's sandbox, in a scratch worktree at the case's head; results and
 //          score.md in data/bench/runs-<date>/. Re-running skips finished runs. Writes nothing to the board or GitHub.
 //        --judge: judge the runs when they finish
+//   node bin/bench.mjs replay W-n[,W-m] → data/bench/replay-<time>.json: each reviewed head of those records as an eval case for
+//        `run --corpus`, to re-review it on another agent (Phase 4; refused while config.scorecard.enabled is off)
 //   node bin/bench.mjs judge [runs dir] → each run graded by a Claude and a Codex judge: results.md. Calls they split are settled by
 //        location (Alex 11-17) and listed in check.md; --no-settle leaves them for a person. A person's answers in check.md win.
 import { streamAgent } from '../core/agents.mjs';
@@ -15,7 +17,7 @@ import { spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openStore } from '../core/store.mjs';
-import { benchPlan, corpusCandidates, qualityReport, reviewPrompt, scoreSheet, selectCorpus } from '../core/bench.mjs';
+import { benchPlan, corpusCandidates, qualityReport, replayCorpus, reviewPrompt, scoreSheet, selectCorpus } from '../core/bench.mjs';
 import { streamBusy } from '../core/recycle.mjs';
 import { sandboxOf } from '../hosts/sbx.mjs';
 import { checkSheet, combine, judgePrompt, keyRefs, parseAnswers, parseHunks, parseJudge, resultsReport } from '../core/judge.mjs';
@@ -37,6 +39,20 @@ if (process.argv[2] === 'corpus') {
   const out = join(ROOT, 'data/bench', `corpus-${new Date().toISOString().slice(0, 10)}.json`);
   writeFileSync(out, `${JSON.stringify({ builtAt: new Date().toISOString(), fromSeq: store.state.seq, cases }, null, 2)}\n`);
   console.log(`${out}: ${cases.length} cases (${cases.filter(c => c.split === 'eval').length} eval, ${cases.filter(c => c.split === 'tune').length} tune)`);
+}
+
+// Phase 4: replay records' reviews. Writes a corpus only; `run --corpus <file>` spends, with its own --agents/--repeats/--limit.
+if (process.argv[2] === 'replay') {
+  if (!JSON.parse(readFileSync(join(ROOT, 'config.json'), 'utf8')).scorecard?.enabled) throw new Error('Replays are off: config.scorecard.enabled is false (Alex 12-09: on after Phase 2 ends and Phases 2 and 3 are tested).');
+  const ids = String(process.argv[3] || '').split(',').filter(x => /^W-\d+$/.test(x));
+  if (!ids.length) throw new Error('Expected: replay W-n[,W-m...]');
+  const { cases, skipped } = replayCorpus(openStore(process.env.FACTORY_DB || join(ROOT, 'data/factory.db')).state, ids);
+  for (const c of cases) c.base = await baseOf(c.repo, c.pr).catch(e => { console.error(`${c.id}: base unread (${e.message.split('\n')[0]})`); return null; });
+  mkdirSync(join(ROOT, 'data/bench'), { recursive: true });
+  const out = join(ROOT, 'data/bench', `replay-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+  writeFileSync(out, `${JSON.stringify({ builtAt: new Date().toISOString(), replayOf: ids, cases }, null, 2)}\n`);
+  for (const s of skipped) console.error(`${s.work}: skipped, ${s.why}`);
+  console.log(`${out}: ${cases.length} cases (${cases.filter(c => c.base).length} with a pinned base). Run: node bin/bench.mjs run --corpus ${out} --agents <agent> --repeats 1`);
 }
 
 if (process.argv[2] === 'report') console.log(JSON.stringify(qualityReport(openStore(process.env.FACTORY_DB || join(ROOT, 'data/factory.db')).state, process.argv[3] || new Date(Date.now() - 7 * 864e5).toISOString()), null, 2));

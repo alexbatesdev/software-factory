@@ -234,6 +234,10 @@
     "enabled": false,
     "_doc": "DQ-332 a (Alex 12-07, W-883): a flake verdict on a PR still red at its head must name one CircleCI rerun (settle_finding rerun / done noChange.rerun: the pipeline id from circleci trigger_run); the factory follows it, green confirms, red reopens the finding. Off until supervisors have trigger_run (Alex's role-file script) and one real run confirms the id and check names."
   },
+  "scorecard": {
+    "enabled": false,
+    "_doc": "Phase 4 (recalibration 2026-12-07): the scorecard (/api/scorecard, and a section in the Monday outcomes report) and `bench.mjs replay`. Built 12-09; off until Phase 2 has ended and Phases 2 and 3 are tested (Alex 12-09)."
+  },
   "taskCases": {
     "enabled": false,
     "_doc": "Phase 3 (recalibration 2026-12-07): serve each record as a replayable case (/api/case/W-n) and dev logs (/api/devlog/W-n, /api/devlog/project/<slug>). Off until #9185 (W-708) and its follow-up plans are done (Alex 12-07)."

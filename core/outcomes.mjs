@@ -2,6 +2,8 @@
 // already records. Pure: the server or bin/outcomes.mjs supplies the state and writes the report.
 import { isCodex } from './agents.mjs';
 import { sumTokens } from './usage.mjs';
+import { escapes } from './work.mjs';
+import { escapeVerdict } from './bench.mjs';
 
 const FEEDBACK = ['threads', 'changes_requested', 'comments'];
 const streamOf = owner => String(owner || '').replace(/^(sbx|sup): /, '');
@@ -55,6 +57,45 @@ export function outcomes(state, { since, until, codexSince = {} }) {
     prs: [...prs.values()].map(({ rounds, ...p }) => ({ ...p, reviewRoundsToClean: mean(rounds) })).sort((a, b) => a.agent.localeCompare(b.agent)),
   };
 }
+
+/**
+ * Phase 4 scorecard (recalibration 12-07), behind config.scorecard.enabled: per building agent and for the whole factory,
+ * over records whose first implementation started in the window.
+ * ponytail: false positives count against the PR's builder row, not the reviewer; reviews don't record their agent yet.
+ */
+export function scorecard(state, { since, until, codexSince = {} }) {
+  const rows = new Map(), row = k => rows.get(k) || rows.set(k, { agent: k, records: 0, hours: [], fixRounds: 0, cost: 0, priced: 0,
+    escapes: { confirmed: 0, dismissed: 0, open: 0 }, findings: 0, falsePositives: 0, acceptedUnmarked: 0 }).get(k);
+  for (const w of Object.values(state.work)) {
+    const as = w.assignments || [], impl = as.find(a => a.kind === 'implementation');
+    const start = impl && ((impl.history || []).find(h => h.status === 'queued')?.at || impl.at);
+    if (!start || start < since || start >= until) continue;
+    const ready = (w.reviews || []).filter(r => !r.forAlex && r.result === 'clean' && r.at >= start).map(r => r.at).sort()[0];
+    const internal = (w.findings || []).filter(f => !f.source?.type || f.source.type === 'internal review');
+    const verdicts = escapes(w).map(e => escapeVerdict(w.findings.find(f => f.id === e.finding)));
+    for (const r of [row(agentOf(state, w, impl, start, codexSince)), row('factory')]) {
+      r.records++;
+      if (ready) r.hours.push((Date.parse(ready) - Date.parse(start)) / 3600000);
+      r.fixRounds += as.filter(a => a.kind === 'fixes').length;
+      for (const a of as) { const c = state.manifests?.[`usage:${w.id}/${a.id}`]?.cost; if (c != null) { r.cost += c; r.priced++; } }
+      for (const v of verdicts) r.escapes[v]++;
+      r.findings += internal.length;
+      r.falsePositives += internal.filter(f => f.verdict === 'not-a-bug').length;
+      r.acceptedUnmarked += internal.filter(f => f.status === 'accepted' && !f.verdict).length;
+    }
+  }
+  return [...rows.values()].map(({ hours, ...r }) => ({ ...r, medianHoursToReady: hours.length ? median(hours.map(h => h * 10)) / 10 : null, readyCount: hours.length,
+    fixRoundsPerRecord: mean([r.fixRounds / r.records]), cost: Math.round(r.cost * 100) / 100 }))
+    .sort((a, b) => (a.agent === 'factory') - (b.agent === 'factory') || a.agent.localeCompare(b.agent));
+}
+
+export function scorecardMarkdown(rows) {
+  return ['## Scorecard (Phase 4)', '', 'Escapes are human or CI feedback after our clean internal review: confirmed (fixed with a named commit, or accepted as real), dismissed (not a bug), or open (not yet adjudicated). False positives are internal-review findings settled `accepted` with verdict not-a-bug; "accepted, no verdict" can\'t be counted either way.', '',
+    '| Agent | Records | Median hours to first clean review | Fix rounds per record | Escapes confirmed / dismissed / open | Internal findings | False positives | Accepted, no verdict | Cost (priced jobs) |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    ...rows.map(r => `| ${r.agent} | ${r.records} | ${r.medianHoursToReady ?? 'none ready'}${r.readyCount < r.records ? ` (${r.readyCount} ready)` : ''} | ${r.fixRoundsPerRecord} | ${r.escapes.confirmed} / ${r.escapes.dismissed} / ${r.escapes.open} | ${r.findings} | ${r.falsePositives} | ${r.acceptedUnmarked} | ${r.priced ? `$${r.cost.toFixed(2)} (${r.priced} jobs)` : 'none'} |`), ''].join('\n');
+}
+
+export const scorecardEnabled = config => !!config?.scorecard?.enabled;
 
 export function outcomesMarkdown(r, cfg) {
   const { since, until } = cfg, n = x => Math.round(x).toLocaleString('en-US');

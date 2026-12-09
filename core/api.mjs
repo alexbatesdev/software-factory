@@ -4,6 +4,7 @@ import { AGENT_NAME, reviewAgent, takesReview } from './agents.mjs';
 // The caller's seat comes from the x-seat header, which the MCP server fills from its pane. ponytail: trusted because
 // only local processes reach 127.0.0.1; a cloud deployment needs factory-issued seat tokens instead.
 import { casesEnabled, caseOf, devLog, projectLog } from './cases.mjs';
+import { scorecard, scorecardEnabled, codexSinceOf } from './outcomes.mjs';
 import { refusal, isTrustedReviewSeat, ROLES, onAlexWord } from './capabilities.mjs';
 import { pathsIn } from './duplicates.mjs';
 import { sentryTracked } from './scout.mjs';
@@ -286,6 +287,10 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
         if (!out) return send(res, 404, { error: `Nothing recorded for ${cs[2] || cs[3]}.` });
         if (typeof out !== 'string') return send(res, 200, out);
         res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8' }); return res.end(out);
+      }
+      if (req.method === 'GET' && url.pathname === '/api/scorecard' && scorecardEnabled(config)) {
+        const until = url.searchParams.get('until') || now(), since = url.searchParams.get('since') || new Date(Date.parse(until) - 7 * 86400000).toISOString();
+        return send(res, 200, { since, until, rows: scorecard(store.state, { since, until, codexSince: codexSinceOf(config) }) });
       }
       if (req.method === 'GET' && url.pathname === '/api/tools') return send(res, 200, toolsFor(roleOf(config, seat)));
       if (req.method === 'GET' && url.pathname === '/api/whoami') return send(res, 200, { ip: req.socket.remoteAddress, headers: req.headers });

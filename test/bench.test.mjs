@@ -127,3 +127,20 @@ test("a fixed internal-review finding recorded with only a note still gives the 
   assert.equal(d.expected[0].text, 'Fixed in a8bc536: install now updates an existing map.');
   assert.equal(d.expected[0].note, 'Fixed in a8bc536: install now updates an existing map.');
 });
+
+test('Phase 4: an escape is confirmed by a named fix or a wont-fix verdict, dismissed by not-a-bug, else open', async () => {
+  const { escapeVerdict } = await import('../core/bench.mjs');
+  assert.equal(escapeVerdict({ status: 'resolved', note: 'e8f4468: red-first' }), 'confirmed');
+  assert.equal(escapeVerdict({ status: 'accepted', verdict: 'wont-fix', note: 'real, out of scope' }), 'confirmed');
+  assert.equal(escapeVerdict({ status: 'accepted', verdict: 'not-a-bug', note: 'misread' }), 'dismissed');
+  assert.equal(escapeVerdict({ status: 'accepted', note: 'Nothing to fix or answer.' }), 'dismissed');
+  assert.equal(escapeVerdict({ status: 'resolved', note: 'done' }), 'open', 'resolved with no commit named is not adjudicated');
+  assert.equal(escapeVerdict({ status: 'open' }), 'open');
+});
+
+test('Phase 4 replay: every reviewed head of the named records becomes an eval case; others are skipped with why', async () => {
+  const { replayCorpus } = await import('../core/bench.mjs');
+  const r = replayCorpus(state, ['W-1', 'W-3', 'W-5', 'W-99']);
+  assert.deepEqual(r.cases.map(c => [c.id, c.split]), [['R-miss-W-1-aaaaaaa', 'eval'], ['R-defect-W-3-ccccccc', 'eval']]);
+  assert.deepEqual(r.skipped, [{ work: 'W-5', why: 'no internal review at a PR head with a settled outcome' }, { work: 'W-99', why: 'no such record' }]);
+});

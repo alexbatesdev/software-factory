@@ -29,3 +29,28 @@ test('the report says what it could not measure instead of guessing', () => {
   assert.match(md, /jobs before that, host-stream workers and Codex supervisor seats have none/);
   assert.match(md, /\| claude \| review \| 1 \| 30 \| 0 \| none \| none \|/, 'a job with no token count says none, not 0');
 });
+
+test('Phase 4 scorecard: per builder and for the factory, time to first clean review, fix rounds, adjudicated escapes and false positives', async () => {
+  const { scorecard, scorecardMarkdown } = await import('../core/outcomes.mjs');
+  const w = (id, o) => ({ id, findings: [], reviews: [], ...o });
+  const impl = (start, owner = 'sbx: s1') => ({ id: 'R1', kind: 'implementation', owner, status: 'done', history: H(start, start) });
+  const state = { manifests: { 'usage:W-1/R1': { cost: 1.5 } }, work: {
+    'W-1': w('W-1', { assignments: [impl('2026-11-10T10:00:00Z'), { id: 'R2', kind: 'fixes', status: 'done', history: [] }],
+      reviews: [{ result: 'findings', at: '2026-11-10T12:00:00Z' }, { result: 'clean', at: '2026-11-10T16:00:00Z' }],
+      findings: [
+        { id: 'F1', status: 'accepted', verdict: 'not-a-bug', note: 'wrong' },
+        { id: 'F2', status: 'accepted', note: 'later' },
+        { id: 'F3', status: 'resolved', note: 'fixed in abc1234' },
+        { id: 'F4', status: 'resolved', note: 'e8f4468 fixes it', source: { type: 'threads', at: '2026-11-11T00:00:00Z' } },
+        { id: 'F5', status: 'accepted', verdict: 'not-a-bug', note: 'misread', source: { type: 'comments', at: '2026-11-11T00:00:00Z' } },
+        { id: 'F6', status: 'open', source: { type: 'threads', at: '2026-11-11T00:00:00Z' } }] }),
+    'W-2': w('W-2', { assignments: [impl('2026-11-12T10:00:00Z', 'sbx: s2')] }),
+    'W-3': w('W-3', { assignments: [impl('2026-10-01T10:00:00Z')] }),
+  } };
+  const rows = Object.fromEntries(scorecard(state, cfg).map(r => [r.agent, r]));
+  assert.deepEqual(Object.keys(rows), ['claude', 'codex', 'factory'], 'the factory row comes last; W-3 is outside the window');
+  assert.deepEqual([rows.claude.medianHoursToReady, rows.claude.fixRoundsPerRecord, rows.claude.escapes, rows.claude.findings, rows.claude.falsePositives, rows.claude.acceptedUnmarked, rows.claude.cost],
+    [6, 1, { confirmed: 1, dismissed: 1, open: 1 }, 3, 1, 1, 1.5]);
+  assert.deepEqual([rows.codex.records, rows.codex.medianHoursToReady, rows.factory.records, rows.factory.readyCount], [1, null, 2, 1]);
+  assert.match(scorecardMarkdown(scorecard(state, cfg)), /\| factory \| 2 \| 6 \(1 ready\) \|/);
+});

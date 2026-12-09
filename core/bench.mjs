@@ -4,8 +4,11 @@ import { createHash } from 'node:crypto';
 import { escapes, timesEntered } from './work.mjs';
 
 const SHA = /\b(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/;
+const DISMISSED = /nothing to (fix|do)|not a (bug|defect)|already on main/i;
 // Feedback after a clean review counts as a miss only when a fix commit is named for it and it isn't marked nothing-to-do.
-const confirmedFix = f => f.status === 'resolved' && SHA.test(f.note || '') && !/nothing to (fix|do)|not a (bug|defect)|already on main/i.test(f.note || '') ? f.note.match(SHA)[0] : null;
+export const confirmedFix = f => f.status === 'resolved' && SHA.test(f.note || '') && !DISMISSED.test(f.note || '') ? f.note.match(SHA)[0] : null;
+/** An escape's adjudication: confirmed (fixed with a named commit, or accepted as real), dismissed (not a bug), or open. */
+export const escapeVerdict = f => confirmedFix(f) || f.verdict === 'wont-fix' ? 'confirmed' : f.verdict === 'not-a-bug' || DISMISSED.test(f.note || '') && f.status !== 'open' ? 'dismissed' : 'open';
 
 const base = (w, r) => ({ work: w.id, repo: w.links.pr.match(/github\.com\/([^/]+\/[^/]+)\/pull/)?.[1] || null, pr: w.links.pr, head: r.head,
   title: w.title, criteria: (w.criteria || []).map(c => `${c.id}: ${c.text}`), reviewedBy: r.by, reviewResult: r.result, reviewLink: r.link || null });
@@ -50,6 +53,20 @@ export function selectCorpus(cands, n = { miss: 4, defect: 3, clean: 3 }) {
     const id = `B-${kind}-${c.work}-${c.head.slice(0, 7)}`;
     return { id, kind, split: splitOf(id), ...c };
   }));
+}
+
+/**
+ * Phase 4 replays: every reviewed head of the named records as an eval case, so `run --corpus` re-reviews it on another
+ * agent against the same pinned inputs. Records with no reviewed PR head are skipped with the reason.
+ */
+export function replayCorpus(state, ids) {
+  const all = corpusCandidates(state), cases = [], skipped = [];
+  for (const id of ids) {
+    const found = Object.entries(all).flatMap(([kind, cs]) => cs.filter(c => c.work === id).map(c => ({ id: `R-${kind}-${c.work}-${c.head.slice(0, 7)}`, kind, split: 'eval', ...c })));
+    if (found.length) cases.push(...found);
+    else skipped.push({ work: id, why: state.work[id] ? 'no internal review at a PR head with a settled outcome' : 'no such record' });
+  }
+  return { cases, skipped };
 }
 
 /** Observational quality since `since`, from the same run records: advisory, never a model score. */

@@ -3,6 +3,8 @@ import { QUESTION_ID } from './questions.mjs';
 // so a role granted `progress` can't send an `await_approval` by naming it.
 import { DEFAULT_REPO } from './work.mjs';
 const fail = msg => { throw new Error(msg); };
+// Phase 4: why an accepted finding stands, so the scorecard can count false positives and dismissed escapes.
+export const VERDICTS = ['not-a-bug', 'wont-fix'];
 const TYPED_WAIT = /^((?:TB|DQ|SO)-\d+|W-\d+|#\d+|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+)$/, ACTORS = ['alex', 'other'];
 export const PROPOSAL_FIELDS = ['prompted', 'addresses', 'whyThisFix', 'since', 'customerImpact', 'duplicateSearch'];
 // Alex 12-03 (W-782): "the entire category of 'Who will do X' is a category of decision you agents just dont need to think about."
@@ -124,7 +126,7 @@ const BUILD = {
   // Two records that are one piece of work (a follow-up filed beside a PR's record): merge-close treats them together.
   relate: a => { need(a, 'work', 'to', 'note'); return [ev(a.work, { type: 'relate', to: a.to, kind: 'same-work', evidence: a.note })]; },
   cancel: a => { need(a, 'work', 'assignmentId', 'evidence'); return [ev(a.work, { type: 'cancel_assignment', assignmentId: a.assignmentId, expectedVersion: a.expectedVersion, evidence: a.evidence })]; },
-  settle_finding: a => { need(a, 'work', 'findingId', 'status', 'note'); if (!['resolved', 'accepted', 'held'].includes(a.status)) fail('A finding is settled as resolved or accepted, or held on an open question (waitingOn TB-n).'); return [ev(a.work, { type: 'finding', findingId: a.findingId, status: a.status, note: a.note, ...(a.status === 'held' ? { waitingOn: a.waitingOn } : {}), ...(a.status === 'accepted' && a.rerun ? { rerun: String(a.rerun).trim() } : {}) })]; },
+  settle_finding: a => { need(a, 'work', 'findingId', 'status', 'note'); if (!['resolved', 'accepted', 'held'].includes(a.status)) fail('A finding is settled as resolved or accepted, or held on an open question (waitingOn TB-n).'); if (a.verdict && !(a.status === 'accepted' && VERDICTS.includes(a.verdict))) fail(`verdict goes with accepted only: ${VERDICTS.join(' or ')}.`); return [ev(a.work, { type: 'finding', findingId: a.findingId, status: a.status, note: a.note, ...(a.status === 'held' ? { waitingOn: a.waitingOn } : {}), ...(a.status === 'accepted' && a.rerun ? { rerun: String(a.rerun).trim() } : {}), ...(a.verdict ? { verdict: a.verdict } : {}) })]; },
   withdraw: a => { need(a, 'work', 'note'); return [ev(a.work, { type: 'withdraw', note: a.note })]; },
   drop: a => { need(a, 'work', 'alexAsked'); return [ev(a.work, { type: 'drop', alexAsked: a.alexAsked, note: a.note })]; },
   resolve: a => { need(a, 'work', 'note'); return [ev(a.work, { type: 'resolve', note: a.note })]; },
