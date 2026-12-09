@@ -703,5 +703,16 @@ test('W-908: a project outside scout.enterprise.projects gets no Enterprise pass
 
 test('a record in a repo the factory ignores is never dispatched (W-926: built-architecture)', () => {
   const p = autoDispatchPlan([loose('W-106', { repo: 'built-architecture' }), loose('W-107', { links: { pr: 'https://github.com/acme-org/built-architecture/pull/72' } })], { ...cfg, ignoreRepos: ['built-architecture'] });
-  for (const id of ['W-106', 'W-107']) { const x = p.find(q => q.id === id); assert.equal(x.action, null); assert.match(x.reason, /ignores \(W-926\)/); }
+  for (const id of ['W-106', 'W-107']) { const x = p.find(q => q.id === id); assert.equal(x.action, null); assert.match(x.reason, /ignores except for a job Alex asked for in his own words \(W-926\)/); }
+});
+
+test("in an ignored repo only the job Alex asked for in his own words dispatches; its review and fix rounds wait for him (W-982: W-980, built-architecture #72)", () => {
+  const asked = { repo: 'built-architecture', alexAsked: 'Could we revert, then implement exactly as described by benny?' };
+  const p = autoDispatchPlan([loose('W-980', asked), loose('W-981', { repo: 'built-architecture' })], { ...cfg, ignoreRepos: ['built-architecture'] });
+  assert.ok(p.find(q => q.id === 'W-980').action, 'Alex asked for it');
+  assert.equal(p.find(q => q.id === 'W-981').action, null, 'nobody asked: still ignored');
+  const fixes = fixesWaiting('W-980', { ...asked, links: { pr: 'https://github.com/acme-org/built-architecture/pull/72' } });
+  const x = autoDispatchPlan([fixes], { ...cfg, ignoreRepos: ['built-architecture'] }).find(q => q.id === 'W-980');
+  assert.equal(x.action, null);
+  assert.match(x.reason, /its fixes waits for Alex/);
 });

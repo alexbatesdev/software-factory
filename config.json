@@ -22,7 +22,8 @@
         "repos": {
           "teamwork-mini-mcp": "~/Code/repos/teamwork mini mcp",
           "built-customer-implementations": "~/Code/repos/built-customer-implementations",
-        "project-planning": "~/Code/repos/project-planning"
+        "project-planning": "~/Code/repos/project-planning",
+          "built-architecture": "~/Code/repos/built-architecture"
         },
         "branches": "alex/(mutation-tester|test-quality/mutation-gaps)",
         "supervisorKind": "codex",
@@ -60,7 +61,7 @@
     "concurrency": 2
   },
   "ignoreRepos": ["built-architecture"],
-  "_ignoreRepos": "W-926 (Alex 12-09): repos the factory never reads PRs from or dispatches work in.",
+  "_ignoreRepos": "W-926 (Alex 12-09, narrowed 01:20Z): repos the factory never reads PRs from, and dispatches only a job Alex asked for in his own words (alexAsked: a reviewer's suggestion as written); reviews and fix rounds there wait for him (W-982).",
   "scout": {
     "_doc": "Spare sandbox capacity scans unresolved production issues by project, Enterprise Client Error first. Each complete pass advances its own hourly UTC watermark. retryHours spaces incomplete attempts on the same scope.",
     "projects": ["built", "built-rails-eu"],

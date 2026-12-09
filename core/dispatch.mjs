@@ -137,7 +137,8 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
     if (track === 'excluded') { wait('Excluded in config.autoDispatch.exclude'); return; }
     if (track === 'trusted-review') { wait('a trusted review, not stream work'); return; }
     if (isFactoryWork(w)) { wait('a factory record: the factory developer builds it'); return; }
-    if ((cfg.ignoreRepos || []).includes(w.repo) || (cfg.ignoreRepos || []).some(r => w.links?.pr?.includes(`/${r}/pull/`))) { wait(`${w.repo || 'its PR\'s repo'} is a repo the factory ignores (W-926)`); return; }
+    // W-926 as Alex narrowed it (12-09 01:20Z): only the job Alex asked for in his own words; reviews and fix rounds there are agent judgment, so they wait for him (W-982).
+    if (((cfg.ignoreRepos || []).includes(w.repo) || (cfg.ignoreRepos || []).some(r => w.links?.pr?.includes(`/${r}/pull/`))) && (job || !w.alexAsked)) { wait(`${w.repo || 'its PR\'s repo'} is a repo the factory ignores except for a job Alex asked for in his own words (W-926)${job ? `: its ${job.type || 'request'} waits for Alex` : ''}`); return; }
     if (w.intakeHold) { wait(`intake hold by ${w.intakeHold.by}`); return; }
     // A project's task starts only once the project is ready for it (projects phase B, Alex 11-16).
     if (!job && w.projectGate && !w.projectGate.ready) { wait(`project ${w.projectGate.slug} isn't ready for it: ${w.projectGate.reasons.join('; ')}`); return; }
