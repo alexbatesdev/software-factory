@@ -1,6 +1,7 @@
 // What each seat should find in its inbox: board requests, worker stops, idle queues and answers, as message commands.
 // Pure. A message is created once per subject; waking the seat is the Wake port's job, not this one's.
 import { isTrustedReviewSeat } from './capabilities.mjs';
+import { alertedPanes } from './blocked-alert.mjs';
 import { BUILDING, LIVE_ASSIGNMENT, TERMINAL, isFactoryWork, enteredAt } from './work.mjs';
 import { supportOf } from './store.mjs';
 import { HOTFIX_RULE } from './support.mjs';
@@ -96,7 +97,7 @@ export function inboxCommands(state, cfg, fleet = null) {
     // The watch fires once per stop; a told-key check here would swallow a second stop on the same assignment.
     for (const d of stops.due)
       cmds.push(msg(d.to, d.work, { workerStop: `${d.work}/${d.assignment}` }, `${d.worker} stopped while ${d.unsure ? `${d.assignment} are started (its job isn't known)` : `${d.work} ${d.assignment} is started`}: read its pane and record what it reported.`));
-    const blocked = planBlockedWorkers({ units: fleet.units, works: state.work, watch: watches.blockedWorkers, now: fleet.now, supervisors: cfg.supervisors });
+    const blocked = planBlockedWorkers({ units: fleet.units, works: state.work, watch: watches.blockedWorkers, now: fleet.now, supervisors: cfg.supervisors, alerted: alertedPanes(watches.blockedAlerts) });
     for (const d of blocked.due)
       cmds.push(msg(d.to, d.work, { workerBlocked: `${d.work}/${d.since}` }, `${d.worker} has been blocked at a dialog for 5+ min while ${d.work} is started: read its pane. A permission prompt is the agent unblocker's; a question is yours to answer.`));
     const sent = Object.fromEntries([...told].filter(k => k.startsWith('idleQueue:')).map(k => [k.slice(10), true]));

@@ -140,14 +140,15 @@ export function planWorkerStops({ units, works, watch = {}, now, graceMs = 60000
  * A worker blocked (parked at a dialog) for graceMs while its stream has a started job: due once per blocked episode.
  * @param watch {unit id: {since, told}}; a status other than blocked ends the episode.
  */
-export function planBlockedWorkers({ units, works, watch = {}, now, graceMs = 300000, supervisors }) {
+// W-995: a dialog the agent unblocker was already alerted to is its to handle; the supervisor hears nothing extra.
+export function planBlockedWorkers({ units, works, watch = {}, now, graceMs = 300000, supervisors, alerted = new Set() }) {
   const next = {}, due = [];
   for (const u of units) {
     const to = u.supervisor?.label;
     if (u.worker?.status !== 'blocked' || !supervisors.includes(to)) continue;
     const w = next[u.id] = { since: watch[u.id]?.since ?? now, told: !!watch[u.id]?.told };
     const job = workerJob(u, works);
-    if (w.told || now - w.since < graceMs || !job) continue;
+    if (w.told || now - w.since < graceMs || !job || alerted.has(u.worker.ref)) continue;
     w.told = true;
     due.push({ to, work: job[0].id, worker: u.worker.label, since: w.since });
   }
