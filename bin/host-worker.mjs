@@ -2,15 +2,17 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { restrictMcp, runReview } from './codex-review.mjs';
 import { TUNING } from '../core/work.mjs';
 import { streamAgent } from '../core/agents.mjs';
 
-/** The host job worker's launch: its agent is `routing.supervisors["sup: host"].agent` (default claude, Alex 12-09 M-8448), with no MCP servers and the record's effort. */
+/** The host job worker's launch: its agent is `routing.supervisors["sup: host"].agent` (default claude, Alex 12-09 M-8448), with no MCP servers and the record's effort. Claude also reaches ~/Code/plans, where its brief lives (Alex 12-09, W-1008). */
 export function startArgs(agent, label, pane, effort) {
   const tail = agent === 'codex'
     ? ['--no-daemon', ...restrictMcp([]), '-c', 'check_for_update_on_startup=false', ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), '--sandbox', 'workspace-write', '--ask-for-approval', 'on-request']
-    : ['--strict-mcp-config', ...(effort ? ['--effort', effort] : [])];
+    : ['--strict-mcp-config', '--add-dir', join(homedir(), 'Code', 'plans'), ...(effort ? ['--effort', effort] : [])];
   return ['agent', 'start', label, '--kind', agent, '--pane', pane, '--', ...tail];
 }
 

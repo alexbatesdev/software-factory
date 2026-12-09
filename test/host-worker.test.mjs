@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-test('a host job starts the agent config names for sup: host (Claude by default, M-8448), and a fresh review starts read-only Codex, each with no enabled MCP servers', async t => {
+test('a host job starts the agent config names for sup: host (Claude by default, M-8448, with ~/Code/plans added for its brief, W-1008), and a fresh review starts read-only Codex, each with no enabled MCP servers', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'spamton-host-worker-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const echoArgs = 'console.log(JSON.stringify(process.argv.slice(2)))';
@@ -18,7 +18,7 @@ else ${echoArgs}`, { mode: 0o700 });
     cwd: dir, env: { ...process.env, PATH: dir + ':' + process.env.PATH }, input: '', encoding: 'utf8',
   }));
   const claude = run(['start', 'job-1', 'pane-1', 'high']), review = run(['review']);
-  assert.deepEqual(claude, ['agent', 'start', 'job-1', '--kind', 'claude', '--pane', 'pane-1', '--', '--strict-mcp-config', '--effort', 'high']);
+  assert.deepEqual(claude, ['agent', 'start', 'job-1', '--kind', 'claude', '--pane', 'pane-1', '--', '--strict-mcp-config', '--add-dir', join(homedir(), 'Code', 'plans'), '--effort', 'high']);
   const { startArgs } = await import('../bin/host-worker.mjs');
   const cwd = process.cwd(), path = process.env.PATH;
   process.chdir(dir); process.env.PATH = dir + ':' + path;
