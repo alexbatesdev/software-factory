@@ -347,6 +347,14 @@ test("the scout reproduces on an origin/main worktree, never the clone's base ch
   assert.match(b, /never the clone's base checkout/);
 });
 
+test('the scout reads Sentry with bin/obs and its read-only token, never the Sentry MCP, rechecks included (W-994: W-993 searched nothing)', () => {
+  const b = scoutBrief({ projects: ['p'], maxProposals: 2 }, [], ['W-5 (BUILT-1)']);
+  assert.match(b, /`bin\/obs issues/);
+  assert.match(b, /\$SENTRY_AUTH_TOKEN/);
+  assert.match(b, /Never the Sentry MCP/);
+  assert.match(b, /Re-check[^\n]*bin\/obs/);
+});
+
 test('support work skips the new-PR go when dispatching (W-329)', () => {
   const run = support => autoDispatchPlan([w('W-1', { kind: 'build', source: { type: 'manual' }, support })], { ...cfg, prApproval: { trusted: ['teamwork'] } }, { terminals: [] })[0];
   assert.match(run(false).reason, /Alex's go/, 'unasked extra work waits');

@@ -33,6 +33,9 @@ export function sentryTracked(works, projects, text) {
 // W-909: Enterprise is the event tag built.customer_tier's alias (lib/observability_context.rb); built-rails-eu events carry no tier.
 const ENTERPRISE = { query: 'built.customer_tier:cedar' };
 
+/** W-994: how an sbx worker reads Sentry (DQ-351: the read-only sbx token, never the Sentry MCP's OAuth). */
+export const SENTRY_READS = 'Read Sentry only with built-rails `bin/obs` (it uses the read-only $SENTRY_AUTH_TOKEN the sandbox already has): `bin/obs issues --since 14d` and `bin/obs issue <ID>`, `-e eu-prod` for built-rails-eu, `--tier enterprise` for the tier filter, `bin/obs raw sentry /api/0/…` for any other read, `-n` to see the call. Never the Sentry MCP or an OAuth consent. A 401 or 403 is a blocker: report it and name ~/Code/plans/spamton-sentry-token-check.sh for Alex.';
+
 /** The scout's brief, one template. */
 export function scoutBrief({ projects, maxProposals, enterprise: { query } = ENTERPRISE }, skip, recheck = [], scan) {
   const scope = scan ? `Project ${scan.project} only. Search unresolved production issues with lastSeen >= ${scan.start} and lastSeen < ${scan.end} (UTC).` : `Search unresolved production issues seen in the last 14 days in ${projects.join(', ')}.`;
@@ -40,6 +43,7 @@ export function scoutBrief({ projects, maxProposals, enterprise: { query } = ENT
   const pass = scan?.pass === 'other' ? 'Search other fixable errors. Exclude verified Enterprise Client Error matches already covered by the priority pass.' : `Check ${priority}${scan ? ' This pass covers that class only.' : ' Check this class across the configured projects before other fixable errors.'}`;
   return [
     `Sentry scout: find up to ${maxProposals} production errors worth a small, safe fix in built-rails. No code, no branch, no PR.`,
+    SENTRY_READS,
     `1. ${scope} ${pass} Rank by users affected, then event count. Compare short ID, last seen, counts and customer impact against prior scout evidence. Revisit a skipped candidate only for new activity or evidence.`,
     `2. Skip issues the factory already tracks: ${skip.length ? skip.join(', ') : 'none yet'}.`,
     `3. WWBD: "Before building, confirm the thing is actually broken and actually matters." For at most ${maxProposals} candidates, trace the stack to the failing frame (file:line), try to reproduce it, and decide whether a small, safe fix exists. Skip noise (bots, third-party, already fixed on main) and anything too big to be small.`,
@@ -48,7 +52,7 @@ export function scoutBrief({ projects, maxProposals, enterprise: { query } = ENT
     `5. Report project, exact filters, UTC bounds, pages/cursors, result counts, proposals and skip reasons. "Zero matches" requires an authorized, successful search with verified filters and exhausted pagination. A denial, unsupported filter, missing classification, timeout or unexamined tail is incomplete coverage. Record the last successful page, remaining cursor and any access decision for Alex. Use read-only access and omit customer payloads.`,
     ...(scan ? [`Start the final noChange.evidence with its own line "Coverage: complete" only when this scope was fully searched, otherwise "Coverage: incomplete".${scan.previous ? ` Consult ${scan.previous} for previous coverage, reviewed IDs and continuation details.` : ''}`] : []),
     // W-787: only a sandbox reads Sentry, so the scout refreshes held proposals whose review came due.
-    ...(recheck.length ? [`6. Re-check these held scout proposals (their hold waits on Sentry reach): ${recheck.join('; ')}. For each, read its issue's users and events over the last 14 days and its last seen, and post a progress note on that W-n (not this record) saying the counts and whether they grew since the last count in its notes.`] : []),
+    ...(recheck.length ? [`6. Re-check these held scout proposals (their hold waits on Sentry reach): ${recheck.join('; ')}. For each, read its issue's users and events over the last 14 days and its last seen, and post a progress note on that W-n (not this record) saying the counts and whether they grew since the last count in its notes. Same bin/obs reads as above.`] : []),
   ].join('\n');
 }
 
