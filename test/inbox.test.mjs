@@ -86,13 +86,16 @@ test('a worker reported working whose pane has not changed for quietMs messages 
   assert.deepEqual(q(0), [], 'told once for this quiet stretch');
 });
 
-test('the board lead gets an hourly check-in only when the board changed since the last one, and a daily one regardless', () => {
+test('the board lead gets a check-in every 2 hours only when the board changed since the last one, and a daily one regardless', () => {
   const s = store({});
   const at = iso => inboxCommands(s.state, { ...cfg, checkIn: { seat: 'board lead', now: iso } }).cmds.filter(c => c.payload.about.checkIn);
   const [c] = at('2026-11-05T08:10:00.000Z');
-  assert.deepEqual([c.payload.to, c.payload.about], ['board lead', { checkIn: '2026-11-05T08' }], 'the first one always goes');
+  assert.deepEqual([c.payload.to, c.payload.about], ['board lead', { checkIn: '2026-11-05T07' }], 'the first one always goes, keyed by its odd-hour slot');
   s.append(c, { now: '2026-11-05T08:10:00.000Z', by: 'board' });
-  assert.deepEqual(at('2026-11-05T08:50:00.000Z'), [], 'one per hour');
+  s.state.work['W-1'] = work({ updatedAt: '2026-11-05T08:30:00.000Z' });
+  assert.deepEqual(at('2026-11-05T08:50:00.000Z'), [], 'one per 2-hour slot, even when a record changed');
+  delete s.state.work['W-1'];
+  assert.equal(inboxCommands(store({}).state, { ...cfg, checkIn: { seat: 'board lead', now: '2026-11-05T00:20:00.000Z' } }).cmds.find(x => x.payload.about.checkIn).payload.about.checkIn, '2026-11-04T23', 'midnight belongs to the 23Z slot');
   assert.deepEqual(at('2026-11-05T11:00:00.000Z'), [], 'nothing changed');
   s.state.work['W-1'] = work({ updatedAt: '2026-11-05T10:30:00.000Z' });
   assert.equal(at('2026-11-05T11:00:00.000Z').length, 1, 'a record changed');
