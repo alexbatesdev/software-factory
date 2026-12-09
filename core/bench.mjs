@@ -8,7 +8,7 @@ const DISMISSED = /nothing to (fix|do)|not a (bug|defect)|already on main/i;
 // Feedback after a clean review counts as a miss only when a fix commit is named for it and it isn't marked nothing-to-do.
 export const confirmedFix = f => f.status === 'resolved' && SHA.test(f.note || '') && !DISMISSED.test(f.note || '') ? f.note.match(SHA)[0] : null;
 /** An escape's adjudication: confirmed (fixed with a named commit, or accepted as real), dismissed (not a bug), or open. */
-export const escapeVerdict = f => confirmedFix(f) || f.verdict === 'wont-fix' ? 'confirmed' : f.verdict === 'not-a-bug' || DISMISSED.test(f.note || '') && f.status !== 'open' ? 'dismissed' : 'open';
+export const escapeVerdict = f => { const as = f.status === 'accepted' ? f.acceptedAs : null; return confirmedFix(f) || as === 'wont-fix' ? 'confirmed' : as === 'not-a-bug' || DISMISSED.test(f.note || '') && f.status !== 'open' ? 'dismissed' : 'open'; };
 
 const base = (w, r) => ({ work: w.id, repo: w.links.pr.match(/github\.com\/([^/]+\/[^/]+)\/pull/)?.[1] || null, pr: w.links.pr, head: r.head,
   title: w.title, criteria: (w.criteria || []).map(c => `${c.id}: ${c.text}`), reviewedBy: r.by, reviewResult: r.result, reviewLink: r.link || null });

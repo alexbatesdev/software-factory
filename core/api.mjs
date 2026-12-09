@@ -3,7 +3,7 @@ import { AGENT_NAME, reviewAgent, takesReview } from './agents.mjs';
 // The factory's HTTP API: every write is a board action, checked against the caller's role, appended atomically.
 // The caller's seat comes from the x-seat header, which the MCP server fills from its pane. ponytail: trusted because
 // only local processes reach 127.0.0.1; a cloud deployment needs factory-issued seat tokens instead.
-import { casesEnabled, caseOf, devLog, projectLog } from './cases.mjs';
+import { casesEnabled, caseOf, devLog, projectLog, replayable } from './cases.mjs';
 import { scorecard, scorecardEnabled, codexSinceOf } from './outcomes.mjs';
 import { refusal, isTrustedReviewSeat, ROLES, onAlexWord } from './capabilities.mjs';
 import { pathsIn } from './duplicates.mjs';
@@ -142,6 +142,7 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     if (sizing?.length) return [409, { error: `Size ${args.work} before it's queued: set ${sizing.join(' and ')} (model sonnet for well-scoped work against a clear spec, opus for design, subtle debugging, ambiguous scope or security- and correctness-critical logic; effort low | medium | high | xhigh to match; "default" keeps the stream's own). A Codex stream runs the effort and ignores the model.` }];
     // A new PR nobody asked for starts only after Alex's dashboard click (Alex, 11-09), whoever assigns it.
     if (action === 'assign' && args.kind !== 'review' && s.work[args.work] && needsPrApproval(prGateView(s, s.work[args.work]), config.prApproval)) return [409, { error: `${args.work} would open a new PR that no Teamwork task asked for: it waits for Alex's go on the dashboard (New PRs). Don't ask it as a question.` }];
+    if (action === 'settle_finding' && !scorecardEnabled(config)) delete args.acceptedAs;
     // W-883: accepting a red CI finding without a fix is a flake verdict unless it says "red on main", whatever its words.
     const fw = s.work[args.work], verdict = String(action === 'done' ? args.noChange?.evidence || '' : args.note || '');
     const flakes = !fw || /red on main/i.test(verdict) ? [] : action === 'settle_finding' && args.status === 'accepted' ? fw.findings.filter(f => f.id === args.findingId && f.status === 'open' && f.source?.type === 'ci')
@@ -290,9 +291,9 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
       }
       if (req.method === 'GET' && url.pathname === '/api/scorecard' && scorecardEnabled(config)) {
         const until = url.searchParams.get('until') || now(), since = url.searchParams.get('since') || new Date(Date.parse(until) - 7 * 86400000).toISOString();
-        return send(res, 200, { since, until, rows: scorecard(store.state, { since, until, codexSince: codexSinceOf(config) }) });
+        return send(res, 200, { since, until, rows: scorecard(store.state, { since, until, codexSince: codexSinceOf(config) }), replayable: replayable(store.state) });
       }
-      if (req.method === 'GET' && url.pathname === '/api/tools') return send(res, 200, toolsFor(roleOf(config, seat)));
+      if (req.method === 'GET' && url.pathname === '/api/tools') return send(res, 200, toolsFor(roleOf(config, seat), { scorecard: scorecardEnabled(config) }));
       if (req.method === 'GET' && url.pathname === '/api/whoami') return send(res, 200, { ip: req.socket.remoteAddress, headers: req.headers });
       if (req.method === 'GET' && url.pathname === '/api/inbox') return send(res, 200, { seat, messages: Object.values(store.state.messages).filter(m => m.to === seat && !m.ackedAt) });
       const tc = req.method === 'GET' && url.pathname.match(/^\/api\/threads\/(RT-\d+)\/comments$/);
@@ -389,7 +390,7 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
         if (req.headers['x-factory'] !== '1') return send(res, 403, { error: 'Missing x-factory header.' });
         if (readOnly) return send(res, 405, { error: 'This factory is read-only (shadow mode).' });
         const { action, args = {} } = await readBody(req);
-        if (READ_TOOLS.includes(action)) return toolsFor(roleOf(config, seat)).some(t => t.name === action) ? send(res, 200, readTool(store.state, action, args)) : send(res, 403, { error: `${seat} has no ${action} tool.` });
+        if (READ_TOOLS.includes(action)) return toolsFor(roleOf(config, seat), { scorecard: scorecardEnabled(config) }).some(t => t.name === action) ? send(res, 200, readTool(store.state, action, args)) : send(res, 403, { error: `${seat} has no ${action} tool.` });
         return send(res, ...await act(seat, action, args));
       }
       return send(res, 404, { error: 'not found' });

@@ -715,18 +715,30 @@ test('W-883: a flake verdict on a CI finding with CircleCI failure messages must
   } finally { f.close(); }
 });
 
-test('Phase 4: an accepted finding can say why it stands (not-a-bug or wont-fix); a verdict on anything else is refused', async () => {
-  const f = await serveWith({});
+test('Phase 4: with the scorecard on, an accepted finding can say why it stands (acceptedAs not-a-bug or wont-fix); anything else is refused', async () => {
+  const f = await serveWith({ config: { ...config, scorecard: { enabled: true } } });
   try {
     f.store.appendAll([{ kind: 'create', payload: { title: 'Calendar fix', links: { pr: PRURL } } }, { kind: 'update', target: 'W-1', payload: { owner: S1, stream: S1 } }], { now: 'n', by: 'test' });
     f.store.state.work['W-1'].findings = ['F1', 'F2'].map(id => ({ id, text: 'x', status: 'open', note: null, reviewHead: 'a'.repeat(40) }));
-    const settle = (findingId, status, verdict) => f.act(S1, 'settle_finding', { work: 'W-1', findingId, status, note: 'why', verdict });
+    const settle = (findingId, status, acceptedAs) => f.act(S1, 'settle_finding', { work: 'W-1', findingId, status, note: 'why', acceptedAs });
     assert.equal((await settle('F1', 'resolved', 'not-a-bug'))[0], 400);
     assert.equal((await settle('F1', 'accepted', 'meh'))[0], 400);
     assert.equal((await settle('F1', 'accepted', 'not-a-bug'))[0], 200);
-    assert.equal(f.store.state.work['W-1'].findings[0].verdict, 'not-a-bug');
+    assert.equal(f.store.state.work['W-1'].findings[0].acceptedAs, 'not-a-bug');
     assert.equal((await settle('F1', 'resolved'))[0], 200);
-    assert.equal(f.store.state.work['W-1'].findings[0].verdict, undefined, 'settling again drops the old verdict');
+    assert.equal(f.store.state.work['W-1'].findings[0].acceptedAs, undefined, 'settling again drops the old reason');
+  } finally { f.close(); }
+});
+
+test('Phase 4: with the scorecard off, settle_finding neither offers acceptedAs nor refuses or stores it (Alex 12-09)', async () => {
+  const f = await serveWith({ config: { ...config, scorecard: { enabled: false } } });
+  try {
+    f.store.appendAll([{ kind: 'create', payload: { title: 'Calendar fix', links: { pr: PRURL } } }, { kind: 'update', target: 'W-1', payload: { owner: S1, stream: S1 } }], { now: 'n', by: 'test' });
+    f.store.state.work['W-1'].findings = [{ id: 'F1', text: 'x', status: 'open', note: null, reviewHead: 'a'.repeat(40) }];
+    const tool = (await (await fetch(`${f.base}/api/tools`, { headers: { 'x-seat': S1 } })).json()).find(t => t.name === 'settle_finding');
+    assert.ok(tool && !('acceptedAs' in tool.inputSchema.properties));
+    assert.equal((await f.act(S1, 'settle_finding', { work: 'W-1', findingId: 'F1', status: 'resolved', note: 'abc1234', acceptedAs: 'junk' }))[0], 200);
+    assert.equal(f.store.state.work['W-1'].findings[0].acceptedAs, undefined);
   } finally { f.close(); }
 });
 
@@ -736,7 +748,7 @@ test('Phase 4: /api/scorecard answers only while config.scorecard.enabled is on 
     try {
       const r = await fetch(`${f.base}/api/scorecard?since=2026-10-01T00:00:00Z`);
       assert.equal(r.status, want);
-      if (enabled) assert.deepEqual(Object.keys(await r.json()), ['since', 'until', 'rows']);
+      if (enabled) assert.deepEqual(Object.keys(await r.json()), ['since', 'until', 'rows', 'replayable']);
     } finally { f.close(); }
   }
 });

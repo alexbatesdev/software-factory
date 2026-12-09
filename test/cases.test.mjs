@@ -94,3 +94,11 @@ test('with taskCases on, the routes serve the case as JSON and dev logs as markd
     assert.equal((await fetch(`${f.base}/api/case/W-99`)).status, 404);
   } finally { f.close(); }
 });
+
+test('Phase 4: the replayable count says how many records have every run input, and which inputs the rest lack', async () => {
+  const { replayable } = await import('../core/cases.mjs');
+  const s = fixture().state;
+  assert.deepEqual(replayable(s), { records: 1, replayable: 1, gaps: {} }, 'W-2 has no runs; W-1\'s one attempt has its manifest and brief');
+  s.work['W-1'].assignments.push({ id: 'R3', kind: 'review', owner: 'sbx: stream-1', status: 'done', version: 2, at: T, history: [{ status: 'queued', at: T }, { status: 'started', at: T }] });
+  assert.deepEqual(replayable(s), { records: 1, replayable: 0, gaps: { 'no manifest': 1 } });
+});

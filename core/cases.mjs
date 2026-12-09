@@ -47,6 +47,14 @@ export function caseOf(state, id) {
   };
 }
 
+/** Phase 4: how many records could be replayed today. A case is replayable when every run attempt has its manifest, brief and (past the first build) start head. */
+export function replayable(state) {
+  const cs = Object.keys(state.work).map(id => caseOf(state, id)).filter(c => c.runs.length);
+  const gaps = {};
+  for (const c of cs) for (const m of c.missing) { const k = m.replace(/^R\d+ attempt \d+: /, ''); gaps[k] = (gaps[k] || 0) + 1; }
+  return { records: cs.length, replayable: cs.filter(c => !c.missing.length).length, gaps };
+}
+
 const line = (at, who, text) => ({ at, text: `- ${String(at).slice(0, 16).replace('T', ' ')}Z · ${who} · ${String(text).replace(/\s+/g, ' ').trim()}` });
 
 function entries(state, w, prefix = '') {

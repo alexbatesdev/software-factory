@@ -38,11 +38,11 @@ test('Phase 4 scorecard: per builder and for the factory, time to first clean re
     'W-1': w('W-1', { assignments: [impl('2026-11-10T10:00:00Z'), { id: 'R2', kind: 'fixes', status: 'done', history: [] }],
       reviews: [{ result: 'findings', at: '2026-11-10T12:00:00Z' }, { result: 'clean', at: '2026-11-10T16:00:00Z' }],
       findings: [
-        { id: 'F1', status: 'accepted', verdict: 'not-a-bug', note: 'wrong' },
+        { id: 'F1', status: 'accepted', acceptedAs: 'not-a-bug', note: 'wrong' },
         { id: 'F2', status: 'accepted', note: 'later' },
         { id: 'F3', status: 'resolved', note: 'fixed in abc1234' },
         { id: 'F4', status: 'resolved', note: 'e8f4468 fixes it', source: { type: 'threads', at: '2026-11-11T00:00:00Z' } },
-        { id: 'F5', status: 'accepted', verdict: 'not-a-bug', note: 'misread', source: { type: 'comments', at: '2026-11-11T00:00:00Z' } },
+        { id: 'F5', status: 'accepted', acceptedAs: 'not-a-bug', note: 'misread', source: { type: 'comments', at: '2026-11-11T00:00:00Z' } },
         { id: 'F6', status: 'open', source: { type: 'threads', at: '2026-11-11T00:00:00Z' } }] }),
     'W-2': w('W-2', { assignments: [impl('2026-11-12T10:00:00Z', 'sbx: s2')] }),
     'W-3': w('W-3', { assignments: [impl('2026-10-01T10:00:00Z')] }),

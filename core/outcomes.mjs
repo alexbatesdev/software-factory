@@ -76,12 +76,12 @@ export function scorecard(state, { since, until, codexSince = {} }) {
     for (const r of [row(agentOf(state, w, impl, start, codexSince)), row('factory')]) {
       r.records++;
       if (ready) r.hours.push((Date.parse(ready) - Date.parse(start)) / 3600000);
-      r.fixRounds += as.filter(a => a.kind === 'fixes').length;
+      r.fixRounds += as.filter(a => a.kind === 'fixes' && a.status === 'done').length;
       for (const a of as) { const c = state.manifests?.[`usage:${w.id}/${a.id}`]?.cost; if (c != null) { r.cost += c; r.priced++; } }
       for (const v of verdicts) r.escapes[v]++;
       r.findings += internal.length;
-      r.falsePositives += internal.filter(f => f.verdict === 'not-a-bug').length;
-      r.acceptedUnmarked += internal.filter(f => f.status === 'accepted' && !f.verdict).length;
+      r.falsePositives += internal.filter(f => f.status === 'accepted' && f.acceptedAs === 'not-a-bug').length;
+      r.acceptedUnmarked += internal.filter(f => f.status === 'accepted' && !f.acceptedAs).length;
     }
   }
   return [...rows.values()].map(({ hours, ...r }) => ({ ...r, medianHoursToReady: hours.length ? median(hours.map(h => h * 10)) / 10 : null, readyCount: hours.length,
@@ -90,8 +90,8 @@ export function scorecard(state, { since, until, codexSince = {} }) {
 }
 
 export function scorecardMarkdown(rows) {
-  return ['## Scorecard (Phase 4)', '', 'Escapes are human or CI feedback after our clean internal review: confirmed (fixed with a named commit, or accepted as real), dismissed (not a bug), or open (not yet adjudicated). False positives are internal-review findings settled `accepted` with verdict not-a-bug; "accepted, no verdict" can\'t be counted either way.', '',
-    '| Agent | Records | Median hours to first clean review | Fix rounds per record | Escapes confirmed / dismissed / open | Internal findings | False positives | Accepted, no verdict | Cost (priced jobs) |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+  return ['## Scorecard (Phase 4)', '', 'Escapes are human or CI feedback after our clean internal review: confirmed (fixed with a named commit, or accepted as real), dismissed (not a bug), or open (not yet adjudicated). False positives are internal-review findings settled `accepted` as not-a-bug; "accepted, no reason" can\'t be counted either way.', '',
+    '| Agent | Records | Median hours to first clean review | Fix rounds done per record | Escapes confirmed / dismissed / open | Internal findings | False positives | Accepted, no reason | Cost (priced jobs) |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
     ...rows.map(r => `| ${r.agent} | ${r.records} | ${r.medianHoursToReady ?? 'none ready'}${r.readyCount < r.records ? ` (${r.readyCount} ready)` : ''} | ${r.fixRoundsPerRecord} | ${r.escapes.confirmed} / ${r.escapes.dismissed} / ${r.escapes.open} | ${r.findings} | ${r.falsePositives} | ${r.acceptedUnmarked} | ${r.priced ? `$${r.cost.toFixed(2)} (${r.priced} jobs)` : 'none'} |`), ''].join('\n');
 }
 

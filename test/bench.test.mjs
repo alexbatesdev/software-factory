@@ -131,11 +131,12 @@ test("a fixed internal-review finding recorded with only a note still gives the 
 test('Phase 4: an escape is confirmed by a named fix or a wont-fix verdict, dismissed by not-a-bug, else open', async () => {
   const { escapeVerdict } = await import('../core/bench.mjs');
   assert.equal(escapeVerdict({ status: 'resolved', note: 'e8f4468: red-first' }), 'confirmed');
-  assert.equal(escapeVerdict({ status: 'accepted', verdict: 'wont-fix', note: 'real, out of scope' }), 'confirmed');
-  assert.equal(escapeVerdict({ status: 'accepted', verdict: 'not-a-bug', note: 'misread' }), 'dismissed');
+  assert.equal(escapeVerdict({ status: 'accepted', acceptedAs: 'wont-fix', note: 'real, out of scope' }), 'confirmed');
+  assert.equal(escapeVerdict({ status: 'accepted', acceptedAs: 'not-a-bug', note: 'misread' }), 'dismissed');
   assert.equal(escapeVerdict({ status: 'accepted', note: 'Nothing to fix or answer.' }), 'dismissed');
   assert.equal(escapeVerdict({ status: 'resolved', note: 'done' }), 'open', 'resolved with no commit named is not adjudicated');
   assert.equal(escapeVerdict({ status: 'open' }), 'open');
+  assert.equal(escapeVerdict({ status: 'open', acceptedAs: 'not-a-bug', note: 'reopened: red again' }), 'open', 'a reason left from an earlier settle counts only while accepted');
 });
 
 test('Phase 4 replay: every reviewed head of the named records becomes an eval case; others are skipped with why', async () => {
