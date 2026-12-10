@@ -143,6 +143,12 @@ test('a drain lifted without a recycle is withdrawn to its supervisor once, with
   assert.deepEqual(inboxCommands(s.state, cfg, { ...lifted(0), drainRead: false }).cmds.filter(c => c.payload.about.drainLifted).length, 0);
 });
 
+test('a worker whose supervisor pane is missing mid-restart does not stop the inbox tick', () => {
+  const s = store({ work: {} });
+  const unit = { id: 'u1', supervisor: null, worker: { label: 'sbx: stream-1', status: 'idle', sandbox: 'box-1' } };
+  assert.doesNotThrow(() => inboxCommands(s.state, cfg, { units: [unit], now: 0, watches: {}, drainRead: true, drain: new Map() }));
+});
+
 test('a drain that ended in a recycle gets no lift notice: the recycled message said it (W-537)', () => {
   const s = store({ work: {} });
   const unit = { id: 'u1', supervisor: { label: S1, status: 'idle' }, worker: { label: 'sbx: stream-1', status: 'idle', sandbox: 'box-1' } };
