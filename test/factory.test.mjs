@@ -152,6 +152,18 @@ test("a seat whose role's board tools changed restarts at its next idle gap, out
   assert.deepEqual(plan({ ...state, work: {} }, {}), ['board lead', 'sup: s1'], 'never recorded: restart once to be sure; a stays seat never');
 });
 
+test("a Claude seat started before its launch line changed restarts at its next safe gap, and not once it runs the new line (Alex 12-10, M-9531: seats left out of auto mode)", () => {
+  const seats = [{ label: 'board lead', kind: 'claude', role: 'factory-lead', tune: { model: 'haiku' } }, { label: 'sup: s1', kind: 'claude', role: 'stream-supervisor' }];
+  const agents = [{ label: 'board lead', ref: 'p1', status: 'idle' }, { label: 'sup: s1', ref: 'p2', status: 'idle' }];
+  const state = { messages: {}, work: { 'W-1': { id: 'W-1', stream: 'sup: s1', assignments: [{ id: 'R1', status: 'started' }] } } };
+  const plan = (st, launched) => planSeatRestarts(seats, agents, st, { now: '2026-11-11T23:00:00.000Z', hourUtc: 10, enabled: true, done: { 'board lead': '2026-11-11', 'sup: s1': '2026-11-11' }, launched }).map(r => r.seat.label);
+  const old = { 'board lead': 'claude --agent factory-lead | caffeinate claude --agent factory-lead', 'sup: s1': 'claude --agent stream-supervisor' };
+  assert.deepEqual(plan(state, old), ['board lead'], 'the supervisor is mid-job, so it waits');
+  assert.deepEqual(plan({ ...state, work: {} }, old), ['board lead', 'sup: s1']);
+  assert.deepEqual(plan({ ...state, work: {} }, { 'board lead': 'claude --permission-mode auto --model haiku --agent factory-lead', 'sup: s1': 'claude --permission-mode auto --agent stream-supervisor' }), []);
+  assert.deepEqual(plan({ ...state, work: {} }, { 'board lead': 'claude --permission-mode auto --agent factory-lead' }), ['board lead'], 'a model change counts too; an unread line never does');
+});
+
 test("a running agent seat with no herdr agent name gets its name, so `herdr agent prompt <seat>` reaches it (W-495: local-head started by hand)", () => {
   const plan = planFactory(seatsOf(config), [
     pane('local-head', 'Main', 'Local head', 'claude --agent local-head'),

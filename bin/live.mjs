@@ -36,7 +36,7 @@ import { runBrakeman, AUDIT_CHECK } from '../sources/audit.mjs';
 import { buildProjects, planBranches, planningMergeWaits, inferRoots, projectNote, projectRoots, resolveSpec, specFollowUps, specView, triageCreates, taskOf } from '../core/projects.mjs';
 import { threadSnapshot, threadNews, backportCreate, hotfixStamp, twoGates } from '../core/support.mjs';
 import { list as readFleet, herdrRaw } from '../fleet/herdr.mjs';
-import { seatsOf, planSeatRestarts, stopSeat, startSeat, seatUp, seatRenames } from '../fleet/factory.mjs';
+import { seatsOf, planSeatRestarts, stopSeat, startSeat, seatUp, seatRenames, argvOf, staleLaunch } from '../fleet/factory.mjs';
 import { toolsFor } from '../mcp/server.mjs';
 import { roleOf } from '../core/api.mjs';
 import { LEAD_ROLE, DEVELOPER_ROLE } from '../core/capabilities.mjs';
@@ -912,10 +912,12 @@ async function seatRestartTick() {
   const seats = seatsOf(config);
   const context = await readSeatContext(seats, agents, config.seatRecycle, async pane => (await herdrRaw('pane', 'process-info', '--pane', pane)).process_info.foreground_processes);
   apply(contextNotices(context, config.seatRecycle.noticeTokens, store.state.messages), 'factory (context notice)');
-  for (const { seat, pane, startOnly } of planSeatRestarts(seats, agents, store.state, { now: now(), ...config.seatRecycle, done: restartedOn, toolsOf, toolsDone, failedAt: seatFailedAt, context, contextDone })) {
+  const launched = {};
+  for (const seat of seats.filter(s => s.kind === 'claude' && !s.stays && !s.resume)) { const a = agents.find(x => x.label === seat.label && x.agent === 'claude'); if (a?.ref) launched[seat.label] = await argvOf(herdrRaw, a.ref).catch(() => null); }
+  for (const { seat, pane, startOnly } of planSeatRestarts(seats, agents, store.state, { now: now(), ...config.seatRecycle, done: restartedOn, toolsOf, toolsDone, failedAt: seatFailedAt, context, contextDone, launched })) {
     const a = agents.find(x => x.label === seat.label);
     const ctx = context[seat.label], over = ctx && config.seatRecycle?.contextTokens?.[seat.role] <= ctx.tokens && contextDone[seat.label]?.sid !== ctx.sid;
-    const why = startOnly ? 'its last restart left it at the shell' : over ? `its context reached ${Math.round(ctx.tokens / 1000)}k` : a?.agent && a.agent !== seat.kind ? `switching from ${a.agent} to ${seat.kind}` : toolsDone[seat.label] !== toolsOf(seat) ? 'its factory tools changed' : 'daily fresh start';
+    const why = startOnly ? 'its last restart left it at the shell' : over ? `its context reached ${Math.round(ctx.tokens / 1000)}k` : a?.agent && a.agent !== seat.kind ? `switching from ${a.agent} to ${seat.kind}` : toolsDone[seat.label] !== toolsOf(seat) ? 'its factory tools changed' : staleLaunch(seat, launched[seat.label]) ? 'its launch line changed' : 'daily fresh start';
     if (DRY) { once(`dry run: would restart ${seat.label}`); continue; }
     const stopped = startOnly || await stopSeat(seat, pane, herdrRaw).catch(e => { log(`seat restart ${seat.label}: ${e.message}`); return false; });
     const started = stopped && await startSeat(seat, pane, herdrRaw).then(() => seatUp(seat, pane, herdrRaw), e => { log(`seat restart ${seat.label}: start failed: ${e.message}`); return false; });

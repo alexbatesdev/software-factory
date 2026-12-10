@@ -120,7 +120,7 @@ export async function slotFor(seat, herdr, cwd = seat.cwd) {
  * @param agents [{label, ref, status}] from the fleet read @param state {messages, work}
  * @param opts {now, hourUtc, enabled, done: {label: 'YYYY-MM-DD' last restarted}} @returns [{seat, pane}]
  */
-export function planSeatRestarts(seats, agents, state, { now, hourUtc = 10, enabled = false, done = {}, toolsOf = null, toolsDone = {}, failedAt = {}, retryMs = 1800000, context = {}, contextTokens = {}, contextDone = {} }) {
+export function planSeatRestarts(seats, agents, state, { now, hourUtc = 10, enabled = false, done = {}, toolsOf = null, toolsDone = {}, failedAt = {}, retryMs = 1800000, context = {}, contextTokens = {}, contextDone = {}, launched = {} }) {
   // From the quiet hour on, so a seat busy through it restarts at its first idle gap that day (W-879).
   const day = String(now).slice(0, 10), daily = new Date(now).getUTCHours() >= hourUtc;
   if (!enabled) return [];
@@ -128,7 +128,7 @@ export function planSeatRestarts(seats, agents, state, { now, hourUtc = 10, enab
   // A seat whose role's board tools changed since it started (W-431) restarts at its next gap, whatever the hour.
   // So does a seat whose pane runs the other agent (W-557: switched in config).
   const switched = s => { const a = agents.find(x => x.label === s.label); return !!a?.agent && a.agent !== s.kind; };
-  const due = s => (daily && done[s.label] !== day) || (!!toolsOf && toolsDone[s.label] !== toolsOf(s)) || switched(s) || overContext(s);
+  const due = s => (daily && done[s.label] !== day) || (!!toolsOf && toolsDone[s.label] !== toolsOf(s)) || switched(s) || overContext(s) || staleLaunch(s, launched[s.label]);
   // W-879: a seat whose context passed its role's limit rolls over at its next safe gap, once per session.
   // An hour between rollovers, so a seat that reads a huge handoff at start can't restart at every gap.
   const overContext = s => { const c = context[s.label], lim = contextTokens[s.role], last = contextDone[s.label];
@@ -151,6 +151,16 @@ const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, 
 /** The pane's foreground command lines, joined. */
 export const argvOf = async (herdr, pane) => ((await herdr('pane', 'process-info', '--pane', pane).catch(() => null))?.process_info?.foreground_processes || []).map(x => (x.argv || []).join(' ')).join(' | ');
 
+/** The arguments a seat's agent starts with (pure). */
+export function seatArgs(seat, pane) {
+  const own = seat.kind === 'codex' ? ['-c', `shell_environment_policy.set.HERDR_PANE_ID="${pane}"`, '-c', `mcp_servers.software-factory.env.HERDR_PANE_ID="${pane}"`, '-c', 'check_for_update_on_startup=false', ...(seat.codexArgs || []), ...(seat.tune?.model ? ['-c', `model="${seat.tune.model}"`] : []), ...(seat.tune?.effort ? ['-c', `model_reasoning_effort="${seat.tune.effort}"`] : [])] : [];
+  return seat.kind === 'codex' ? (seat.resume ? ['resume', ...own, seat.resume] : seat.role ? [...own,`You are the "${seat.label}" seat of the software factory. Read ${os.homedir()}/Code/.claude/agents/${seat.role}.md now and act as that role for this whole session. Your factory tools are the software-factory MCP tools; the factory knows your seat from your pane label.`] : [])
+    : ['--permission-mode', 'auto', ...(seat.tune?.model ? ['--model', seat.tune.model] : []), ...(seat.tune?.effort ? ['--effort', seat.tune.effort] : []), ...(seat.role ? ['--agent', seat.role] : [])];
+}
+
+/** A Claude seat whose running command line is not its launch line (auto mode, its model): it restarts at its next gap (Alex 12-10, M-9531). */
+export const staleLaunch = (seat, argv) => seat.kind === 'claude' && argv != null && !argv.includes(['claude', ...seatArgs(seat)].join(' '));
+
 /** Start a seat's process in its pane, as `factory.mjs up` does. */
 export async function startSeat(seat, pane, herdr) {
   if (seat.kind === 'shell') return herdr('pane', 'run', pane, `cd ${JSON.stringify(home(seat.cwd))} && ${seat.run.replace(/~\//g, `${os.homedir()}/`)}`);
@@ -158,9 +168,7 @@ export async function startSeat(seat, pane, herdr) {
   // Codex sessions run in one shared app-server daemon whose environment names the pane that started it, so each Codex
   // seat is told its own pane, for its commands and for the factory server that finds its seat by pane (W-560, W-557).
   // No "Update available" dialog parks a host Codex seat at start; W-299 covers sbx workers (W-669).
-  const own = seat.kind === 'codex' ? ['-c', `shell_environment_policy.set.HERDR_PANE_ID="${pane}"`, '-c', `mcp_servers.software-factory.env.HERDR_PANE_ID="${pane}"`, '-c', 'check_for_update_on_startup=false', ...(seat.codexArgs || []), ...(seat.tune?.model ? ['-c', `model="${seat.tune.model}"`] : []), ...(seat.tune?.effort ? ['-c', `model_reasoning_effort="${seat.tune.effort}"`] : [])] : [];
-  const args = seat.kind === 'codex' ? (seat.resume ? ['resume', ...own, seat.resume] : seat.role ? [...own,`You are the "${seat.label}" seat of the software factory. Read ${os.homedir()}/Code/.claude/agents/${seat.role}.md now and act as that role for this whole session. Your factory tools are the software-factory MCP tools; the factory knows your seat from your pane label.`] : [])
-    : ['--permission-mode', 'auto', ...(seat.tune?.model ? ['--model', seat.tune.model] : []), ...(seat.tune?.effort ? ['--effort', seat.tune.effort] : []), ...(seat.role ? ['--agent', seat.role] : [])];
+  const args = seatArgs(seat, pane);
   await pause(4000); // a fresh shell isn't ready for agent start straight away
   try { return await herdr('agent', 'start', slug(seat.label), '--kind', seat.kind, '--pane', pane, '--', ...args); }
   catch (e) {
