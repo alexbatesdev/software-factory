@@ -8,6 +8,9 @@ export const DECISION_ID = /^(TB|DQ)-\d+$/;
 const DQ_FROM = '2026-12-04T20:15:00.000Z';
 /** Phase 5: what kind of escalation a question is, so Slack routing (Phase 5.5) can pick who it goes to. Optional. */
 export const ESCALATION_TAGS = ['pr-proposal', 'key-decision', 'ambiguous-task', 'prod-query', 'product-decision', 'other'];
+/** Where the factory asked a question off the dashboard, named for people: one place decides it for relays and the away report. */
+const PLACES = { thread: r => `review thread ${r.url || r.target}`, pr: r => `PR discussion ${r.url || r.target}`, teamwork: r => `Teamwork task ${r.target}` };
+export const placeName = r => PLACES[r.channel](r);
 
 /** Apply an ask / answer / route / question_ack / question_amend row to state.questions in place; returns the question id. */
 export function foldQuestion(state, { kind, target, payload: p, ctx }) {
@@ -21,7 +24,7 @@ export function foldQuestion(state, { kind, target, payload: p, ctx }) {
     if (p.threadId) {
       const w = state.work[p.work] || fail('A question on a review thread needs the work item whose PR has it.');
       if (!(w.findings || []).some(f => f.source?.type === 'threads' && f.source.ids?.includes(p.threadId))) fail(`GitHub never reported thread ${p.threadId} on ${p.work}'s PR.`);
-      thread = { id: p.threadId, pr: w.links.pr, url: null, postedAt: null };
+      thread = { id: p.threadId, pr: w.links.pr };
     }
     // The ask row records its series, so a replay numbers it exactly as it was first filed.
     const id = p.series === 'SO' ? `SO-${(state.nextCheckpoint = (state.nextCheckpoint || 1) + 1) - 1}` : `${ctx.now >= DQ_FROM ? 'DQ' : 'TB'}-${state.nextQuestion++}`;
@@ -60,15 +63,10 @@ export function foldQuestion(state, { kind, target, payload: p, ctx }) {
     // Settled without an answer, e.g. Alex merged the record's PR past it (W-248).
     if (q.status !== 'open') fail(`${target} is not open.`);
     Object.assign(next, { status: 'superseded', verificationNote: String(p.note || '').slice(0, 500), verificationSource: `closed by ${ctx.by}` });
-  } else if (kind === 'question_thread') {
-    // The factory asked it on its review thread; a teammate's reply there answers it.
-    if (!q.thread) fail(`${target} names no review thread.`);
-    if (q.thread.postedAt) fail(`${target} is already on its thread.`);
-    next.thread = { ...q.thread, url: p.url || null, postedAt: ctx.now };
   } else if (kind === 'question_route') {
-    // W-640: asked where its owners decide it, the Teamwork task (product) or the PR discussion (dev).
+    // W-639/W-640: asked where its owners decide it: its review thread, the Teamwork task (product) or the PR discussion (dev).
     if (q.route) fail(`${target} was already asked on ${q.route.channel}.`);
-    if (!['teamwork', 'pr'].includes(p.channel) || !p.target) fail('A routed question names its channel (teamwork or pr) and target.');
+    if (!PLACES[p.channel] || !p.target) fail(`A routed question names its channel (${Object.keys(PLACES).join(', ')}) and target.`);
     next.route = { channel: p.channel, target: String(p.target), url: p.url || null, postedAt: ctx.now };
   } else if (kind === 'question_reply') {
     // A teammate's reply where the factory asked it; local-head judges whether it answers (Alex, 11-21).

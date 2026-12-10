@@ -28,7 +28,7 @@ export const emptyState = () => ({ work: {}, questions: {}, threads: {}, taskReq
 const SAME_WORK_BOTH_FROM = '2026-12-04T19:45:00.000Z';
 export const SAFETY_STOP = /\bsafety stop\b/i;
 // W-885: features Alex flips from the dashboard; the logged flip wins over config.json until flipped again.
-export const FEATURE_TOGGLES = ['prThreadQuestions', 'decisionRouting', 'escalation', 'rerequest', 'ciRerun', TWO_GATES, 'priorityScore', 'routines'];
+export const FEATURE_TOGGLES = ['decisionRouting', 'escalation', 'rerequest', 'ciRerun', TWO_GATES, 'priorityScore', 'routines'];
 export const featureOn = (state, cfg, name) => state.toggles?.[name]?.enabled ?? cfg?.[name]?.enabled === true;
 export const supportOf = (state, id, now = SAME_WORK_BOTH_FROM) => supportChain(state, id, new Set(), now).some(w => w.support);
 /** The record and those it was filed from, under or as the same work as, nearest first, stopping at a record marked not support: the one chain support follows. */
@@ -162,7 +162,7 @@ export function fold(state, row, { supervisors = [] } = {}) {
   if (RESTART_KINDS.includes(kind)) { foldRestart(state, row, observed); state.seq = row.seq; return null; }
   if (kind === 'support_pause') { state.supportPause = payload.paused ? { at: observed.now, by: observed.by } : null; state.seq = row.seq; return null; }
   if (kind === 'message' || kind === 'ack_message') { const m = foldMessage(state, row); state.seq = row.seq; return m; }
-  if (['ask', 'answer', 'route', 'question_ack', 'question_verify', 'question_close', 'question_amend', 'question_thread', 'question_route', 'question_reply', 'question_supersede'].includes(kind)) {
+  if (['ask', 'answer', 'route', 'question_ack', 'question_verify', 'question_close', 'question_amend', 'question_route', 'question_reply', 'question_supersede'].includes(kind)) {
     const q = foldQuestion(state, row);
     // The last answer frees a record waiting in clarification, by the same rule as triage (V1 did this after every answer).
     const w = state.work[state.questions[q]?.work];

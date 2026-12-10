@@ -8,7 +8,7 @@ import { openStore, featureOn, FEATURE_TOGGLES } from '../core/store.mjs';
 import { createApi } from '../core/api.mjs';
 
 // W-885: Alex flips the W-639 and W-640 away features from the dashboard, no config edit or restart.
-const T = '2026-12-07T22:00:00.000Z', config = { roles: {}, routing: { supervisors: {} }, prThreadQuestions: { enabled: false }, decisionRouting: { enabled: true }, escalation: { enabled: false }, rerequest: { enabled: false }, ciRerun: { enabled: false } };
+const T = '2026-12-07T22:00:00.000Z', config = { roles: {}, routing: { supervisors: {} }, decisionRouting: { enabled: true }, escalation: { enabled: false }, rerequest: { enabled: false }, ciRerun: { enabled: false } };
 
 async function serve() {
   const store = openStore(':memory:', { supervisors: [] });
@@ -23,20 +23,20 @@ test('the board shows each feature as config sets it until Alex flips it, then a
   const f = await serve();
   try {
     const off = { enabled: false };
-    assert.deepEqual((await f.board()).toggles, { prThreadQuestions: off, decisionRouting: { enabled: true }, escalation: off, rerequest: off, ciRerun: off, supportTwoGates: off, priorityScore: off, routines: off });
-    assert.equal((await f.flip({ name: 'prThreadQuestions', enabled: true })).status, 200);
+    assert.deepEqual((await f.board()).toggles, { decisionRouting: { enabled: true }, escalation: off, rerequest: off, ciRerun: off, supportTwoGates: off, priorityScore: off, routines: off });
+    assert.equal((await f.flip({ name: 'escalation', enabled: true })).status, 200);
     assert.equal((await f.flip({ name: 'decisionRouting', enabled: false })).status, 200);
-    assert.deepEqual((await f.board()).toggles, { prThreadQuestions: { enabled: true, at: T, by: 'Alex (dashboard)' }, decisionRouting: { enabled: false, at: T, by: 'Alex (dashboard)' }, escalation: off, rerequest: off, ciRerun: off, supportTwoGates: off, priorityScore: off, routines: off });
+    assert.deepEqual((await f.board()).toggles, { decisionRouting: { enabled: false, at: T, by: 'Alex (dashboard)' }, escalation: { enabled: true, at: T, by: 'Alex (dashboard)' }, rerequest: off, ciRerun: off, supportTwoGates: off, priorityScore: off, routines: off });
   } finally { f.close(); }
 });
 
 test('a flip is an event in the log, so it survives a restart and wins over config.json', () => {
   const db = join(mkdtempSync(join(tmpdir(), 'spamton-toggle-')), 'f.db');
   const s = openStore(db, { supervisors: [] });
-  s.append({ kind: 'feature_toggle', payload: { name: 'prThreadQuestions', enabled: true } }, { now: T, by: 'Alex (dashboard)' });
+  s.append({ kind: 'feature_toggle', payload: { name: 'escalation', enabled: true } }, { now: T, by: 'Alex (dashboard)' });
   s.close?.();
   const replayed = openStore(db, { supervisors: [] });
-  assert.equal(featureOn(replayed.state, { prThreadQuestions: { enabled: false } }, 'prThreadQuestions'), true);
+  assert.equal(featureOn(replayed.state, { escalation: { enabled: false } }, 'escalation'), true);
   assert.equal(featureOn(replayed.state, { decisionRouting: { enabled: false } }, 'decisionRouting'), false, 'unflipped features follow config.json');
   replayed.close?.();
 });
@@ -45,6 +45,7 @@ test('a feature not on the dashboard list can not be flipped', async () => {
   const f = await serve();
   try {
     assert.equal((await f.flip({ name: 'taskCases', enabled: true })).status, 400);
+    assert.equal((await f.flip({ name: 'prThreadQuestions', enabled: true })).status, 400, 'review-thread questions ride on decisionRouting');
     assert.equal(f.store.state.toggles, undefined);
   } finally { f.close(); }
 });

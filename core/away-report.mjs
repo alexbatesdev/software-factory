@@ -1,7 +1,7 @@
-// What the factory did through Alex's away toggles (W-639 review threads, W-640 decision routing), read from the event
+// What the factory did through Alex's decision routing (W-639 review threads, W-640 tasks and PR discussions), read from the event
 // store: each question it asked off the dashboard, the replies there, how each was settled, and what followed.
-const where = q => q.thread?.postedAt ? { at: q.thread.postedAt, place: `review thread ${q.thread.url || q.thread.id}` }
-  : q.route ? { at: q.route.postedAt, place: q.route.channel === 'pr' ? `PR discussion ${q.route.url || q.route.target}` : `Teamwork task ${q.route.target}` } : null;
+import { placeName } from './questions.mjs';
+const where = q => q.route ? { at: q.route.postedAt, place: placeName(q.route) } : null;
 const line = s => String(s || '').replace(/\s+/g, ' ').trim();
 
 export function awayReport(state, { since, until = '9999' }) {

@@ -46,7 +46,7 @@ import { promisify } from 'node:util';
 import { createLogWake } from '../wake/log.mjs';
 import { reconcile as reconcileBlocked, nextAlert, afterRestart, prune as pruneBlocked } from '../core/blocked-alert.mjs';
 import { syncResolvedThreads } from '../effects/threads.mjs';
-import { syncQuestionThreads, syncQuestionRoutes } from '../effects/question-threads.mjs';
+import { syncQuestionPosts } from '../effects/question-posts.mjs';
 import { autoReadyTick } from '../effects/pr-ready.mjs';
 import { planRecycles, toollessWorkers, releaseFinished, blockKey, diskNote, hungWorkers, execDetail } from '../core/recycle.mjs';
 import { retainArtifacts, unretainedStreams, storeBytes, looksSecret } from '../core/artifacts.mjs';
@@ -493,9 +493,7 @@ async function githubTick() {
     await syncResolvedThreads(store, gh, now, { me: config.githubLogin, prState: u => openPrs.get(u)?.state || null });
     // Read fresh each tick, so a dashboard flip or a config.json edit applies with no restart (W-639, W-640, W-885).
     const fresh = (() => { try { return JSON.parse(readFileSync(join(ROOT, 'config.json'), 'utf8')); } catch { return {}; } })();
-    const ptq = featureOn(store.state, fresh, 'prThreadQuestions'), prState = u => openPrs.get(u)?.state || null;
-    await syncQuestionThreads(store, gh, now, { me: config.githubLogin, enabled: ptq, prState, log: once });
-    await syncQuestionRoutes(store, { gh, tw: { post: postTaskComment, comments: taskComments } }, now, { me: config.githubLogin, enabled: featureOn(store.state, fresh, 'decisionRouting'), threadsOn: ptq, prState, log: once });
+    await syncQuestionPosts(store, { gh, tw: { post: postTaskComment, comments: taskComments } }, now, { me: config.githubLogin, enabled: featureOn(store.state, fresh, 'decisionRouting'), prState: u => openPrs.get(u)?.state || null, log: once });
     await alexReviewTick();
   } catch (e) { log(`github: ${e.message}`); }
 }
