@@ -54,6 +54,12 @@ export function pendingArtifacts(state) {
   return out;
 }
 
+// An sbx worker's checkout sits at the same absolute path inside its VM, so a host path missing on the host is tried there (W-1025).
+async function readHostOrSandbox(io, w, path) {
+  try { return { bytes: await io.readHost(path), found: path }; }
+  catch (e) { if (e.code !== 'ENOENT' || !path.startsWith('/') || !io.readSandbox) throw e; return io.readSandbox(w.stream, path); }
+}
+
 /**
  * Copy each pending review's report into `root` and record it.
  * io: {readHost(path) → Buffer, readSandbox(stream, relPath) → {bytes, found}, now(), root, only?(w) → bool}
@@ -65,7 +71,7 @@ export async function retainArtifacts(store, io) {
     const record = p => store.append({ kind: 'artifact', payload: { ...base, ...p } }, { now: io.now(), by: 'factory (artifacts)' });
     if (at.from === 'none') { record({ status: 'no_file' }); continue; }
     try {
-      const got = at.from === 'host' ? { bytes: await io.readHost(at.path), found: at.path } : await io.readSandbox(w.stream, at.path);
+      const got = at.from === 'host' ? await readHostOrSandbox(io, w, at.path) : await io.readSandbox(w.stream, at.path);
       const bytes = Buffer.from(got.bytes);
       if (bytes.length > MAX_BYTES) { record({ status: 'failed', detail: `${bytes.length} bytes is over the ${MAX_BYTES}-byte limit` }); continue; }
       if (looksSecret(bytes)) { record({ status: 'withheld', found: got.found, detail: 'looks like it holds a credential; not stored' }); continue; }

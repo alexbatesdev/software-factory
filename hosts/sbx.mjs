@@ -87,7 +87,7 @@ git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r d; do
 done; true`;
 
 /** A report a review linked by a checkout-relative path, or one starting with a sibling worktree's folder (W-513): the first match. */
-export const reportCmd = rel => `cd "$WORKSPACE_DIR" 2>/dev/null || cd ${BUILT_RAILS_SBX}
+export const reportCmd = rel => rel.startsWith('/') ? `[ -f "${rel}" ] || exit 3; echo "${rel}"; base64 < "${rel}" | tr -d '\\n'` : `cd "$WORKSPACE_DIR" 2>/dev/null || cd ${BUILT_RAILS_SBX}
 for d in $(git worktree list --porcelain | sed -n 's/^worktree //p'); do for f in "$d/${rel}" "$(dirname "$d")/${rel}"; do [ -f "$f" ] && { echo "$f"; base64 < "$f" | tr -d '\\n'; exit 0; }; done; done; exit 3`;
 export async function readReport(sandbox, rel) {
   if (!/^[\w./-]+$/.test(rel) || rel.includes('..')) throw new Error(`${rel} is not a checkout path`);

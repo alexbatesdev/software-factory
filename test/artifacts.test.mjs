@@ -140,3 +140,23 @@ test('a report not found in any worktree gets a second round of tries, then stop
   assert.equal(pendingArtifacts(state(6, 'wt-w513-r1/tmp/x.md is in no worktree of box')).length, 0, 'then stops');
   assert.equal(pendingArtifacts(state(3, 'over the byte limit')).length, 0, 'other failures keep the first limit');
 });
+
+test("a host path missing on the host is read from the worker's sandbox, where an sbx checkout keeps the same path (W-1025)", async () => {
+  const root = mkdtempSync(join(tmpdir(), 'spamton-art-'));
+  const store = reviewed('/Users/dev/Code/repos/w996-r2/tmp/internal-review-9445.md');
+  const missing = Object.assign(new Error('ENOENT: no such file'), { code: 'ENOENT' }), asked = [];
+  await retainArtifacts(store, { readHost: async () => { throw missing; }, readSandbox: async (stream, path) => { asked.push([stream, path]); return { bytes: Buffer.from('ok'), found: path }; }, now: () => T, root });
+  assert.deepEqual(asked, [[SUP, '/Users/dev/Code/repos/w996-r2/tmp/internal-review-9445.md']]);
+  assert.equal(Object.values(store.state.artifacts)[0].status, 'retained');
+});
+
+test('the sandbox lookup reads an absolute report path as it is, and exits 3 when it is missing (W-1025)', async () => {
+  const { reportCmd } = await import('../hosts/sbx.mjs');
+  const { execFileSync, spawnSync } = await import('node:child_process');
+  const dir = mkdtempSync(join(tmpdir(), 'spamton-abs-')), f = join(dir, 'internal-review-9445.md');
+  writeFileSync(f, 'report');
+  const [found, b64] = execFileSync('bash', ['-c', reportCmd(f)]).toString().split('\n');
+  assert.equal(found, f);
+  assert.equal(Buffer.from(b64, 'base64').toString(), 'report');
+  assert.equal(spawnSync('bash', ['-c', reportCmd(join(dir, 'gone.md'))]).status, 3);
+});
