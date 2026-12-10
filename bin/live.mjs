@@ -22,6 +22,7 @@ import { loadNotifierCache, saveNotifierCache } from '../core/notifier-cache.mjs
 import { serverBehindNote, routeOf, openRounds } from '../core/notifier.mjs';
 import { autoDispatchPlan, busyStreams, workersDown, resumeTold, toldRequests as toldNow, dispatches, startedOn } from '../core/dispatch.mjs';
 import { scoutPlan } from '../core/scout.mjs';
+import { routinePlan } from '../core/routines.mjs';
 import { mergeCloses, mergeCommands, holdReleases, closedPrWithdrawals, closedPrAsks, staleRestartParks, productionChecks, needsBackport, watched, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
 import { TERMINAL, PRODUCTION, targetsProduction, trackOf, stranded, heldReviewed, waitsOnQuestion, observeHealth, skipNotes, REVIEW_CAP_FROM, settledRequests } from '../core/work.mjs';
 import { readPrLines, readPrHealth, readPrs, readMain, readCompare, readGrowth, readOpenPrFiles, readTeamPrs, readOpenPrsInto } from '../sources/github.mjs';
@@ -206,6 +207,11 @@ function autoDispatchTick() {
       { kind: 'event', target: p.id, payload: { type: 'note', text: `Auto-dispatched to ${p.to}: ${p.reason}.` } },
     ];
     try { store.appendAll(cmds, by(who)); log(`dispatch ${p.id} -> ${p.to}`); } catch (e) { log(`dispatch ${p.id} refused: ${e.message}`); }
+  }
+  if (featureOn(store.state, config, 'routines')) {
+    const r = routinePlan(views, config.routines, now(), store.state.toggles?.routines?.at);
+    if (!r.create) once(`routines: ${r.reason}`);
+    else try { const { id } = store.append({ kind: 'create', payload: r.create }, by('factory (routine)')); log(`routine ${r.name}: ${id}`); } catch (e) { once(`routine ${r.name} refused: ${e.message}`); }
   }
   // After allocating delivery, offer the next distinct Sentry search to a remaining healthy sandbox stream.
   const scout = fleet && scoutPlan(views, plan, { supervisors: config.routing.supervisors, drain: held, toldRequests, scout: config.scout }, now());

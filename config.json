@@ -70,6 +70,18 @@
     "retryHours": 6,
     "maxUntriaged": 5
   },
+  "routines": {
+    "_doc": "Phase 6 (toggle Routines, off by default): each due occurrence becomes one ready record, priority 4. Monthly on schedule.day (1 to 28) at schedule.hour UTC. <month> in branch is the occurrence's yyyy-mm.",
+    "mutation-monthly": {
+      "schedule": { "day": 1, "hour": 6 },
+      "title": "Monthly mutation-tester run",
+      "objective": "Monthly mutation-tester run on the host stream. Brief: ~/Code/plans/mutation-monthly-brief.md (report only: no PRs, no tool changes). Report to ~/Code/plans/mutation-monthly-<yyyy-mm>-report.md, then record done --no-change with the main SHA it ran on and the report as evidence; each confirmed gap is a discovery on this record.",
+      "kind": "research",
+      "repo": "built-rails",
+      "branch": "alex/test-quality/mutation-gaps-<month>",
+      "effort": "medium"
+    }
+  },
   "buckets": {
     "order": [
       "untriaged",
