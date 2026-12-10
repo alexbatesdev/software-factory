@@ -132,9 +132,9 @@ export function inboxCommands(state, cfg, fleet = null) {
     for (const d of owners.due) cmds.push(msg(d.to, d.work, { idleOwner: `${d.to}/${fleet.now}` }, `You're idle and own ${d.count} open record(s). Next: ${d.work} ${quote(d.title)}. Work it, or park it with progress waitingOn (what blocks it) so it stops counting.`));
     watches = { workerStops: stops.watch, blockedWorkers: blocked.watch, idleQueues: idle.watch, idleOwners: owners.watch };
     const GHOST_GRACE_MS = 5 * 60000;
-    // A started assignment whose owner has no pane will never report (W-178). Stream workers have their own stop check.
+    // A started assignment whose owner has no pane will never report (W-178). A host worker's pane may carry only its agent name (M-9584). Stream workers have their own stop check.
     // ponytail: "sbx: " prefix stands in for "a stream's worker"; pass the worker labels if another worker naming appears.
-    const live = new Set([...(fleet.others || []), ...fleet.units.flatMap(u => [u.supervisor, u.worker].filter(Boolean))].map(a => a.label));
+    const live = new Set([...(fleet.others || []), ...fleet.units.flatMap(u => [u.supervisor, u.worker].filter(Boolean))].flatMap(a => [a.label, a.name]));
     const lead = cfg.triage?.seat || 'factory lead';
     for (const w of Object.values(state.work).filter(x => !['done', 'cancelled'].includes(x.phase))) for (const a of w.assignments || []) {
       const key = `${w.id}/${a.id}/v${a.version ?? 1}`;
