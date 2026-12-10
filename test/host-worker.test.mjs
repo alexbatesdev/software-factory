@@ -18,7 +18,7 @@ else ${echoArgs}`, { mode: 0o700 });
     cwd: dir, env: { ...process.env, PATH: dir + ':' + process.env.PATH }, input: '', encoding: 'utf8',
   }));
   const claude = run(['start', 'job-1', 'pane-1', 'high']), review = run(['review']);
-  assert.deepEqual(claude, ['agent', 'start', 'job-1', '--kind', 'claude', '--pane', 'pane-1', '--', '--strict-mcp-config', '--add-dir', join(homedir(), 'Code', 'plans'), '--effort', 'high']);
+  assert.deepEqual(claude, ['agent', 'start', 'job-1', '--kind', 'claude', '--pane', 'pane-1', '--', '--permission-mode', 'auto', '--strict-mcp-config', '--add-dir', join(homedir(), 'Code', 'plans'), '--effort', 'high']);
   const { startArgs } = await import('../bin/host-worker.mjs');
   const cwd = process.cwd(), path = process.env.PATH;
   process.chdir(dir); process.env.PATH = dir + ':' + path;

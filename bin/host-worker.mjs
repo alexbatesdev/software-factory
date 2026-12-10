@@ -12,7 +12,7 @@ import { streamAgent } from '../core/agents.mjs';
 export function startArgs(agent, label, pane, effort) {
   const tail = agent === 'codex'
     ? ['--no-daemon', ...restrictMcp([]), '-c', 'check_for_update_on_startup=false', ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), '--sandbox', 'workspace-write', '--ask-for-approval', 'on-request']
-    : ['--strict-mcp-config', '--add-dir', join(homedir(), 'Code', 'plans'), ...(effort ? ['--effort', effort] : [])];
+    : ['--permission-mode', 'auto', '--strict-mcp-config', '--add-dir', join(homedir(), 'Code', 'plans'), ...(effort ? ['--effort', effort] : [])];
   return ['agent', 'start', label, '--kind', agent, '--pane', pane, '--', ...tail];
 }
 

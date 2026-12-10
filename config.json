@@ -211,8 +211,7 @@
       },
       {
         "label": "agent-unblocker", "stays": true,
-        "kind": "codex",
-        "resume": "01a135e3-f926-7140-956a-32527db91cf6",
+        "kind": "claude",
         "workspace": "Main",
         "tab": "Agent Unblocker"
       }

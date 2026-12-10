@@ -160,7 +160,7 @@ export async function startSeat(seat, pane, herdr) {
   // No "Update available" dialog parks a host Codex seat at start; W-299 covers sbx workers (W-669).
   const own = seat.kind === 'codex' ? ['-c', `shell_environment_policy.set.HERDR_PANE_ID="${pane}"`, '-c', `mcp_servers.software-factory.env.HERDR_PANE_ID="${pane}"`, '-c', 'check_for_update_on_startup=false', ...(seat.codexArgs || [])] : [];
   const args = seat.kind === 'codex' ? (seat.resume ? ['resume', ...own, seat.resume] : seat.role ? [...own,`You are the "${seat.label}" seat of the software factory. Read ${os.homedir()}/Code/.claude/agents/${seat.role}.md now and act as that role for this whole session. Your factory tools are the software-factory MCP tools; the factory knows your seat from your pane label.`] : [])
-    : seat.role ? ['--agent', seat.role] : [];
+    : ['--permission-mode', 'auto', ...(seat.role ? ['--agent', seat.role] : [])];
   await pause(4000); // a fresh shell isn't ready for agent start straight away
   try { return await herdr('agent', 'start', slug(seat.label), '--kind', seat.kind, '--pane', pane, '--', ...args); }
   catch (e) {

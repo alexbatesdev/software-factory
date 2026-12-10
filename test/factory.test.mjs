@@ -228,6 +228,17 @@ test("a Codex seat is told its own pane: the shared Codex daemon's environment n
   assert.equal(calls.find(c => c[1] === 'start').at(-1), 'abc', 'resume keeps its session id last');
 });
 
+test('every Claude seat starts in auto permission mode, with or without a role (W-1021)', async () => {
+  const { startSeat } = await import('../fleet/factory.mjs');
+  const calls = [], herdr = async (...a) => { calls.push(a); return {}; };
+  for (const seat of [{ label: 'local-head', kind: 'claude', role: 'local-head' }, { label: 'agent-unblocker', kind: 'claude' }]) {
+    calls.length = 0;
+    await startSeat(seat, 'p1', herdr);
+    const start = calls.find(c => c[1] === 'start');
+    assert.deepEqual(start.slice(start.indexOf('--') + 1), ['--permission-mode', 'auto', ...(seat.role ? ['--agent', seat.role] : [])]);
+  }
+});
+
 test('a seat start herdr reports failed counts as started when the agent is running in the pane (W-557)', async () => {
   const { startSeat } = await import('../fleet/factory.mjs');
   const herdr = async (...a) => {
@@ -305,7 +316,8 @@ test('DQ-335: a Main seat receives one context notice per session and is never s
   const { readSeatContext, contextNotices } = await import('../fleet/context.mjs');
   const { openStore } = await import('../core/store.mjs');
   const cfg = JSON.parse(readFileSync(new URL('../config.json', import.meta.url), 'utf8'));
-  const policy = cfg.seatRecycle, seats = seatsOf(cfg), labels = ['local-head', 'factory-developer', 'agent-unblocker'];
+  const codexSeat = s => s.label === 'agent-unblocker' ? { ...s, kind: 'codex', resume: '01a135e3-f926-7140-956a-32527db91cf6' } : s;
+  const policy = cfg.seatRecycle, seats = seatsOf(cfg).map(codexSeat), labels = ['local-head', 'factory-developer', 'agent-unblocker'];
   assert.deepEqual(Object.keys(policy.noticeTokens).sort(), [...labels].sort());
   const agents = seats.map(seat => ({ label: seat.label, agent: seat.kind, ref: seat.label, status: 'working',
     session: seat.label === 'agent-unblocker' ? null : seat.label + '-session' }));
