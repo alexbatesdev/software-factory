@@ -24,9 +24,22 @@ export function refreshAgents(config, fresh) {
   const changed = [], set = (o, k, v, label) => { if ((o[k] ?? null) !== (v ?? null)) { if (v == null) delete o[k]; else o[k] = v; changed.push(label); } };
   for (const [label, s] of Object.entries(config.routing?.supervisors || {})) {
     const f = fresh.routing?.supervisors?.[label];
-    if (f) { set(s, 'agent', f.agent, label); set(s, 'supervisorKind', f.supervisorKind, label); }
+    if (f) { set(s, 'agent', f.agent, label); set(s, 'supervisorKind', f.supervisorKind, label); set(s, 'hold', f.hold, label); }
   }
   for (const s of config.factory?.seats || []) { const f = (fresh.factory?.seats || []).find(x => x.label === s.label); if (f) set(s, 'kind', f.kind, s.label); }
-  if (fresh.routing) set(config, 'reviewAgent', fresh.reviewAgent, 'reviewAgent');
+  if (fresh.routing) { set(config, 'reviewAgent', fresh.reviewAgent, 'reviewAgent'); if (JSON.stringify(config.models) !== JSON.stringify(fresh.models)) { config.models = fresh.models; changed.push('models'); } }
   return [...new Set(changed)];
+}
+
+// W-1023 (Alex 12-10): config.models names each agent's model and effort per seat, supervisor and worker: { model, effort, xhigh? }.
+const pick = t => t ? { model: t.model || null, effort: t.effort || null } : { model: null, effort: null };
+
+/** A seat's model and effort on the agent it runs: supervisors share models.supervisor, other seats models.seats[label]. */
+export const seatTuning = (cfg, seat) => pick((seat.role === 'stream-supervisor' ? cfg?.models?.supervisor : cfg?.models?.seats?.[seat.label])?.[seat.kind]);
+
+/** A worker's model and effort for a record: the record's own wins (a Claude alias only on Claude), xhigh takes the bigger model, else the default. */
+export function workerTuning(cfg, agent, w = {}) {
+  const t = cfg?.models?.worker?.[agent] || {};
+  const model = (agent === 'claude' && w.model) || (w.effort === 'xhigh' && t.xhigh) || t.model || null;
+  return { model, effort: w.effort || t.effort || null };
 }

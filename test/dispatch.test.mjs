@@ -680,8 +680,9 @@ test('routing rules read a seat agent only through core/agents.mjs, never a hard
 test("a seat's agent flipped in config.json reaches the running config without a restart; nothing else changes (W-891 item 2)", async () => {
   const { refreshAgents, streamAgent, reviewAgent } = await import('../core/agents.mjs');
   const running = { routing: { supervisors: { 'sup: a': { worker: 'sbx: a' }, 'sup: b': { worker: 'sbx: b', agent: 'codex' } } }, factory: { seats: [{ label: 'factory lead', kind: 'claude' }] } };
-  const fresh = { reviewAgent: 'codex', routing: { supervisors: { 'sup: a': { worker: 'sbx: RENAMED', agent: 'codex' }, 'sup: b': { worker: 'sbx: b' }, 'sup: new': { agent: 'codex' } } }, factory: { seats: [{ label: 'factory lead', kind: 'codex' }] } };
-  assert.deepEqual(refreshAgents(running, fresh).sort(), ['factory lead', 'reviewAgent', 'sup: a', 'sup: b']);
+  const fresh = { reviewAgent: 'codex', routing: { supervisors: { 'sup: a': { worker: 'sbx: RENAMED', agent: 'codex' }, 'sup: b': { worker: 'sbx: b', hold: 'its Codex worker is out of usage' }, 'sup: new': { agent: 'codex' } } }, factory: { seats: [{ label: 'factory lead', kind: 'codex' }] }, models: { worker: { claude: { model: 'sonnet' } } } };
+  assert.deepEqual(refreshAgents(running, fresh).sort(), ['factory lead', 'models', 'reviewAgent', 'sup: a', 'sup: b']);
+  assert.deepEqual([running.routing.supervisors['sup: b'].hold, running.models], ['its Codex worker is out of usage', fresh.models], 'a stream hold and the models table apply without a restart too (W-1023)');
   assert.equal(streamAgent(running.routing.supervisors, 'sbx: a'), 'codex');
   assert.equal(streamAgent(running.routing.supervisors, 'sup: b'), 'claude');
   assert.equal(running.factory.seats[0].kind, 'codex');

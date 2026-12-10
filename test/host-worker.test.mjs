@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-test('a host job starts the agent config names for sup: host (Claude by default, M-8448, with ~/Code/plans added for its brief, W-1008), and a fresh review starts read-only Codex, each with no enabled MCP servers', async t => {
+test('a host job starts the agent config names for sup: host (Claude by default, M-8448, with ~/Code/plans added for its brief, W-1008, on the configured worker model, W-1023), and a fresh review starts read-only Codex, each with no enabled MCP servers', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'spamton-host-worker-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const echoArgs = 'console.log(JSON.stringify(process.argv.slice(2)))';
@@ -17,15 +17,17 @@ else ${echoArgs}`, { mode: 0o700 });
   const run = args => JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL('../bin/host-worker.mjs', import.meta.url)), ...args], {
     cwd: dir, env: { ...process.env, PATH: dir + ':' + process.env.PATH }, input: '', encoding: 'utf8',
   }));
-  const claude = run(['start', 'job-1', 'pane-1', 'high']), review = run(['review']);
-  assert.deepEqual(claude, ['agent', 'start', 'job-1', '--kind', 'claude', '--pane', 'pane-1', '--', '--permission-mode', 'auto', '--strict-mcp-config', '--add-dir', join(homedir(), 'Code', 'plans'), '--effort', 'high']);
+  const claude = run(['start', 'job-1', 'pane-1', 'high']), xhigh = run(['start', 'job-1', 'pane-1', 'xhigh']), review = run(['review']);
+  assert.deepEqual(claude, ['agent', 'start', 'job-1', '--kind', 'claude', '--pane', 'pane-1', '--', '--permission-mode', 'auto', '--strict-mcp-config', '--add-dir', join(homedir(), 'Code', 'plans'), '--model', 'sonnet', '--effort', 'high']);
+  assert.deepEqual(xhigh.slice(-4), ['--model', 'opus', '--effort', 'xhigh'], 'only xhigh records get the bigger model (W-1023)');
   const { startArgs } = await import('../bin/host-worker.mjs');
   const cwd = process.cwd(), path = process.env.PATH;
   process.chdir(dir); process.env.PATH = dir + ':' + path;
   t.after(() => { process.chdir(cwd); process.env.PATH = path; });
-  const start = startArgs('codex', 'job-1', 'pane-1', 'high');
+  const start = startArgs('codex', 'job-1', 'pane-1', { model: 'gpt-6.2-sol', effort: 'high' });
   assert.deepEqual(start.slice(0, 7), ['agent', 'start', 'job-1', '--kind', 'codex', '--pane', 'pane-1']);
-  assert.ok(start.includes('workspace-write') && start.includes('on-request') && start.includes('model_reasoning_effort="high"'));
+  assert.ok(start.includes('workspace-write') && start.includes('on-request') && start.includes('model_reasoning_effort="high"') && start.includes('model="gpt-6.2-sol"'));
+  assert.ok(review.includes('model="gpt-6.2-sol"'), 'a Codex review runs on the worker Codex model');
   assert.ok(review.includes('exec') && review.includes('--ephemeral') && review.includes('read-only'));
   for (const args of [start, review]) {
     assert.ok(args.includes('mcp_servers.software-factory={enabled=false,command="/usr/bin/false"}') && args.includes('mcp_servers.new-server={enabled=false,command="/usr/bin/false"}'));

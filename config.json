@@ -13,8 +13,7 @@
         "worker": "sbx: stream-2",
         "agent": "codex",
         "agentSince": "2026-11-09T18:41:56Z",
-        "supervisorKind": "codex",
-        "_supervisorKind": "W-557 trial (Alex 11-18): this stream's supervisor runs on Codex for a week."
+      "hold": "its sbx worker runs Codex and Codex usage is out (W-1023, Alex 12-10): it takes no new work until Alex moves it to a Claude sandbox"
       },
       "sup: host": {
         "workspace": "Host",
@@ -25,9 +24,7 @@
         "project-planning": "~/Code/repos/project-planning",
           "built-architecture": "~/Code/repos/built-architecture"
         },
-        "branches": "alex/(mutation-tester|test-quality/mutation-gaps)",
-        "supervisorKind": "codex",
-        "_supervisorKind": "Alex 12-07 (W-891): supervisor on Codex; host workers stay Claude."
+        "branches": "alex/(mutation-tester|test-quality/mutation-gaps)"
       }
     },
     "renamed": {
@@ -167,6 +164,16 @@
     "reason": "PR already marked ready; internal review is only needed before marking a PR ready",
     "authorization": "Alex 2026-10-27: \"waive any internal review on something that is already marked ready\"; Alex 2026-10-28: \"we only need internal review before marking a PR as ready, not after every single change we make\""
   },
+  "models": {
+    "_doc": "W-1023 (Alex 12-10): each agent's model and effort. seats by label, supervisor for every stream supervisor, worker for sbx and host workers and internal reviews (xhigh records take the bigger model; a record's own Claude model wins). Codex entries apply when a seat or stream runs Codex. Read fresh each tick for dispatch; a seat picks it up at its next start.",
+    "seats": {
+      "factory lead": { "claude": { "model": "haiku" }, "codex": { "model": "gpt-6-luna", "effort": "low" } },
+      "questions router": { "claude": { "model": "haiku" }, "codex": { "model": "gpt-6-luna", "effort": "low" } },
+      "agent-unblocker": { "claude": { "model": "sonnet" }, "codex": { "model": "gpt-6-luna", "effort": "low" } }
+    },
+    "supervisor": { "claude": { "model": "sonnet", "effort": "medium" }, "codex": { "model": "gpt-6.2-sol", "effort": "medium" } },
+    "worker": { "claude": { "model": "sonnet", "effort": "high", "xhigh": "opus" }, "codex": { "model": "gpt-6.2-sol", "effort": "high", "xhigh": "gpt-6.2-astra" } }
+  },
   "factory": {
     "_doc": "Fixed seats of the software factory; streams come from routing.supervisors. bin/factory.mjs brings them up.",
     "seats": [
@@ -195,16 +202,14 @@
       },
       {
         "label": "factory lead",
-        "kind": "codex",
-        "_kind": "Alex 12-07 (W-891): most agents on Codex; only local-head and factory-developer stay on Claude.",
+        "kind": "claude",
         "role": "factory-lead",
         "workspace": "Services",
         "tab": "Factory"
       },
       {
         "label": "questions router",
-        "kind": "codex",
-        "_trial": "W-557 (Alex 11-18): a Codex questions router for a week; back to claude if it routes worse.",
+        "kind": "claude",
         "role": "questions-router",
         "workspace": "Services",
         "tab": "Factory"

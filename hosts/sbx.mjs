@@ -359,9 +359,10 @@ export function claudeTuned(text, { model = null, effort = null }) {
   delete s.model; delete s.effortLevel;
   return JSON.stringify({ ...s, ...(model ? { model } : {}), ...(effort ? { effortLevel: effort } : {}) }, null, 2);
 }
-export function codexTuned(text, { effort = null }) {
-  const rest = text.split('\n').filter((l, i, all) => !(/^model_reasoning_effort\s*=/.test(l) && !all.slice(0, i).some(x => /^\[/.test(x)))).join('\n');
-  return effort ? `model_reasoning_effort = "${effort}"\n${rest}` : rest;
+export function codexTuned(text, { model = null, effort = null }) {
+  const top = (l, i, all) => !all.slice(0, i).some(x => /^\[/.test(x)), drop = re => (l, i, all) => !(re.test(l) && top(l, i, all));
+  const rest = text.split('\n').filter(drop(/^model_reasoning_effort\s*=/)).filter(model ? drop(/^model\s*=/) : () => true).join('\n');
+  return [...(model ? [`model = "${model}"`] : []), ...(effort ? [`model_reasoning_effort = "${effort}"`] : []), rest].join('\n');
 }
 async function tune(worker, want) {
   const codex = worker.agent === 'codex', path = codex ? CODEX_CONFIG : CLAUDE_SETTINGS;

@@ -6,13 +6,13 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { restrictMcp, runReview } from './codex-review.mjs';
 import { TUNING } from '../core/work.mjs';
-import { streamAgent } from '../core/agents.mjs';
+import { streamAgent, workerTuning } from '../core/agents.mjs';
 
 /** The host job worker's launch: its agent is `routing.supervisors["sup: host"].agent` (default claude, Alex 12-09 M-8448), with no MCP servers and the record's effort. Claude also reaches ~/Code/plans, where its brief lives (Alex 12-09, W-1008). */
-export function startArgs(agent, label, pane, effort) {
+export function startArgs(agent, label, pane, { model = null, effort = null } = {}) {
   const tail = agent === 'codex'
-    ? ['--no-daemon', ...restrictMcp([]), '-c', 'check_for_update_on_startup=false', ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), '--sandbox', 'workspace-write', '--ask-for-approval', 'on-request']
-    : ['--permission-mode', 'auto', '--strict-mcp-config', '--add-dir', join(homedir(), 'Code', 'plans'), ...(effort ? ['--effort', effort] : [])];
+    ? ['--no-daemon', ...restrictMcp([]), '-c', 'check_for_update_on_startup=false', ...(model ? ['-c', `model="${model}"`] : []), ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), '--sandbox', 'workspace-write', '--ask-for-approval', 'on-request']
+    : ['--permission-mode', 'auto', '--strict-mcp-config', '--add-dir', join(homedir(), 'Code', 'plans'), ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : [])];
   return ['agent', 'start', label, '--kind', agent, '--pane', pane, '--', ...tail];
 }
 
@@ -20,10 +20,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [mode, label, pane, effort] = process.argv.slice(2);
   if (!(mode === 'review' && !label) && !(mode === 'start' && label && pane && (!effort || TUNING.effort.includes(effort))))
     throw new Error('Expected start <worker-label> <pane> [effort], or review with the prompt on stdin');
-  if (mode === 'review') process.exitCode = runReview();
+  const config = JSON.parse(readFileSync(new URL('../config.json', import.meta.url), 'utf8'));
+  if (mode === 'review') { const t = workerTuning(config, 'codex'); process.exitCode = runReview([...(t.model ? ['-c', `model="${t.model}"`] : []), ...(t.effort ? ['-c', `model_reasoning_effort="${t.effort}"`] : [])]); }
   else {
-    const config = JSON.parse(readFileSync(new URL('../config.json', import.meta.url), 'utf8'));
-    const child = spawnSync('herdr', startArgs(streamAgent(config.routing.supervisors, 'sup: host'), label, pane, effort), { stdio: 'inherit' });
+    const agent = streamAgent(config.routing.supervisors, 'sup: host');
+    const child = spawnSync('herdr', startArgs(agent, label, pane, workerTuning(config, agent, { effort })), { stdio: 'inherit' });
     if (child.error) throw child.error;
     process.exitCode = child.status ?? 1;
   }

@@ -88,3 +88,40 @@ test('a retune records no dispatch; the record dispatches on the tick after its 
   const next = dispatches(autoDispatchPlan(works, { ...cfg, running: { [S1]: { model: null, effort: 'medium' } } }));
   assert.deepEqual(next.map(p => [p.action, p.to, p.owner]), [['request', S1, S1]], 'then it is requested of its stream, owner set');
 });
+
+// W-1023 (Alex 12-10): config.models names the cheaper defaults for every seat, supervisor and worker.
+test('with the shipped models, a worker runs sonnet high on Claude and sol high on Codex; xhigh records get the bigger model; a Claude model a record asks for wins only on Claude', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { models } = JSON.parse(readFileSync(new URL('../config.json', import.meta.url), 'utf8'));
+  const p = (works, running = {}) => Object.fromEntries(autoDispatchPlan(works, { ...cfg, models, running }).map(x => [x.id, x]));
+  assert.deepEqual(p([w('W-1')])['W-1'].want, { model: 'sonnet', effort: 'high' });
+  assert.equal(p([w('W-1')], { [S1]: { model: 'sonnet', effort: 'high' } })['W-1'].action, 'queue', 'a worker already on the defaults is not restarted');
+  assert.deepEqual(p([w('W-1', { effort: 'xhigh' })])['W-1'].want, { model: 'opus', effort: 'xhigh' });
+  assert.deepEqual(p([w('W-1', { model: 'haiku' })])['W-1'].want, { model: 'haiku', effort: 'high' });
+  const pin = { owner: S2, stream: S2, streamPin: { by: 'Alex' } };
+  assert.deepEqual(p([w('W-1', pin)])['W-1'].want, { model: 'gpt-6.2-sol', effort: 'high' });
+  assert.deepEqual(p([w('W-1', { ...pin, model: 'opus', effort: 'xhigh' })])['W-1'].want, { model: 'gpt-6.2-astra', effort: 'xhigh' });
+});
+
+test('each seat starts on its configured model: haiku for the lead and router, sonnet for the unblocker, sonnet medium for supervisors, and the Codex models when a seat runs Codex', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { seatsOf, startSeat } = await import('../fleet/factory.mjs');
+  const config = JSON.parse(readFileSync(new URL('../config.json', import.meta.url), 'utf8'));
+  const tune = Object.fromEntries(seatsOf(config).map(s => [s.label, s.tune]));
+  assert.deepEqual([tune['factory lead'], tune['questions router'], tune['agent-unblocker'], tune['sup: stream-1']],
+    [{ model: 'haiku', effort: null }, { model: 'haiku', effort: null }, { model: 'sonnet', effort: null }, { model: 'sonnet', effort: 'medium' }]);
+  const calls = [], herdr = async (...a) => { calls.push(a); return {}; };
+  const lead = seatsOf(config).find(s => s.label === 'factory lead');
+  await startSeat(lead, 'p1', herdr);
+  assert.deepEqual(calls.at(-1).slice(calls.at(-1).indexOf('--') + 1), ['--permission-mode', 'auto', '--model', 'haiku', '--agent', 'factory-lead']);
+  const codexLead = seatsOf({ ...config, factory: { seats: config.factory.seats.map(s => s.label === 'factory lead' ? { ...s, kind: 'codex' } : s) } }).find(s => s.label === 'factory lead');
+  await startSeat(codexLead, 'p1', herdr);
+  const args = calls.at(-1);
+  assert.ok(args.includes('model="gpt-6-luna"') && args.includes('model_reasoning_effort="low"'));
+});
+
+test('a Codex sandbox tune replaces only the top-level model', () => {
+  const toml = 'model = "gpt-6.2-astra"\napproval = "never"\n\n[profiles.x]\nmodel = "keep"\n';
+  assert.equal(codexTuned(toml, { model: 'gpt-6.2-sol', effort: 'high' }), 'model = "gpt-6.2-sol"\nmodel_reasoning_effort = "high"\napproval = "never"\n\n[profiles.x]\nmodel = "keep"\n');
+  assert.equal(codexTuned(toml, { effort: 'low' }), 'model_reasoning_effort = "low"\n' + toml, 'no model asked: the sandbox keeps its own (W-739)');
+});

@@ -1,5 +1,5 @@
 import { QUESTION_ID } from './questions.mjs';
-import { AGENT_NAME, streamAgent, isCodex, reviewAgent, takesReview } from './agents.mjs';
+import { AGENT_NAME, streamAgent, isCodex, reviewAgent, takesReview, workerTuning } from './agents.mjs';
 // Auto-dispatch (Alex, 2026-10-28): which ready or queued records start themselves this tick, and why the rest wait.
 // Pure: the server applies the plan through ordinary events and logs each one on its record.
 import { routeOf, currentRequest } from './notifier.mjs';
@@ -200,7 +200,7 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
     if (job) { out.push({ id: w.id, action: to === w.stream ? 'deliver' : 'route', to, request: `${w.id}/${job.id}`, reason: `its ${job.type} round: ${to} is free${bound ? ` (${bound.why})` : to === w.stream || !w.stream ? '' : `, ${offStream(w.stream)}`}` }); return; }
     // An sbx worker restarts with the record's model and effort before it's dispatched; a host worker is started with them.
     // A model is a Claude alias: a Codex stream takes the record and runs only its effort (W-881).
-    const want = { model: isCodex(cfg.supervisors, to) ? null : w.model || null, effort: w.effort || null }, have = { model: null, effort: null, ...cfg.running?.[to] };
+    const want = workerTuning(cfg, streamAgent(cfg.supervisors, to), w), have = { model: null, effort: null, ...cfg.running?.[to] };
     if (cfg.supervisors[to]?.worker && (want.model !== have.model || want.effort !== have.effort)) {
       out.push({ id: w.id, action: 'retune', to, want, reason: `${cfg.supervisors[to].worker} restarts first with model ${want.model || 'default'}, effort ${want.effort || 'default'}` });
       return;
