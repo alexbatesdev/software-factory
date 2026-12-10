@@ -309,3 +309,23 @@ test('a worker stop told before a factory restart is not told again after it (21
   assert.deepEqual(booted.woken[SUP].ids, ['M-1']);
   assert.deepEqual(loadNotifierCache(path + '.missing'), { watches: {}, woken: {} }, 'a first boot starts empty');
 });
+
+test('a host worker that clears its dialog and finishes a parked job wakes its supervisor; one that stops as it is parked does not (W-1016: W-599 R12)', async () => {
+  const { planWorkerStops } = await import('../core/notifier.mjs');
+  const S = 'sup: host', L = 'w599-r12-merge', park = Date.parse('2026-12-09T23:04:43Z');
+  const host = { id: 'host', supervisor: { label: S, workspace: 'Host' }, worker: null };
+  const works = { 'W-599': { id: 'W-599', stream: S, assignments: [{ id: 'R12', kind: 'fixes', owner: L, status: 'blocked', version: 5,
+    history: [{ status: 'queued', at: '2026-12-09T23:04:31Z' }, { status: 'started', at: '2026-12-09T23:04:43Z' }] }] } };
+  const run = (steps, watch = {}) => {
+    let due = [];
+    for (const [status, now] of steps) {
+      const r = planWorkerStops({ units: [host], others: [{ label: L, status, workspace: 'Host' }], works, watch, now, graceMs: 60000, supervisors: [S] });
+      watch = r.watch; due = [...due, ...r.due];
+    }
+    return due;
+  };
+  const finished = run([['blocked', park + 1000], ['working', park + 300000], ['idle', park + 600000], ['idle', park + 700000]]);
+  assert.deepEqual(finished.map(d => [d.to, d.work, d.assignment, d.parked]), [[S, 'W-599', 'R12', true]]);
+  assert.deepEqual(run([['working', park + 1000], ['idle', park + 20000], ['idle', park + 600000]]), [], 'wrapping up as it is parked');
+  assert.deepEqual(run([['idle', park + 1000], ['idle', park + 600000]]), [], 'already stopped when parked');
+});

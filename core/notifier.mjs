@@ -84,7 +84,7 @@ export function workerJob(u, works) {
 // A host stream has no paired worker (W-295) and may run several at once, one per tab (W-357, W-487): each agent its
 // started jobs name as owner, and each other agent in the supervisor's own workspace (W-362), is watched on its own.
 const hostWorkers = (u, works, others) => {
-  const named = others.filter(a => Object.values(works).some(r => r.stream === u.supervisor?.label && (r.assignments || []).some(x => x.status === 'started' && x.owner === a.label)));
+  const named = others.filter(a => Object.values(works).some(r => r.stream === u.supervisor?.label && (r.assignments || []).some(x => ['started', 'blocked'].includes(x.status) && x.owner === a.label)));
   const near = others.filter(a => u.supervisor?.workspace && a.workspace === u.supervisor.workspace && a.label !== u.supervisor.label);
   return [...new Set([...named, ...near])];
 };
@@ -96,6 +96,9 @@ function hostJob(u, works, label) {
   const n = workIdOf(label);
   const pick = jobs.filter(([, a]) => a.owner === label);
   const byLabel = pick.length ? pick : jobs.filter(([r]) => n && r.id === n);
+  // W-1016: a host worker can clear its dialog and finish a job its supervisor parked; only its own job counts.
+  const parked = Object.values(works).flatMap(r => r.stream === to ? (r.assignments || []).filter(a => a.status === 'blocked' && a.owner === label).map(a => [r, a]) : []);
+  if (!pick.length && parked.length === 1) return Object.assign(parked[0], { parkedAt: enteredAt(parked[0][1], 'blocked') || parked[0][1].at || '?' });
   // W-780: a worker tied to its own record (by label or an owned job) whose job is closed stopped on nothing: never another record's job.
   const tied = Object.values(works).some(r => (n && r.id === n) || (r.assignments || []).some(a => a.owner === label));
   if (!byLabel.length && tied) return null;
@@ -104,6 +107,7 @@ function hostJob(u, works, label) {
 
 // W-849: a worker idle since before its job started (its supervisor cleared it to brief the job) gets graceMs from the start.
 function watchStop(next, key, st, job, now, graceMs) {
+  if (job?.parkedAt) return watchParkedStop(next, key, st, Date.parse(job.parkedAt) || 0, now, graceMs);
   const hasJob = !!job, since = Date.parse((job && !job.several && startedAt(job[1])) || '') || 0;
   // A worker first seen with a started job is armed: the watch is in memory, and a restart must not swallow a stop.
   const w = next[key] || { armed: hasJob, stoppedAt: null };
@@ -113,6 +117,18 @@ function watchStop(next, key, st, job, now, graceMs) {
   next[key] = { ...w, stoppedAt };
   if (!w.armed || now - Math.max(stoppedAt, since) < graceMs || !hasJob) return null;
   next[key] = { armed: false, stoppedAt };
+  return stoppedAt;
+}
+
+// A parked job's worker counts only once seen working graceMs after the park: stopping as it is parked is expected.
+function watchParkedStop(next, key, st, parkedAt, now, graceMs) {
+  const w = next[key]?.parkedAt === parkedAt ? next[key] : { armed: false, stoppedAt: null, parkedAt };
+  if (st === 'working') { next[key] = { ...w, armed: w.armed || now - parkedAt >= graceMs, stoppedAt: null }; return null; }
+  if (!['done', 'idle'].includes(st)) { next[key] = { ...w, stoppedAt: null }; return null; }
+  const stoppedAt = w.stoppedAt ?? now;
+  next[key] = { ...w, stoppedAt };
+  if (!w.armed || now - stoppedAt < graceMs) return null;
+  next[key] = { ...w, armed: false, stoppedAt };
   return stoppedAt;
 }
 
@@ -130,7 +146,7 @@ export function planWorkerStops({ units, works, watch = {}, now, graceMs = 60000
       const job = hostJob(u, works, a.label), stoppedAt = watchStop(next, `${u.id}/${a.label}`, a.status, job, now, graceMs);
       if (stoppedAt === null) continue;
       if (job.several) due.push({ unit: u.id, to, work: job.several[0][0].id, assignment: job.several.map(([r, x]) => `${r.id} ${x.id}`).join(' or '), worker: a.label, workerRef: a.ref, stoppedAt, unsure: true });
-      else due.push({ unit: u.id, to, work: job[0].id, assignment: job[1].id, version: job[1].version, worker: a.label, workerRef: a.ref, stoppedAt });
+      else due.push({ unit: u.id, to, work: job[0].id, assignment: job[1].id, version: job[1].version, worker: a.label, workerRef: a.ref, stoppedAt, ...(job.parkedAt && { parked: true }) });
     }
   }
   return { watch: next, due };
