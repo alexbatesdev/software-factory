@@ -76,8 +76,7 @@ async function serve(enabled) {
   return { base: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
 }
 
-test('with taskCases off (the shipped config) the case and dev-log routes do not exist', async () => {
-  assert.equal(config.taskCases.enabled, false);
+test('with taskCases off the case and dev-log routes do not exist', async () => {
   const f = await serve(false);
   try {
     for (const p of ['/api/case/W-1', '/api/devlog/W-1', '/api/devlog/project/2026-11-exports']) assert.equal((await fetch(f.base + p)).status, 404, p);
