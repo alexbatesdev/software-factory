@@ -12,8 +12,7 @@
         "workspace": "Stream 2",
         "worker": "sbx: stream-2",
         "agent": "codex",
-        "agentSince": "2026-11-09T18:41:56Z",
-      "hold": "its sbx worker runs Codex and Codex usage is out (W-1023, Alex 12-10): it takes no new work until Alex moves it to a Claude sandbox"
+        "agentSince": "2026-11-09T18:41:56Z"
       },
       "sup: host": {
         "workspace": "Host",

@@ -146,6 +146,9 @@ function coveredBy(state, id, cur, payload, ctx) {
   return (String(payload.note).match(/\bW-\d+\b/g) || []).find(x => x !== id && state.work[x] && !W.TERMINAL.includes(state.work[x].phase)) || null;
 }
 
+/** Streams switched off (W-1026), as dispatch's held map: stream → why it takes no new work. */
+export const streamsOff = state => new Map(Object.entries(state.streamsOff || {}).map(([to, o]) => [to, `switched off by ${o.by}${o.why ? `: ${o.why}` : ''}`]));
+
 /** Apply one logged row to state in place. Throws when the reducer refuses it. */
 export function fold(state, row, { supervisors = [] } = {}) {
   const { kind, target: id, payload, ctx: observed } = row;
@@ -160,6 +163,8 @@ export function fold(state, row, { supervisors = [] } = {}) {
   if (kind === 'escalation_dev') { state.escalationDev = payload.login ? { login: payload.login, at: observed.now, by: observed.by } : null; state.seq = row.seq; return null; }
   if (kind === 'feature_toggle') { if (FEATURE_TOGGLES.includes(payload.name)) state.toggles = { ...state.toggles, [payload.name]: { enabled: !!payload.enabled, at: observed.now, by: observed.by } }; state.seq = row.seq; return null; }
   if (RESTART_KINDS.includes(kind)) { foldRestart(state, row, observed); state.seq = row.seq; return null; }
+  // W-1026: a stream switched off takes no new dispatches until it is switched back on.
+  if (kind === 'stream_off') { const off = { ...state.streamsOff }; if (payload.off) off[payload.stream] = { at: observed.now, by: observed.by, why: payload.why || null }; else delete off[payload.stream]; state.streamsOff = off; state.seq = row.seq; return null; }
   if (kind === 'support_pause') { state.supportPause = payload.paused ? { at: observed.now, by: observed.by } : null; state.seq = row.seq; return null; }
   if (kind === 'message' || kind === 'ack_message') { const m = foldMessage(state, row); state.seq = row.seq; return m; }
   if (['ask', 'answer', 'route', 'question_ack', 'question_verify', 'question_close', 'question_amend', 'question_route', 'question_reply', 'question_supersede'].includes(kind)) {

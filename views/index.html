@@ -169,19 +169,30 @@ function cardEl(c, labels) {
 // Inside the factory: each stream's running job and what's next on it, then the shared queue, then the rest.
 function factoryLanes(cards, labels, b) {
   const box = el('div'), left = new Set(cards);
-  const lane = (title, sub, rows) => {
+  const lane = (title, sub, rows, always) => {
     rows = rows.filter(([, cs]) => cs.length);
-    if (!rows.length) return;
+    if (!rows.length && !always) return;
     const l = el('div', 'lane'), h = el('div', 'lh'); h.append(el('b', null, title), el('span', 'mute', sub)); l.append(h);
     for (const [k, cs] of rows) { const r = el('div', 'row'); r.append(el('span', 'k', k), ...cs.map(c => { left.delete(c); return cardEl(c, labels); })); l.append(r); }
     box.append(l);
+    return l;
   };
-  const streams = [...new Set(cards.map(c => c.stream).filter(s => /^sup: /.test(s || '')))].sort();
+  const streams = [...new Set([...(b.streams || []), ...cards.map(c => c.stream).filter(s => /^sup: /.test(s || ''))])].sort();
   for (const s of streams) {
     const mine = cards.filter(c => c.stream === s && !c.factory && !c.queue?.position);
     const now = mine.filter(c => c.running), next = mine.filter(c => !c.running && !c.queue);
-    const disk = b.disk?.[s] != null ? ` · disk ${Math.round(b.disk[s] * 100)}%` : '';
-    lane(s.replace(/^sup: /, ''), (b.drain?.[s] ? `⚠ ${b.drain[s]} · ` : '') + (now.length ? `working on ${now.map(c => c.id).join(', ')}` : 'nothing running') + disk, [['Now', now], ['Next here', next]]);
+    const disk = b.disk?.[s] != null ? ` · disk ${Math.round(b.disk[s] * 100)}%` : '', off = b.streamsOff?.[s];
+    const l = lane(s.replace(/^sup: /, ''), (off ? `⏸ switched off by ${off.by}${off.why ? `: ${off.why}` : ''} · ` : '') + (b.drain?.[s] ? `⚠ ${b.drain[s]} · ` : '') + (now.length ? `working on ${now.map(c => c.id).join(', ')}` : 'nothing running') + disk, [['Now', now], ['Next here', next]], true);
+    const t = el('button', null, off ? 'Switch on' : 'Switch off');
+    t.title = off ? 'Take new work, fixes and re-reviews again' : 'Take no new work, fixes or re-reviews; queued work goes to the next free stream';
+    t.onclick = async () => {
+      const why = off ? null : prompt(`Switch ${s} off. Why (optional)?`, '');
+      if (why === null && !off) return;
+      const r = await fetch('/api/stream-off', { method: 'POST', headers: { 'content-type': 'application/json', 'x-factory': '1' }, body: JSON.stringify({ stream: s, off: !off, why }) });
+      if (!r.ok) alert((await r.json()).error);
+      render();
+    };
+    l.querySelector('.lh').append(t);
   }
   const queue = cards.filter(c => c.queue?.position).sort((a, b) => a.queue.position - b.queue.position);
   lane('Queue', 'the next free stream takes #1', [['Waiting', queue]]);

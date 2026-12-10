@@ -24,7 +24,7 @@ export function refreshAgents(config, fresh) {
   const changed = [], set = (o, k, v, label) => { if ((o[k] ?? null) !== (v ?? null)) { if (v == null) delete o[k]; else o[k] = v; changed.push(label); } };
   for (const [label, s] of Object.entries(config.routing?.supervisors || {})) {
     const f = fresh.routing?.supervisors?.[label];
-    if (f) { set(s, 'agent', f.agent, label); set(s, 'supervisorKind', f.supervisorKind, label); set(s, 'hold', f.hold, label); }
+    if (f) { set(s, 'agent', f.agent, label); set(s, 'supervisorKind', f.supervisorKind, label); }
   }
   for (const s of config.factory?.seats || []) { const f = (fresh.factory?.seats || []).find(x => x.label === s.label); if (f) set(s, 'kind', f.kind, s.label); }
   if (fresh.routing) { set(config, 'reviewAgent', fresh.reviewAgent, 'reviewAgent'); if (JSON.stringify(config.models) !== JSON.stringify(fresh.models)) { config.models = fresh.models; changed.push('models'); } }
