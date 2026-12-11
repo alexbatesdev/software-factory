@@ -43,3 +43,6 @@ export function workerTuning(cfg, agent, w = {}) {
   const model = (agent === 'claude' && w.model) || (w.effort === 'xhigh' && t.xhigh) || t.model || null;
   return { model, effort: w.effort || t.effort || null };
 }
+
+/** W-1048: each `gh pr edit` waits at a managed permission prompt, so a worker batches PR title and body edits. */
+export const PR_EDIT_RULE = 'PR title and description: put the attribution line in the body at gh pr create, and make at most one gh pr edit per round, at its end, with every title and body change in it. Never use gh api to edit a PR instead.';

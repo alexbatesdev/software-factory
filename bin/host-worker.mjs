@@ -6,13 +6,13 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { restrictMcp, runReview } from './codex-review.mjs';
 import { TUNING } from '../core/work.mjs';
-import { streamAgent, workerTuning } from '../core/agents.mjs';
+import { streamAgent, workerTuning, PR_EDIT_RULE } from '../core/agents.mjs';
 
 /** The host job worker's launch: its agent is `routing.supervisors["sup: host"].agent` (default claude, Alex 12-09 M-8448), with no MCP servers and the record's effort. Claude also reaches ~/Code/plans, where its brief lives (Alex 12-09, W-1008). */
 export function startArgs(agent, label, pane, { model = null, effort = null } = {}) {
   const tail = agent === 'codex'
     ? ['--no-daemon', ...restrictMcp([]), '-c', 'check_for_update_on_startup=false', ...(model ? ['-c', `model="${model}"`] : []), ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), '--sandbox', 'workspace-write', '--ask-for-approval', 'on-request']
-    : ['--permission-mode', 'auto', '--strict-mcp-config', '--add-dir', join(homedir(), 'Code', 'plans'), ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : [])];
+    : ['--permission-mode', 'auto', '--strict-mcp-config', '--add-dir', join(homedir(), 'Code', 'plans'), '--append-system-prompt', PR_EDIT_RULE, ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : [])];
   return ['agent', 'start', label, '--kind', agent, '--pane', pane, '--', ...tail];
 }
 

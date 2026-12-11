@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
+import { PR_EDIT_RULE } from '../core/agents.mjs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
@@ -18,7 +19,7 @@ else ${echoArgs}`, { mode: 0o700 });
     cwd: dir, env: { ...process.env, PATH: dir + ':' + process.env.PATH }, input: '', encoding: 'utf8',
   }));
   const claude = run(['start', 'job-1', 'pane-1', 'high']), xhigh = run(['start', 'job-1', 'pane-1', 'xhigh']), review = run(['review']);
-  assert.deepEqual(claude, ['agent', 'start', 'job-1', '--kind', 'claude', '--pane', 'pane-1', '--', '--permission-mode', 'auto', '--strict-mcp-config', '--add-dir', join(homedir(), 'Code', 'plans'), '--model', 'sonnet', '--effort', 'high']);
+  assert.deepEqual(claude, ['agent', 'start', 'job-1', '--kind', 'claude', '--pane', 'pane-1', '--', '--permission-mode', 'auto', '--strict-mcp-config', '--add-dir', join(homedir(), 'Code', 'plans'), '--append-system-prompt', PR_EDIT_RULE, '--model', 'sonnet', '--effort', 'high']);
   assert.deepEqual(xhigh.slice(-4), ['--model', 'opus', '--effort', 'xhigh'], 'only xhigh records get the bigger model (W-1023)');
   const { startArgs } = await import('../bin/host-worker.mjs');
   const cwd = process.cwd(), path = process.env.PATH;
@@ -33,4 +34,16 @@ else ${echoArgs}`, { mode: 0o700 });
     assert.ok(args.includes('mcp_servers.software-factory={enabled=false,command="/usr/bin/false"}') && args.includes('mcp_servers.new-server={enabled=false,command="/usr/bin/false"}'));
     assert.ok(args.includes('--disable') && args.includes('apps'));
   }
+});
+
+test('every worker hears the PR edit rule: the attribution line at gh pr create, one PR edit per round, no gh api way round (W-1048)', async () => {
+  const { promptText } = await import('../bin/brief.mjs');
+  const { startArgs } = await import('../bin/host-worker.mjs');
+  assert.match(PR_EDIT_RULE, /attribution line in the body at gh pr create/);
+  assert.match(PR_EDIT_RULE, /at most one gh pr edit per round, at its end/);
+  assert.match(PR_EDIT_RULE, /Never use gh api to edit a PR/);
+  assert.ok(promptText('/tmp/briefs/b.md', '/tmp/briefs/job-worktree.sh').endsWith(PR_EDIT_RULE), 'an sbx worker, in its brief prompt');
+  const a = startArgs('claude', 'job-1', 'pane-1');
+  assert.equal(a[a.indexOf('--append-system-prompt') + 1], PR_EDIT_RULE, 'a host worker, in its system prompt, whoever writes its brief');
+  assert.ok(!PR_EDIT_RULE.includes('"'), 'it is typed inside a double-quoted herdr prompt');
 });
