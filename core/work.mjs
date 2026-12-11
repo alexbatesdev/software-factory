@@ -798,7 +798,7 @@ export function applyEvent(work, e, ctx) {
       // A fixes job queued on a built PR nobody is working (W-533: local-head's merge-main rounds) is a fixes round: the record
       // moves to fixes and the round is requested, so the factory queue gives it to a stream and tells that stream.
       if (ctx.now >= QUEUED_FIXES_REQUEST_FROM && e.kind === 'fixes' && e.status === 'queued' && prLinked(w) && ['ready_for_human', 'awaiting_human_approval', ...REVIEWING].includes(w.phase)
-        && !w.requests.some(r => r.type === 'fixes' && !r.ack)) {
+        && !pendingFixes(w, ctx)) {
         w.phase = 'fixes'; w.approvalWait = null;
         w.requests.push(fixesRequest(w, ctx, ctx.by));
       }
@@ -1126,17 +1126,34 @@ const CI_MESSAGES_FROM = '2026-12-07T21:00:00.000Z';
 const CI_RERUN_FROM = '2026-12-07T21:00:00.000Z';
 const MERGE_MAIN_PER_HEAD_FROM = '2026-12-09T19:30:00.000Z';
 const BODY_ACCEPT_KEEPS_FROM = '2026-12-03T18:30:00.000Z';
+// W-1059: CI findings cover the checks they name, a flake verdict still red after FLAKE_WAIT_MS reopens, a stale fixes request settles.
+export const CI_VERDICT_FROM = '2026-12-12T12:00:00.000Z';
+export const FLAKE_WAIT_MS = 12 * 3600e3;
+export const redOnMainText = t => /red on main/i.test(t || '');
+/** An accepted red-CI finding's verdict (W-883: accepted without a fix is a flake unless it says red on main), else null. */
+export const ciVerdict = f => f?.source?.type === 'ci' && f.status === 'accepted' ? (redOnMainText(f.note) ? 'red on main' : 'flake') : null;
+/** The checks a CI finding covers, or null for one raised before W-1059, which covers every check at its head. */
+const ciChecks = f => f.source.checks || null;
 export function observeHealth(work, { head, conflict, base, failing = [], inherited = [], trackedOn = {}, changesRequested = [], threads = [], comments = [], mainGreen = null, ciCompare = {}, prBodyTasks = null, prOwnTasks = [], ciTests = null, ciMessages = null }, ctx) {
   const atHead = !!head && sameSha(head, work.head);
   if (TERMINAL.includes(work.phase) || !head || (!atHead && ctx.now < FEEDBACK_ANY_HEAD_FROM)) return work;
   if (!atHead) { conflict = false; failing = []; inherited = []; mainGreen = null; } // CI and conflicts are judged at the record's head only
   const seen = type => (work.findings || []).some(f => f.source?.type === type && sameSha(f.source.head, head));
-  const fresh = [conflict && 'conflict', failing.length && 'ci'].filter(t => t && !seen(t));
+  const perCheck = (ctx.now || '') >= CI_VERDICT_FROM;
+  const ciHere = (work.findings || []).filter(f => f.source?.type === 'ci' && sameSha(f.source.head, head));
+  // W-1059: a check no CI finding at this head names is news: it joins the open one, or raises its own once those are settled.
+  const uncovered = perCheck ? failing.filter(c => !ciHere.some(f => !ciChecks(f) || ciChecks(f).includes(c))) : [];
+  const joinCi = uncovered.length ? ciHere.find(f => f.status === 'open') : null;
+  const raiseCi = perCheck ? uncovered.length > 0 && !joinCi : failing.length && !seen('ci');
+  const fresh = [conflict && !seen('conflict') && 'conflict', raiseCi && 'ci'].filter(Boolean);
+  // W-1059: a flake verdict with no rerun named, still red on its checks FLAKE_WAIT_MS later at the same head, reopens.
+  const stillRed = perCheck && !work.waitingOn ? ciHere.filter(f => ciVerdict(f) === 'flake' && !f.rerun && f.at && Date.parse(ctx.now) - Date.parse(f.at) >= FLAKE_WAIT_MS
+    && failing.some(c => !ciChecks(f) || ciChecks(f).includes(c))) : [];
   // Reviewer feedback (W-207) is news once per review and per thread, whatever the head.
   const told = new Set((work.findings || []).flatMap(f => f.source?.ids || []));
   const reviews = changesRequested.filter(r => !told.has(r.id)), newThreads = threads.filter(t => !told.has(t.id)), newComments = comments.filter(c => !told.has(c.id));
   // W-208: CI still red at a head whose failure was judged "red on main", and main is green now: merging main reruns CI.
-  const redOnMain = (work.findings || []).some(f => f.source?.type === 'ci' && sameSha(f.source.head, head) && f.status === 'accepted' && /red on main/i.test(f.note || ''));
+  const redOnMain = (work.findings || []).some(f => sameSha(f.source?.head, head) && ciVerdict(f) === 'red on main');
   const mergeMain = !!(mainGreen && failing.length && redOnMain && !(work.findings || []).some(f => f.source?.type === 'merge_main' && (f.source.main === mainGreen || (ctx.now >= MERGE_MAIN_PER_HEAD_FROM && sameSha(f.source.head, head)))));
   // W-445: a comments finding that holds only ids takes the comments' text when a read brings it.
   const byId = new Map(comments.filter(c => c.text).map(c => [c.id, c]));
@@ -1152,8 +1169,18 @@ export function observeHealth(work, { head, conflict, base, failing = [], inheri
   const bodyNew = foreign.length > 0 && !bodyAccepted && !openBody.some(f => f.source.ids.join() === foreign.join()), bodyFixed = !!prBodyTasks && !foreign.length && openBody.length > 0;
   // W-598: the failing tests per CircleCI job go on the open CI finding at this head, so no seat needs CircleCI tools to read them.
   const untested = ciTests && atHead && Object.keys(ciTests).length ? (work.findings || []).filter(f => f.status === 'open' && f.source?.type === 'ci' && sameSha(f.source.head, head) && !f.source.tests) : [];
-  if (!fresh.length && !reviews.length && !newThreads.length && !newComments.length && !mergeMain && !unquoted.length && !newInherited && !bodyNew && !bodyFixed && !untested.length) return work;
+  if (!fresh.length && !reviews.length && !newThreads.length && !newComments.length && !mergeMain && !unquoted.length && !newInherited && !bodyNew && !bodyFixed && !untested.length && !joinCi && !stillRed.length) return work;
   const w = structuredClone(work);
+  if (joinCi) {
+    const f = w.findings.find(x => x.id === joinCi.id);
+    f.source.checks = [...(f.source.checks || []), ...uncovered];
+    f.text += ` Also red at ${head.slice(0, 7)}: ${uncovered.join(', ')}.`;
+    note(w, ctx, `${f.id} also covers ${uncovered.join(', ')}, red at ${head.slice(0, 7)} (W-1059).`);
+  }
+  for (const f of w.findings.filter(x => stillRed.some(r => r.id === x.id))) {
+    const red = failing.filter(c => !ciChecks(f) || ciChecks(f).includes(c));
+    Object.assign(f, { status: 'open', at: ctx.now, note: `Still red at ${head.slice(0, 7)} on ${red.join(', ')} ${Math.round(FLAKE_WAIT_MS / 3600e3)}h after it was judged a flake, and no run turned it green. Rerun CircleCI once at ${head.slice(0, 7)} and settle with that rerun, or fix it (W-1059). Verdict was: ${f.note}`.slice(0, 1000) });
+  }
   if (newInherited) note(w, ctx, inheritedNote);
   for (const f of w.findings.filter(x => untested.some(u => u.id === x.id))) {
     const tests = ts => ts === null ? 'failed before any test ran' : ts.length ? `${ts.slice(0, 10).join(', ')}${ts.length > 10 ? `, and ${ts.length - 10} more` : ''}` : 'no failed tests reported';
@@ -1173,17 +1200,18 @@ export function observeHealth(work, { head, conflict, base, failing = [], inheri
   }
   for (const f of w.findings.filter(f => f.status === 'open' && f.source?.type === 'pr_body' && (bodyFixed || bodyNew))) Object.assign(f, { status: 'resolved', note: bodyFixed ? 'Settled: the PR body now links only tasks this PR completes.' : 'Superseded by the newer read of the PR body.' });
   if (bodyFixed) note(w, ctx, 'The PR body now links only its own Teamwork task.');
-  if (!fresh.length && !reviews.length && !newThreads.length && !newComments.length && !mergeMain && !bodyNew) return w;
+  if (!fresh.length && !reviews.length && !newThreads.length && !newComments.length && !mergeMain && !bodyNew && !stillRed.length) return w;
   if (bodyNew) w.findings.push({ id: nextId(w.findings, 'F'), text: own.size
       ? `The PR body links Teamwork task${foreign.length > 1 ? 's' : ''} ${foreign.join(', ')}, which this PR doesn't complete. Link only ${[...own].join(', ')}; mention ${foreign.length > 1 ? 'the others' : 'it'} as plain text (the number, no URL), since Product's automations treat every linked task as this PR's. A factual PR-description edit: no question needed.`
       : `The PR body links ${foreign.length} Teamwork tasks (${foreign.join(', ')}): a PR links only the one it completes. Keep that link and mention the others as plain text (the number, no URL). A factual PR-description edit: no question needed.`,
     severity: null, status: 'open', reviewHead: null, note: null, source: { type: 'pr_body', head, ids: foreign, at: ctx.now } });
   if (mergeMain) w.findings.push({ id: nextId(w.findings, 'F'), text: `main is green again at ${mainGreen.slice(0, 7)}, and CI at ${head.slice(0, 7)} failed only on what was red on main. Merge origin/main into the branch (merge, never rebase or force push) and push, so CI reruns.`, severity: null, status: 'open', reviewHead: null, note: null, source: { type: 'merge_main', head, main: mainGreen } });
-  for (const type of fresh) w.findings.push({ id: nextId(w.findings, 'F'), text: `${HEALTH_TEXT[type](head, failing, base)}${type === 'ci' && compared(failing) ? ` Compared with main test by test: ${compared(failing)}` : ''}`, severity: null, status: 'open', reviewHead: null, note: null, source: { type, head } });
+  const raised = perCheck ? uncovered : failing;
+  for (const type of fresh) w.findings.push({ id: nextId(w.findings, 'F'), text: `${HEALTH_TEXT[type](head, type === 'ci' ? raised : failing, base)}${type === 'ci' && compared(raised) ? ` Compared with main test by test: ${compared(raised)}` : ''}`, severity: null, status: 'open', reviewHead: null, note: null, source: { type, head, ...(type === 'ci' && perCheck && { checks: raised }) } });
   if (reviews.length) w.findings.push({ id: nextId(w.findings, 'F'), text: FEEDBACK_TEXT.changes_requested(reviews), severity: null, status: 'open', reviewHead: null, note: null, source: { type: 'changes_requested', head, ids: reviews.map(r => r.id), at: ctx.now } });
   if (newComments.length) w.findings.push({ id: nextId(w.findings, 'F'), text: FEEDBACK_TEXT.comments(newComments), severity: null, status: 'open', reviewHead: null, note: null, source: { type: 'comments', head, ids: newComments.map(c => c.id), at: ctx.now, quoted: newComments.some(c => c.text) || undefined } });
   if (newThreads.length) w.findings.push({ id: nextId(w.findings, 'F'), text: FEEDBACK_TEXT.threads(newThreads), severity: null, status: 'open', reviewHead: null, note: null, source: { type: 'threads', head, ids: newThreads.map(t => t.id), at: ctx.now, human: newThreads.some(t => !t.bot) } });
-  const said = [...fresh.map(t => t === 'ci' ? `CI red (${failing.join(', ')})` : `conflicts with ${base || 'main'}`),
+  const said = [...fresh.map(t => t === 'ci' ? `CI red (${raised.join(', ')})` : `conflicts with ${base || 'main'}`), ...stillRed.map(f => `${f.id} still red ${Math.round(FLAKE_WAIT_MS / 3600e3)}h after its flake verdict`),
     ...(mergeMain ? ['main is green again: merge it in'] : []), ...(bodyNew ? [`the PR body links Teamwork task(s) it doesn't complete (${foreign.join(', ')})`] : []), ...(reviews.length ? [`changes requested by ${[...new Set(reviews.map(r => r.by))].join(', ')}`] : []), ...(newThreads.length ? [`${newThreads.length} new unresolved thread(s)`] : []), ...(newComments.length ? [`${newComments.length} new comment(s)`] : [])];
   note(w, ctx, `GitHub at ${head.slice(0, 7)}: ${said.join('; ')}.`);
   if (HEALTH_REOPENS.includes(w.phase)) {
@@ -1280,14 +1308,22 @@ const heldFindings = (w, ctx) => w.findings.filter(f => f.status === 'open' && f
 /** Fixes with nothing pending strands a record: queue the request unless one is already open for this head. */
 // A built PR nobody is working gets its fixes round now; otherwise the failed gate leaves it idle in rereview (W-511).
 function openFixesRound(w, ctx) {
-  if (!prLinked(w) || !['ready_for_human', 'awaiting_human_approval', ...REVIEWING].includes(w.phase) || liveAssignment(w) || w.requests.some(r => r.type === 'fixes' && !r.ack)) return;
+  if (!prLinked(w) || !['ready_for_human', 'awaiting_human_approval', ...REVIEWING].includes(w.phase) || liveAssignment(w) || pendingFixes(w, ctx)) return;
   w.phase = 'fixes'; w.approvalWait = null;
   w.requests.push(fixesRequest(w, ctx, ctx.by));
   note(w, ctx, 'The finding needs a fixes round: requested.');
 }
 // W-991: a fixes request names the findings open when it was raised, so a decline settles only those, and the factory
 // can tell its supervisor when a later round settled them all first.
-const fixesRequest = (w, ctx, by) => ({ id: nextId(w.requests, 'R'), type: 'fixes', at: ctx.now, by, delivery: 'pending', ack: null, head: w.head, findings: w.findings.filter(f => f.status === 'open').map(f => f.id) });
+/** W-1059: a fixes request nobody acked, whose head is gone and whose findings all settled, is done: it can't block a new round. */
+function settleStaleFixes(w, ctx) {
+  if (!((ctx.now || '') >= CI_VERDICT_FROM)) return;
+  const open = id => w.findings.find(f => f.id === id)?.status === 'open';
+  for (const r of w.requests.filter(r => r.type === 'fixes' && !r.ack && r.head && w.head && !sameSha(r.head, w.head) && (r.findings ? !r.findings.some(open) : !w.findings.some(f => f.status === 'open'))))
+    r.ack = { by: ctx.by || 'board', outcome: 'done', note: `Superseded: the head moved from ${r.head.slice(0, 7)} to ${w.head.slice(0, 7)} and its findings are settled (W-1059).`, at: ctx.now };
+}
+const pendingFixes = (w, ctx) => { settleStaleFixes(w, ctx); return w.requests.some(r => r.type === 'fixes' && !r.ack); };
+const fixesRequest = (w, ctx, by) => (settleStaleFixes(w, ctx), { id: nextId(w.requests, 'R'), type: 'fixes', at: ctx.now, by, delivery: 'pending', ack: null, head: w.head, findings: w.findings.filter(f => f.status === 'open').map(f => f.id) });
 const DECLINE_OWN_FINDINGS_FROM = '2026-12-10T12:00:00.000Z';
 /** W-991: fixes requests a supervisor took (received) whose findings all settled since, with no round of its own stream done after it took them. */
 export function settledRequests(works, workerOf = () => null) {

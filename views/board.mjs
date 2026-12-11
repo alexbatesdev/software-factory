@@ -80,6 +80,21 @@ function redAtHead(w, prs, prChecks) {
   return c;
 }
 
+/** W-1059: a red card says how its CI finding at that head was assessed, and what happens next. */
+export function ciRedText(w, red) {
+  const at = red.head.slice(0, 7), base = `CI is red on #${w.links.pr.split('/pull/')[1]} at ${at}: ${red.failing.join(', ')}`;
+  const here = (w.findings || []).filter(f => f.source?.type === 'ci' && W.sameSha(f.source.head, red.head));
+  const open = here.find(f => f.status === 'open');
+  if (open) return `${base}. Assessing it as ${open.id}.`;
+  const judged = here.filter(W.ciVerdict).at(-1);
+  if (!judged) return base;
+  const v = W.ciVerdict(judged);
+  if (v === 'red on main') return `${base}. Assessed as red on main (${judged.id}): the factory asks for a merge of main once main is green.`;
+  if (judged.rerun && !judged.rerun.result) return `${base}. Assessed as a flake (${judged.id}): following CircleCI rerun ${judged.rerun.id}.`;
+  const by = judged.at && new Date(Math.max(Date.parse(judged.at) + W.FLAKE_WAIT_MS, Date.parse(W.CI_VERDICT_FROM))).toISOString();
+  return `${base}. Assessed as a flake (${judged.id})${by ? `: reopens for a fix at ${by.slice(5, 10)} ${by.slice(11, 16)}Z if still red` : ''}.`;
+}
+
 // What a card waits on when a person must act: Alex's decisions first, then a ready PR's approvals and merge.
 function personWait(w, state, prs, stale) {
   const stated = [w.waitingOn && [w.waitingOn.who, w.waitingOn.what, w.waitingOn.actor], ...(w.assignments || []).filter(a => a.status === 'blocked' && a.waitingOn).map(a => [a.waitingOn, `${a.id} is blocked`, a.waitingActor])].filter(Boolean);
@@ -163,7 +178,7 @@ export function boardView(state, { supervisors = [], units = [], prs = new Map()
     // W-883: a PR red at its head says so and never reads as waiting on reviewers or mergeable, whatever its findings say.
     const red = redAtHead(w, prs, prChecks);
     if (red && st.waiting?.who !== 'you') {
-      st.waiting = { who: 'ci', text: `CI is red on #${w.links.pr.split('/pull/')[1]} at ${red.head.slice(0, 7)}: ${red.failing.join(', ')}` };
+      st.waiting = { who: 'ci', text: ciRedText(w, red) };
       if (['ready_for_human', 'awaiting_human_approval'].includes(w.phase)) st.label = 'CI is red';
     } else if (person && st.waiting?.who !== 'you') st.waiting = person;
     else if (q && st.waiting?.who !== 'you' && !w.waitingOn) st.waiting = { who: 'factory', text: q.position ? `In queue, #${q.position}: the next free stream takes #1` : `Gated: ${q.reason}` };

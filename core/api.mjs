@@ -22,7 +22,7 @@ import { decideTaskRequests, STUCK_MS } from './task-requests.mjs';
 import { decideAwsRequests } from './aws-access.mjs';
 // W-826: where a support refusal sends a record Alex already called normal work (W-719's override).
 const NOT_SUPPORT = 'If Alex said it is not support (e.g. a checkpoint answered "a normal fix"), have the factory lead clear the mark: triage support: false with his quote (W-719); every support rule then lets it go.';
-import { escapes, redBefore, sameSha, needsPrApproval, awaitsPrApproval, wouldAwaitPrApproval, DEFAULT_REPO, TERMINAL, LIVE_ASSIGNMENT, isHotfixBranch, hotfixRepo } from './work.mjs';
+import { escapes, redBefore, sameSha, redOnMainText, needsPrApproval, awaitsPrApproval, wouldAwaitPrApproval, DEFAULT_REPO, TERMINAL, LIVE_ASSIGNMENT, isHotfixBranch, hotfixRepo } from './work.mjs';
 import { resolveThreads } from '../effects/threads.mjs';
 import { toolsFor, readTool, READ_TOOLS, CHECKPOINTS_NAME, DECISIONS_NAME } from '../mcp/server.mjs';
 import { DECISION_ID } from './questions.mjs';
@@ -145,7 +145,7 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     if (action === 'settle_finding' && !scorecardEnabled(config)) delete args.acceptedAs;
     // W-883: accepting a red CI finding without a fix is a flake verdict unless it says "red on main", whatever its words.
     const fw = s.work[args.work], verdict = String(action === 'done' ? args.noChange?.evidence || '' : args.note || '');
-    const flakes = !fw || /red on main/i.test(verdict) ? [] : action === 'settle_finding' && args.status === 'accepted' ? fw.findings.filter(f => f.id === args.findingId && f.status === 'open' && f.source?.type === 'ci')
+    const flakes = !fw || redOnMainText(verdict) ? [] : action === 'settle_finding' && args.status === 'accepted' ? fw.findings.filter(f => f.id === args.findingId && f.status === 'open' && f.source?.type === 'ci')
       : action === 'done' && args.noChange ? fw.findings.filter(f => f.status === 'open' && f.source?.type === 'ci' && sameSha(f.source.head, fw.head)) : [];
     // It quotes CircleCI's failure message, so it is judged on what failed there (a MySQL syntax error passed as a flake).
     const head20 = m => String(m).split('\n')[0].trim().slice(0, 20);
