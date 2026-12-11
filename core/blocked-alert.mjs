@@ -17,12 +17,14 @@ export function reconcile(episodes, agents, { unblocker, now, newId = () => `blo
     const reason = !a ? 'source pane closed'
       : a.terminal && e.terminal && a.terminal !== e.terminal ? 'source terminal replaced'
       : a.session && e.session && a.session !== e.session ? 'source agent session replaced'
+      : a.status === 'blocked' && a.dialog === false ? 'no dialog on screen'
       : a.status === 'blocked' && a.screen && e.screen && a.screen !== e.screen ? 'a different dialog'
       : ['idle', 'done', 'working'].includes(a.status) ? 'herdr no longer observes blocked; not proof of approval or task completion' : null;
     if (reason) Object.assign(e, { status: 'superseded', resolution: reason, endedAt: now });
   }
   // Pane, terminal and dialog text are the identity: a session id herdr learns later keeps the same episode.
-  for (const a of agents.filter(a => a.status === 'blocked' && a.agent && a.label !== unblocker)) {
+  // W-1049: blocked with no dialog visible is no episode; an unread screen (dialog unknown) still opens one.
+  for (const a of agents.filter(a => a.status === 'blocked' && a.dialog !== false && a.agent && a.label !== unblocker)) {
     if (Object.values(next).some(e => e.status === 'active' && e.pane === a.ref && (!a.terminal || !e.terminal || e.terminal === a.terminal))) continue;
     next[newId()] = { pane: a.ref, label: a.label, terminal: a.terminal || null, session: a.session || null, screen: a.screen || null, status: 'active', notification: 'pending', at: now };
   }

@@ -60,3 +60,20 @@ test('approved, then blocked at the next prompt between two polls, is a second e
   eps = reconcile(eps, [worker('blocked', { screen: 'bbb' }), unblocker()], opts(newId));
   assert.deepEqual([eps['block-1'].resolution, nextAlert(eps, unblocker()).id], ['a different dialog', 'block-2']);
 });
+
+test('herdr calling a pane blocked with no dialog on screen alerts nobody; the dialog reader knows Claude and Codex prompts (W-1049)', async () => {
+  const { dialogOnScreen } = await import('../fleet/status.mjs');
+  const newId = ids();
+  let eps = reconcile({}, [worker('blocked', { dialog: false }), unblocker()], opts(newId));
+  assert.equal(nextAlert(eps, unblocker()), null);
+  eps = reconcile(eps, [worker('blocked', { dialog: true }), unblocker()], opts(newId));
+  assert.equal(nextAlert(eps, unblocker()).id, 'block-1');
+  eps = reconcile(eps, [worker('blocked', { dialog: false }), unblocker()], opts(newId));
+  assert.equal(eps['block-1'].resolution, 'no dialog on screen', 'a dialog gone before the alert sent is no alert');
+  assert.equal(nextAlert(eps, unblocker()), null);
+  assert.ok(dialogOnScreen(' Bash command\n   gh pr edit 9486 --body-file x\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n tab to amend · esc to cancel'));
+  assert.ok(dialogOnScreen('  Would you like to run the following command?\n  › 1. Yes, proceed (y)\n    2. No (esc)'));
+  assert.ok(!dialogOnScreen('╭─ OpenAI Codex (v0.120.0) ─╮\n│ model: gpt-6.2 │\n╰──────╯\n› Implement {feature}\n  ? for shortcuts'));
+  assert.ok(!dialogOnScreen('Claude Code exited with code 1. Use reconnect to start it again or open-shell to inspect the sandbox.\n^ /Users/alex.bates/Code'));
+  assert.ok(!dialogOnScreen('────\n❯ \n────\n  ⏵⏵ bypass permissions on (shift+tab to cycle)'));
+});

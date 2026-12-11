@@ -5,7 +5,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import { parseFooter, loginPrompt, layoutIssues, RESERVED, REVIEWS } from './status.mjs';
+import { parseFooter, loginPrompt, dialogOnScreen, layoutIssues, RESERVED, REVIEWS } from './status.mjs';
 import { ORCHESTRATOR_TAB, WORKER_TAB as WORKER_TAB_LABEL } from './factory.mjs';
 
 /**
@@ -64,7 +64,7 @@ export async function list(pairs = {}) {
     try {
       const { stdout } = await run('herdr', ['pane', 'read', a.ref, '--source', 'visible', '--lines', a.status === 'blocked' ? '40' : '8'], { timeout: 5000 });
       // W-995: a blocked pane's dialog, letters only, so the next dialog after an approval is a new episode.
-      Object.assign(a, a.status === 'blocked' ? { screen: createHash('sha1').update(stdout.replace(/[^A-Za-z]+/g, '')).digest('hex').slice(0, 12) } : { ...parseFooter(stdout), jobsSource: 'herdr pane read (visible footer)' }, { loginNeeded: loginPrompt(stdout.split('\n').slice(-8).join('\n')) });
+      Object.assign(a, a.status === 'blocked' ? { screen: createHash('sha1').update(stdout.replace(/[^A-Za-z]+/g, '')).digest('hex').slice(0, 12), dialog: dialogOnScreen(stdout) } : { ...parseFooter(stdout), jobsSource: 'herdr pane read (visible footer)' }, { loginNeeded: loginPrompt(stdout.split('\n').slice(-8).join('\n')) });
     } catch { a.jobs = null; }
   }));
   const byLabel = new Map(all.map(a => [a.label, a]));
