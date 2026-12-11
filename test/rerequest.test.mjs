@@ -122,3 +122,32 @@ test('a review body counts as answered only when the reply after it cites a fixi
   assert.deepEqual(rerequestPlan(rec(), [pr({ author: 'alex', reviews: body, comments: [{ by: 'alex', at, body: 'We keep the order; it matches the import.' }] })]), []);
   assert.equal(rerequestPlan(rec(), [pr({ author: 'alex', reviews: body, comments: [{ by: 'alex', at, body: FIXED }] })]).length, 1);
 });
+
+// W-1061: #9185's shape. Jon asked for changes in four rounds; 24 of his 25 threads were answered with fixes made before
+// his latest review, and the one from his latest round cites a commit after it. He was never re-requested.
+const ROUNDS = ['2026-12-03T20:49:07Z', '2026-12-04T00:00:23Z', '2026-12-07T18:49:16Z', '2026-12-08T20:23:06Z'];
+const rounds = (threads, over = {}) => pr({ author: 'alex', reviews: ROUNDS.map(at => review('reviewer-jm', 'CHANGES_REQUESTED', at)), threads,
+  commits: [{ sha: 'aaaaaaa111', at: '2026-12-05T00:00:00Z' }, { sha: 'ccccccc222', at: '2026-12-08T00:00:00Z' }, { sha: FIX, at: '2026-12-09T00:00:00Z' }], ...over });
+const older = [{ by: 'reviewer-jm', at: '2026-12-03T20:49:00Z', resolved: true, lastBy: 'alex', lastBody: 'Fixed in aaaaaaa.' },
+  { by: 'reviewer-jm', at: '2026-12-07T18:49:00Z', resolved: false, lastBy: 'alex', lastBody: 'Fixed in ccccccc.' }];
+const latestRound = { by: 'reviewer-jm', at: '2026-12-08T20:23:00Z', resolved: false, lastBy: 'alex' };
+
+test("each thread is judged by the round that opened it: earlier rounds' fixes predate the latest review and still count", () => {
+  const plan = rerequestPlan(rec(), [rounds([...older, { ...latestRound, lastBody: FIXED }])], { now: Date.parse('2026-12-11T12:00:00Z') });
+  assert.deepEqual(plan.map(r => [r.reviewer, r.reviewAt]), [['reviewer-jm', ROUNDS[3]]]);
+});
+
+test("the latest round's threads still need a fix made after it, and an earlier round's still need the author's last word", () => {
+  const skipped = [];
+  assert.deepEqual(rerequestPlan(rec(), [rounds([...older, { ...latestRound, lastBody: 'Fixed in ccccccc.' }])], { skipped }), []);
+  assert.match(skipped[0].why, /latest-round/);
+  assert.deepEqual(rerequestPlan(rec(), [rounds([{ ...older[0], lastBy: 'reviewer-jm' }, { ...latestRound, lastBody: FIXED }])]), [], 'an earlier thread with their last word');
+  assert.deepEqual(rerequestPlan(rec(), [rounds([{ ...latestRound, at: undefined, lastBody: 'Fixed in aaaaaaa.' }])]), [], 'a thread with no open time counts as the latest round');
+});
+
+test('a reviewer skipped for a missing answer is reported with the round and why, so a silent miss shows in the log', () => {
+  const skipped = [];
+  rerequestPlan(rec(), [rounds([{ ...latestRound, lastBy: 'reviewer-jm' }])], { skipped });
+  assert.deepEqual(skipped.map(s => [s.work, s.reviewer, s.reviewAt]), [['W-1', 'reviewer-jm', ROUNDS[3]]]);
+  assert.match(skipped[0].why, /no reply from the author/);
+});

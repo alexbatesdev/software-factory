@@ -128,7 +128,7 @@ const retune = new Map();
 // Teamwork due dates by task id, from the last poll: the priority score's deadline (Phase 5, toggle priorityScore).
 let taskDue = new Map();
 // A refusal that repeats every tick is logged once.
-const seen = new Set(), once = line => { if (!seen.has(line)) { seen.add(line); log(line); } };
+const seen = new Set(), once = line => onceKey(line, line), onceKey = (key, line) => { if (!seen.has(key)) { seen.add(key); log(line); } };
 const quiet = {}, screens = {};
 
 // Questions filed as JSON files, the fallback when a seat's MCP tools are down (~/Code/CLAUDE.md).
@@ -526,7 +526,9 @@ async function rerequestTick() {
     for (const p of await Promise.all(urls.slice(i, i + 8).map(u => reviewState(u).catch(e => { once(`review state ${u}: ${e.message}`); return null; }))))
       if (p?.open && p.author === config.githubLogin) prs.push(p);
   await escalationTick(prs);
-  for (const r of rerequestPlan(s.work, prs, { maxAgeMs: (config.rerequest?.maxAgeDays ?? 7) * 86400000, coolMs: (config.rerequest?.cooldownHours ?? 2) * 3600000, limit: config.rerequest?.perTick ?? 3 })) {
+  const skippedRe = [], plan = rerequestPlan(s.work, prs, { maxAgeMs: (config.rerequest?.maxAgeDays ?? 7) * 86400000, coolMs: (config.rerequest?.cooldownHours ?? 2) * 3600000, limit: config.rerequest?.perTick ?? 3, skipped: skippedRe });
+  for (const k of skippedRe) onceKey(`re-request skip ${k.pr} ${k.reviewer} ${k.reviewAt}`, `re-request skipped: ${k.reviewer} on ${k.pr} (${k.work}, round ${k.reviewAt}): ${k.why}`);
+  for (const r of plan) {
     if (!featureOn(store.state, config, 'rerequest') || DRY) { once(`re-request (off): would re-request ${r.reviewer} on ${r.pr} (${r.work}, ${r.state} at ${r.reviewAt})`); continue; }
     const ok = await requestReview(r.pr, r.reviewer).catch(e => { log(`re-request ${r.reviewer} on ${r.pr}: ${e.message}`); return false; });
     if (ok) apply([{ kind: 'event', target: r.work, payload: { type: 'reviewer_rerequested', reviewer: r.reviewer, reviewAt: r.reviewAt, head: r.head, state: r.state } }], 'factory (re-request)');
