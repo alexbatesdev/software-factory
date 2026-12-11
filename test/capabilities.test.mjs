@@ -25,7 +25,9 @@ test('every role file lists exactly the actions this table grants it', () => {
     const text = readFileSync(join(homedir(), 'Code/.claude/agents', `${role}.md`), 'utf8');
     const line = text.match(/\*\*Factory actions:\*\* (.*)/)?.[1];
     if (!actions.length) { assert.equal(line, undefined, `${role} has no factory actions, so its file names none`); continue; }
-    const named = line.replace(/\(.*?\)/g, '').replace(/\.$/, '').split(',').map(s => s.trim());
+    let bare = line; // innermost parentheses first, so a note with its own (aside) comes out whole
+    while (/\([^()]*\)/.test(bare)) bare = bare.replace(/\([^()]*\)/g, '');
+    const named = bare.replace(/\.$/, '').split(',').map(s => s.trim());
     assert.deepEqual(named.sort(), [...actions].sort(), role);
   }
 });

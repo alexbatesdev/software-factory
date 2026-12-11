@@ -39,7 +39,7 @@
     "builtin": ["Read", "Grep", "Glob", "Write", "Bash", "Skill", "ToolSearch"],
     "mcp": {
       "teamwork-mini": ["get_task", "start_task_dev"],
-      "circleci": ["list_runs", "list_run_workflows", "list_workflow_jobs", "list_job_tests", "get_job", "get_job_logs"],
+      "circleci": ["list_runs", "list_run_workflows", "list_workflow_jobs", "list_job_tests", "get_job", "get_job_logs", "trigger_run"],
       "sentry": []
     },
     "servers": { "circleci": { "url": "https://mcp.circleci.com/v1/mcp", "loggedIn": true, "_doc": "Codex: Alex runs codex -c mcp_servers.circleci.url=\"https://mcp.circleci.com/v1/mcp\" mcp login circleci, then sets loggedIn true" }, "sentry": { "url": "https://mcp.sentry.dev/mcp" } }
