@@ -6,6 +6,16 @@ export const QUESTION_ID = /^(TB|DQ|SO)-\d+$/;
 export const DECISION_ID = /^(TB|DQ)-\d+$/;
 // From here a new decision is DQ-n (Alex 11-30, W-683); the number continues TB-n's, so no number names two questions.
 const DQ_FROM = '2026-12-04T20:15:00.000Z';
+// W-1054: asks filed from here store plain-string options as {key, text}; older rows are read through the same helper.
+const OPTIONS_FROM = '2026-12-11T18:00:00.000Z';
+/** Options as {key, text}: a string takes its key from a leading "(x)", else the first letter no other option uses. */
+export function optionsOf(options = []) {
+  const lead = o => typeof o === 'string' ? o.match(/^\s*\(([a-z0-9]+)\)\s*/i) : null;
+  const used = new Set((options || []).map(o => typeof o === 'string' ? lead(o)?.[1].toLowerCase() : String(o.key).toLowerCase()).filter(Boolean));
+  let next = 0;
+  const free = () => { while (used.has(String.fromCharCode(97 + next))) next++; used.add(String.fromCharCode(97 + next)); return String.fromCharCode(97 + next); };
+  return (options || []).map(o => { if (typeof o !== 'string') return o; const m = lead(o); return m ? { key: m[1], text: o.slice(m[0].length) } : { key: free(), text: o }; });
+}
 /** Phase 5: what kind of escalation a question is, so Slack routing (Phase 5.5) can pick who it goes to. Optional. */
 export const ESCALATION_TAGS = ['pr-proposal', 'key-decision', 'ambiguous-task', 'prod-query', 'product-decision', 'other'];
 /** Where the factory asked a question off the dashboard, named for people: one place decides it for relays and the away report. */
@@ -30,7 +40,7 @@ export function foldQuestion(state, { kind, target, payload: p, ctx }) {
     const id = p.series === 'SO' ? `SO-${(state.nextCheckpoint = (state.nextCheckpoint || 1) + 1) - 1}` : `${ctx.now >= DQ_FROM ? 'DQ' : 'TB'}-${state.nextQuestion++}`;
     // Origin fields carry where the question came from (Alex, 10-22: every decision names what prompted it).
     const origin = Object.fromEntries(['promptedBy', 'why', 'ac', 'recommendWhy', 'item', 'wwbd'].map(k => [k, p[k] ?? null]));
-    state.questions[id] = { title: p.title, options: p.options || [], recommend: p.recommend || null, work: p.work || null, ...origin, from: ctx.by, source: 'inbox', verification: 'verified', status: 'open', at: ctx.now, ...(thread && { thread }), ...(p.audience && { audience: p.audience }), ...(p.tag && { tag: p.tag }), ...(p.checkpoint && { checkpoint: p.checkpoint, details: p.details || {}, ...(p.head && { head: p.head }), ...(p.covers && { covers: p.covers }) }) };
+    state.questions[id] = { title: p.title, options: ctx.now >= OPTIONS_FROM ? optionsOf(p.options) : p.options || [], recommend: p.recommend || null, work: p.work || null, ...origin, from: ctx.by, source: 'inbox', verification: 'verified', status: 'open', at: ctx.now, ...(thread && { thread }), ...(p.audience && { audience: p.audience }), ...(p.tag && { tag: p.tag }), ...(p.checkpoint && { checkpoint: p.checkpoint, details: p.details || {}, ...(p.head && { head: p.head }), ...(p.covers && { covers: p.covers }) }) };
     return id;
   }
   const q = state.questions[target] || fail(`There is no question ${target}.`);
@@ -39,7 +49,7 @@ export function foldQuestion(state, { kind, target, payload: p, ctx }) {
     if (q.status === 'superseded') fail(`${target} was superseded by a later triage.`);
     if (q.checkpoint && p.choice === 'rec') fail(`${target} is a W-677 checkpoint: only Alex's own choice signs it off, never "rec".`);
     const choice = p.choice === 'rec' ? q.recommend : p.choice;
-    const key = choice ? (q.options || []).find(o => o.key.toLowerCase() === String(choice).toLowerCase())?.key || fail(`${target} has no option (${choice}).`) : null;
+    const key = choice ? optionsOf(q.options).find(o => String(o.key).toLowerCase() === String(choice).toLowerCase())?.key || fail(`${target} has no option (${choice}).`) : null;
     next.status = 'answered';
     next.answer = { choice: key, note: String(p.note || '').slice(0, 2000), at: ctx.now, by: ctx.by, ...(p.contradicts && { contradicts: p.contradicts, quote: p.quote, priorShown: p.priorShown }) };
   } else if (kind === 'route') {

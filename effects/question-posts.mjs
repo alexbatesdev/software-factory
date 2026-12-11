@@ -1,5 +1,5 @@
 import { CODEX } from '../core/threads.mjs';
-import { placeName } from '../core/questions.mjs';
+import { placeName, optionsOf } from '../core/questions.mjs';
 // W-639 + W-640, one design (Alex 12-10): an open question is asked once where its owners decide it (its review thread,
 // else the Teamwork task for product or the PR discussion for dev), and every teammate reply there goes to local-head.
 // Posting needs config.decisionRouting; replies to questions already posted are always read. Whether a reply answers the
@@ -12,7 +12,7 @@ const scrub = s => String(s || '').replace(/(~|\/Users\/[^\s/]+)\/\S+/g, '(a loc
 const twId = w => w?.source?.type === 'teamwork' && /^tw-(\d+)$/.exec(w.source.key || '')?.[1] || null;
 
 export function questionBody(id, q, where = 'on this thread') {
-  const opts = (q.options || []).map(o => `- **${o.key}**: ${scrub(o.text)}${o.key === q.recommend ? ' (recommended)' : ''}`);
+  const opts = optionsOf(q.options).map(o => `- **${o.key}**: ${scrub(o.text)}${o.key === q.recommend ? ' (recommended)' : ''}`);
   return ['🤖', `**A decision for the team (${id})**`, '', scrub(q.title),
     ...(q.why ? ['', scrub(q.why)] : []), ...(opts.length ? ['', ...opts] : []), ...(q.recommendWhy ? ['', `Why the recommendation: ${scrub(q.recommendWhy)}`] : []),
     '', `Reply ${where}${opts.length ? ' with the option letter, or' : ' with'} your answer in words. If you need to check with someone first, say so here; the question stays open.`, '🤖'].join('\n');
