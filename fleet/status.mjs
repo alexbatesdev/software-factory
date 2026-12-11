@@ -10,13 +10,24 @@ export function parseFooter(text) {
   const footer = lines.reverse().find(l => /auto mode|⏵⏵|shift\+tab|bypass permissions|accept edits/i.test(l));
   if (!footer) return { jobs: null };
   const m = footer.match(/(\d+)\s+(?:background\s+)?shells?\b/i);
-  return { jobs: m ? Number(m[1]) : 0 };
+  const mode = [['auto', /auto mode on/i], ['bypassPermissions', /bypass permissions on/i], ['acceptEdits', /accept edits on/i], ['plan', /plan mode on/i]].find(([, re]) => re.test(footer))?.[0] || null;
+  return { jobs: m ? Number(m[1]) : 0, ...(mode && { footerMode: mode }) };
 }
 
 // W-1049: herdr can call a pane blocked with no dialog showing (a banner, a relaunch); only a visible choice is one.
 const DIALOG = /^\s*[❯›>]\s*1\.\s|Do you want to |Would you like to |esc to cancel/im;
 /** Whether the visible screen shows a dialog waiting on an answer. */
 export const dialogOnScreen = text => DIALOG.test(String(text || ''));
+
+/**
+ * W-1050: a Claude pane not in its expected permission mode (auto on the host, bypass in a sandbox), or null.
+ * Plan mode is someone's deliberate choice, so it passes; an unknown mode passes too.
+ */
+export function wrongMode(a) {
+  if (a?.agent !== 'claude') return null;
+  const expected = a.sandbox ? 'bypassPermissions' : 'auto', mode = a.sandbox ? a.footerMode : a.permissionMode || a.footerMode;
+  return mode && mode !== expected && mode !== 'plan' ? { mode, expected } : null;
+}
 
 // W-569: an agent whose login expired sits idle at this line, and every notice typed into it changes nothing.
 const LOGIN = /Please run \/login|Login reached its time limit|Opening browser to sign in|OAuth token (has )?expired|Invalid API key|Not logged in|sbx login|codex login|Sign in with ChatGPT|Welcome to Codex/i;

@@ -4,6 +4,7 @@ import { isTrustedReviewSeat } from './capabilities.mjs';
 import { alertedPanes } from './blocked-alert.mjs';
 import { BUILDING, LIVE_ASSIGNMENT, TERMINAL, isFactoryWork, enteredAt } from './work.mjs';
 import { supportOf } from './store.mjs';
+import { wrongMode } from '../fleet/status.mjs';
 import { HOTFIX_RULE } from './support.mjs';
 import { eligibleRequests, planWorkerStops, planBlockedWorkers, planIdleQueues, planIdleOwners, routeOf, workerJob, PREFIX } from './notifier.mjs';
 import { toldRequests } from './dispatch.mjs';
@@ -89,6 +90,11 @@ export function inboxCommands(state, cfg, fleet = null) {
   if (fleet) {
     // W-569: a seat whose login expired takes no notices and says nothing; local-head hears once a day, for Alex.
     const day = new Date(fleet.now || Date.now()).toISOString().slice(0, 10);
+    // W-1050: a Claude pane started outside its permission mode parks every tool call at a dialog (12-09: 86 blocks in 20 hours).
+    for (const a of [...(fleet.others || []), ...fleet.units.flatMap(u => [u.supervisor, u.worker])].filter(Boolean)) {
+      const w = wrongMode(a), key = w && `${a.label}/${a.session || a.terminal || day}/${w.mode}`;
+      if (w && !told.has(`wrongMode:${key}`)) cmds.push(msg(cfg.triage?.seat || 'factory lead', null, { wrongMode: key }, `${a.label} runs Claude in "${w.mode}" permission mode, not "${w.expected}": its tool calls wait at permission dialogs. Restart it fresh (the factory starts seats with --permission-mode auto; an sbx worker restarts in bypass). If it comes back in "${w.mode}", Claude Code ignored the flag: tell factory-developer (W-1050).`));
+    }
     for (const a of [...(fleet.others || []), ...fleet.units.flatMap(u => [u.supervisor, u.worker])].filter(a => a?.loginNeeded)) {
       const key = `${a.label}/${day}`;
       if (!told.has(`loginNeeded:${key}`)) cmds.push(msg('local-head', null, { loginNeeded: key }, `${a.label} needs a login: its pane shows "${a.loginNeeded}". It takes no factory notices until then. Ask Alex to log it in (${/sbx|docker/i.test(a.loginNeeded) ? '`sbx login` on the host' : `/login in the ${a.label} pane`}).`));

@@ -37,11 +37,37 @@ export function sessionFile(kind, sid, home = os.homedir()) {
 export function contextTokens(kind, sid, home) {
   const f = sid && sessionFile(kind, sid, home);
   if (!f) return null;
+  return lastContext(kind, tailOf(f, 1 << 19));
+}
+
+function tailOf(f, max) {
   const fd = openSync(f, 'r');
   try {
-    const size = fstatSync(fd).size, len = Math.min(size, 1 << 19), buf = Buffer.alloc(len);
+    const size = fstatSync(fd).size, len = Math.min(size, max), buf = Buffer.alloc(len);
     readSync(fd, buf, 0, len, size - len);
-    return lastContext(kind, buf.toString('utf8'));
+    return buf.toString('utf8');
+  } finally { closeSync(fd); }
+}
+
+/** A Claude session's permission mode now, from its log's last "permissionMode" (W-1050); null when there's none. */
+export const lastPermissionMode = tail => [...String(tail).matchAll(/"permissionMode":"(\w+)"/g)].at(-1)?.[1] || null;
+// It is written only on prompt rows, so a long turn can push it out of any tail: each file is read once, then only what grew.
+const modes = new Map();
+export function permissionMode(sid, home) {
+  const f = sid && sessionFile('claude', sid, home);
+  if (!f) return null;
+  const fd = openSync(f, 'r');
+  try {
+    const size = fstatSync(fd).size, seen = modes.get(f);
+    let { at, mode } = seen && seen.at <= size ? seen : { at: 0, mode: null };
+    while (at < size) {
+      const start = Math.max(0, at - 64), len = Math.min(size - start, 1 << 22), buf = Buffer.alloc(len);
+      readSync(fd, buf, 0, len, start);
+      mode = lastPermissionMode(buf.toString('utf8')) || mode;
+      at = start + len;
+    }
+    modes.set(f, { at, mode });
+    return mode;
   } finally { closeSync(fd); }
 }
 

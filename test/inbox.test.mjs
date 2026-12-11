@@ -431,3 +431,23 @@ test('a server start tells the factory lead to bring every seat up, once per sta
   assert.deepEqual(restartCommands(store.state, { lead: 'factory lead', bootAt }), []);
   assert.equal(restartCommands(store.state, { lead: 'factory lead', bootAt: '2026-11-21T09:00:00.000Z' }).length, 1, 'the next start tells it again');
 });
+
+test('a Claude pane outside its permission mode is flagged to the factory lead once per session; plan mode and Codex pass (W-1050)', async () => {
+  const { lastPermissionMode } = await import('../fleet/context.mjs');
+  const { parseFooter } = await import('../fleet/status.mjs');
+  const state = { work: {}, questions: {}, messages: {}, notifications: {} };
+  const cfg = { supervisors: [], seats: ['factory lead'], triage: { seat: 'factory lead' } };
+  const seat = (over) => ({ label: 'sup: stream-1', status: 'idle', agent: 'claude', session: 's-1', ...over });
+  const flags = others => inboxCommands(state, cfg, { units: [], others, now: 0, watches: {} }).cmds.filter(c => c.payload.about?.wrongMode);
+  const log = '{"type":"user","permissionMode":"auto"}\n{"type":"user","permissionMode":"default","message":{}}\n';
+  const [f] = flags([seat({ permissionMode: lastPermissionMode(log) })]);
+  assert.equal(f.payload.to, 'factory lead');
+  assert.match(f.payload.text, /"default" permission mode, not "auto"/);
+  state.messages['M-1'] = { id: 'M-1', to: 'factory lead', about: f.payload.about };
+  assert.equal(flags([seat({ permissionMode: 'default' })]).length, 0, 'once per session');
+  assert.equal(flags([seat({ permissionMode: 'default', session: 's-2' })]).length, 1, 'a fresh session in default is flagged again');
+  assert.equal(flags([seat({ permissionMode: 'auto' }), seat({ permissionMode: 'plan', label: 'local-head' }), seat({ permissionMode: null, label: 'x' }), { label: 'c', agent: 'codex', status: 'idle' }]).length, 0);
+  const sbx = footer => ({ label: 'sbx: stream-2', status: 'idle', agent: 'claude', sandbox: 'box', terminal: 't', ...parseFooter(footer) });
+  assert.equal(flags([sbx('❯ \n  ⏵⏵ bypass permissions on (shift+tab to cycle)')]).length, 0);
+  assert.match(flags([sbx('❯ \n  ⏵⏵ auto mode on (shift+tab to cycle)')])[0].payload.text, /sbx: stream-2 runs Claude in "auto" permission mode, not "bypassPermissions"/);
+});

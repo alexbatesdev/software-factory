@@ -5,6 +5,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
+import { permissionMode } from './context.mjs';
 import { parseFooter, loginPrompt, dialogOnScreen, layoutIssues, RESERVED, REVIEWS } from './status.mjs';
 import { ORCHESTRATOR_TAB, WORKER_TAB as WORKER_TAB_LABEL } from './factory.mjs';
 
@@ -58,6 +59,8 @@ export async function list(pairs = {}) {
       workspace: wsById.get(p.workspace_id)?.label || '', tab: tabById.get(p.tab_id)?.label || '' };
   });
   await Promise.all(all.map(async a => { a.sandbox = await sandboxOf(a.ref).catch(() => null); }));
+  // W-1050: a host Claude session's own record of its permission mode; a sandbox's log isn't on the host.
+  for (const a of all.filter(a => a.agent === 'claude' && a.session && !a.sandbox)) { try { a.permissionMode = permissionMode(a.session); } catch { a.permissionMode = null; } }
   // A finished turn may still own a background job; only the pane's visible footer shows it.
   // A login prompt (W-569) parks a pane as idle, done or at a dialog, so those are read too.
   await Promise.all(all.filter(a => ['done', 'idle', 'blocked'].includes(a.status)).map(async a => {
