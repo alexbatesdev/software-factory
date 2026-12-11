@@ -38,7 +38,8 @@ function blocker(w, p, { me, spec, names = w => [w.title] }) {
   if (s.status !== 'no spec') return s.slug ? `tied to project ${s.slug}` : `its project is ${s.status}`;
   if (w.waitingOn || (w.externalDeps || []).length) return 'a hold is on the record';
   if (w.mergeHold) return `merge hold: ${w.mergeHold.why}`;
-  if (flagRemoval(names(w)) || (p.labels || []).includes(DO_NOT_MERGE)) return `a flipper-flag removal: labelled "${DO_NOT_MERGE}" (W-737)`;
+  if ((p.labels || []).includes(DO_NOT_MERGE)) return `labelled "${DO_NOT_MERGE}" (W-1053)`;
+  if (flagRemoval(names(w))) return `a flipper-flag removal: labelled "${DO_NOT_MERGE}" (W-737)`;
   if (p.reviewDecision === 'CHANGES_REQUESTED') return 'changes requested';
   // Small means at most 10 non-test files and 500 changed lines in them (Alex 11-18; 12-04: "only count non-test files").
   const { files, lines } = codeSize(p);

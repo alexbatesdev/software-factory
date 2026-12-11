@@ -135,3 +135,12 @@ test('a PR for a "Remove X Flipper Flag" task is labelled "Do not merge!" and ne
   assert.match(plan(titled, pr(), { names }).at(0).reason, /Do not merge!/);
   assert.equal(plan(rec({ title: 'x' }), pr({ autoMerge: true, labels: ['Do not merge!'] })).at(0).action, 'disable', 'someone labelled it by hand');
 });
+
+test('a PR labelled "Do not merge!" never gets auto-merge, and loses it if the label appears later, whatever the record is (W-1053, Alex 12-11)', () => {
+  const plain = rec({ title: 'Fix a typo' });
+  assert.deepEqual(plan(plain, pr()).map(x => x.action), ['enable'], 'the same PR without the label would');
+  const held = plan(plain, pr({ labels: ['Do not merge!'] })).at(0);
+  assert.deepEqual([held.action, held.reason], [null, 'labelled "Do not merge!" (W-1053)']);
+  const off = plan(plain, pr({ autoMerge: true, labels: ['bug', 'Do not merge!'] })).at(0);
+  assert.deepEqual([off.action, off.reason], ['disable', 'labelled "Do not merge!" (W-1053)']);
+});
