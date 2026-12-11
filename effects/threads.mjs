@@ -48,10 +48,10 @@ export async function syncResolvedThreads(store, gh, now, { me, limit = 20, prSt
     const fix = t.fixSha ? prFacts.get(key) : null;
     if (fix === undefined) continue;
     const openQuestion = Object.entries(store.state.questions).find(([, q]) => q.status === 'open' && q.thread?.id === t.threadId)?.[0] || null;
-    const gate = threadGate({ me, fixSha: t.fixSha }, { ...th, fix, openQuestion });
+    const gate = threadGate({ me, fixSha: t.fixSha, fixFiles: t.fixFiles }, { ...th, fix, openQuestion });
     if (JSON.stringify(t.checks?.failed) !== JSON.stringify(gate.failed)) store.append({ kind: 'thread_check', target: t.id, payload: gate }, { now: now(), by: 'factory (thread sync)' });
     if (!gate.ready) continue;
     await resolveThreads(store, [t.id], gh, now, AUTO);
-    if (store.state.threads[t.id].status === 'resolved') store.append({ kind: 'event', target: t.work, payload: { type: 'note', text: `Review thread from ${t.reviewer} resolved by the factory (${t.id}): fix ${t.fixSha.slice(0, 7)} is on the PR and changes the thread's file, and nobody replied after us. A reviewer who disagrees reopens it. ${t.url}` } }, { now: now(), by: 'factory (thread sync)' });
+    if (store.state.threads[t.id].status === 'resolved') store.append({ kind: 'event', target: t.work, payload: { type: 'note', text: `Review thread from ${t.reviewer} resolved by the factory (${t.id}): fix ${t.fixSha.slice(0, 7)} is on the PR and changes ${t.fixFiles ? `the files named for it (${t.fixFiles.map(f => f.path).join(', ')})` : "the thread's file"}, and nobody replied after us. A reviewer who disagrees reopens it. ${t.url}` } }, { now: now(), by: 'factory (thread sync)' });
   }
 }

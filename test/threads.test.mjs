@@ -213,3 +213,27 @@ test('the sync never resolves a fix-backed thread while its question is open as 
     assert.match(f.store.state.threads['RT-1'].checks.failed.join(), /TB-\d+ is still open/);
   } finally { f.close(); }
 });
+
+// W-1056: a fix in another file resolves the thread when the request names that file and the commit changes it.
+test('a fix commit that changes another file passes only when the request names that file, its lines and why, and the commit changes it', async () => {
+  const { threadGate } = await import('../core/threads.mjs');
+  const me = 'alexbatesdev', jm = 'reviewer-jm';
+  const facts = { path: 'app/a.rb', comments: [{ by: jm }, { by: me }], fix: { onPr: true, files: ['lib/shared.rb'] } };
+  const named = path => [{ path, lines: '10-14', why: 'the call site routes through the shared guard' }];
+  assert.deepEqual(threadGate({ me, fixSha: 'abc1234', fixFiles: named('lib/shared.rb') }, facts), { ready: true, failed: [] });
+  assert.match(threadGate({ me, fixSha: 'abc1234' }, facts).failed.join(), /doesn't change app\/a\.rb, and the request names no other file/, 'an unnamed path still waits');
+  assert.match(threadGate({ me, fixSha: 'abc1234', fixFiles: named('lib/other.rb') }, facts).failed.join(), /or the named lib\/other\.rb/, 'a named path the commit never changed still waits');
+});
+
+test('fixFiles needs path, lines and why, and a second filing adds it to the request already pending', async () => {
+  const f = await serve({});
+  try {
+    const fixFiles = [{ path: 'lib/shared.rb', lines: '10-14', why: 'shared guard' }];
+    assert.match((await f.act('resolve_thread', { ...request, fixSha: 'abc1234', fixFiles: [{ path: 'lib/shared.rb', lines: '10' }] }))[1].error, /"why"/);
+    await f.act('resolve_thread', { ...request, fixSha: 'abc1234' });
+    assert.match((await f.act('resolve_thread', request))[1].error, /already requested as RT-1/, 'without fixFiles a second filing is still refused');
+    assert.equal((await f.act('resolve_thread', { ...request, fixFiles }))[0], 200);
+    const t = f.store.state.threads['RT-1'];
+    assert.deepEqual([t.fixFiles, t.fixSha, f.store.state.nextThread], [fixFiles, 'abc1234', 2]);
+  } finally { f.close(); }
+});
