@@ -243,7 +243,7 @@ test("a codex sandbox's baseline is its AGENTS.md (standards plus the 🤖 rule)
   const { restoreBaseline } = await import('../hosts/sbx.mjs');
   const wrote = {};
   const gems = [], loaded = [];
-  await restoreBaseline('box', 'codex', { put: async (p, t) => { wrote[p] = t; }, read: async () => '', secret: 's', secrets: async sb => gems.push(sb), mcpLoad: async (name, sb) => loaded.push([name, sb]), tools: async () => {} });
+  await restoreBaseline('box', 'codex', { put: async (p, t) => { wrote[p] = t; }, read: async () => '', secret: 's', secrets: async sb => gems.push(sb), mcpLoad: async (name, sb) => loaded.push([name, sb]), tools: async () => {}, standing: async () => {} });
   assert.deepEqual(gems, ['box'], 'the private-gem credentials go in with the baseline, so bundle install works after a recreate');
   assert.deepEqual(loaded, [['sentry', 'box']], 'Codex reads Sentry through the sandbox gateway (W-306); Claude has the claude.ai connector');
   assert.deepEqual(Object.keys(wrote).filter(p => p.includes('.claude')), []);
@@ -253,7 +253,7 @@ test("a codex sandbox's baseline is its AGENTS.md (standards plus the 🤖 rule)
   assert.match(wrote['/home/agent/.codex/config.toml'], /^check_for_update_on_startup = false$/m, 'no "Update available" dialog parks the worker at start');
   assert.ok(wrote['/home/agent/standards/internal-review-codex.md'], 'the review prompt the brief names');
   const again = {};
-  await restoreBaseline('box', 'codex', { put: async (p, t) => { again[p] = t; }, read: async () => 'model = "gpt"\ncheck_for_update_on_startup = true\n', secret: 's', secrets: async () => {}, mcpLoad: async () => {}, tools: async () => {} });
+  await restoreBaseline('box', 'codex', { put: async (p, t) => { again[p] = t; }, read: async () => 'model = "gpt"\ncheck_for_update_on_startup = true\n', secret: 's', secrets: async () => {}, mcpLoad: async () => {}, tools: async () => {}, standing: async () => {} });
   assert.equal((again['/home/agent/.codex/config.toml'].match(/check_for_update_on_startup/g) || []).length, 1);
   assert.match(again['/home/agent/.codex/config.toml'], /^check_for_update_on_startup = false$/m);
 });
@@ -284,7 +284,7 @@ test("a sandbox's baseline puts the worker's skills in its skills dir (W-444: af
 test("a recreated sandbox gets the checkout's pinned Ruby as a prebuilt download, never a compile from the blocked ruby-lang.org (W-448: image has 3.4.8, main pins 3.4.12)", async () => {
   const { restoreBaseline, pinnedToolsCommand } = await import('../hosts/sbx.mjs');
   const ran = [];
-  await restoreBaseline('box', 'codex', { put: async () => {}, read: async () => '', secret: 's', secrets: async () => {}, mcpLoad: async () => {}, tools: async sb => ran.push(sb) });
+  await restoreBaseline('box', 'codex', { put: async () => {}, read: async () => '', secret: 's', secrets: async () => {}, mcpLoad: async () => {}, tools: async sb => ran.push(sb), standing: async () => {} });
   assert.deepEqual(ran, ['box']);
   assert.match(pinnedToolsCommand, /MISE_RUBY_COMPILE=false mise install/);
   assert.match(pinnedToolsCommand, /^cd '?\/Users\/[^ ]+\/[\w-]+'? && /);
@@ -443,4 +443,17 @@ test("a retype that merged with an unsent quit (\"/quitquit\") is cleared and ty
   assert.equal(exitChoice('› /quit\n', '/quit'), 'enter', 'one quit is still just submitted');
   assert.equal(exitChoice('› /quit the old job\n', '/quit'), null, 'other text is left alone');
   assert.equal(exitChoice('› /exit/exit\n', '/exit'), 'retype', 'Claude too');
+});
+
+// W-1055: Sentry is standing for every sandbox; AWS stays behind Alex's request.
+test('every restored sandbox, Claude or Codex, is allowed sentry.io, and no AWS host is standing', async () => {
+  const { restoreBaseline, STANDING_HOSTS } = await import('../hosts/sbx.mjs');
+  const { obsHosts } = await import('../core/aws-access.mjs');
+  const allowed = [];
+  await restoreBaseline('box', 'codex', { put: async () => {}, read: async () => '', secret: 's', secrets: async () => {}, mcpLoad: async () => {}, tools: async () => {}, standing: async sb => allowed.push(sb) });
+  assert.deepEqual(allowed, ['box']);
+  assert.deepEqual(STANDING_HOSTS, ['sentry.io']);
+  const aws = obsHosts('x\n        allow:\n          - sts.us-west-2.amazonaws.com\n          - logs.us-east-1.amazonaws.com\n          - sentry.io\n');
+  assert.deepEqual(aws.filter(h => h.endsWith('amazonaws.com') && STANDING_HOSTS.includes(h)), [], 'an AWS host is only ever allowed by an approved request');
+  assert.ok(STANDING_HOSTS.every(h => !/amazonaws\.com$/.test(h)));
 });

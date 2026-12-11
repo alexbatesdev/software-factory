@@ -229,7 +229,8 @@ const sbxRead = sandbox => path => run('sbx', ['exec', sandbox, 'cat', path], { 
  * A sandbox's baseline for its agent. Claude: the comment hook and its settings entry, standards, board MCP, nudge seen.
  * Codex: standards and the 🤖 rule in AGENTS.md, the review prompt, and the board server in its config.toml.
  */
-export async function restoreBaseline(sandbox, agent = 'claude', { put = sbxPut(sandbox), read = sbxRead(sandbox), secret, secrets = gemSecrets, mcpLoad = loadMcp, tools = pinnedTools } = {}) {
+export async function restoreBaseline(sandbox, agent = 'claude', { put = sbxPut(sandbox), read = sbxRead(sandbox), secret, secrets = gemSecrets, mcpLoad = loadMcp, tools = pinnedTools, standing = allowStanding } = {}) {
+  await standing(sandbox);
   if (agent === 'codex') {
     await installStandards(sandbox, put, agent);
     await put(CODEX_CONFIG, withBoardMcpToml(noUpdateCheck(await read(CODEX_CONFIG)), boardMcp(sandbox, { secret })));
@@ -248,6 +249,11 @@ export async function restoreBaseline(sandbox, agent = 'claude', { put = sbxPut(
   await secrets(sandbox);
   await tools(sandbox);
 }
+
+// W-1055: every sandbox reaches Sentry with Alex's stored read-only token (the global sbx custom secret for sentry.io
+// swaps it in for the placeholder), so bin/obs Sentry reads need no AWS request. AWS hosts still need one (obsAccess).
+export const STANDING_HOSTS = ['sentry.io'];
+const allowStanding = sandbox => run('sbx', ['policy', 'allow', 'network', '--sandbox', sandbox, STANDING_HOSTS.join(',')], { timeout: 60000 });
 
 // built-rails' own script: GraphQL Pro and Sidekiq Pro credentials from the host's bundler config into the sandbox.
 const BUILT_RAILS = join(homedir(), 'Code/repos/built-rails-a');
