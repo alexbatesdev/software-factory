@@ -169,10 +169,12 @@
     "seats": {
       "factory lead": { "claude": { "model": "haiku" }, "codex": { "model": "gpt-6-luna", "effort": "low" } },
       "questions router": { "claude": { "model": "haiku" }, "codex": { "model": "gpt-6-luna", "effort": "low" } },
-      "agent-unblocker": { "claude": { "model": "sonnet" }, "codex": { "model": "gpt-6-luna", "effort": "low" } }
+      "agent-unblocker": { "claude": { "model": "sonnet" }, "codex": { "model": "gpt-6-luna", "effort": "low" } },
+      "local-head": { "codex": { "model": "gpt-6.2-sol", "effort": "medium" } },
+      "factory-developer": { "codex": { "model": "gpt-6.2-sol", "effort": "medium" } }
     },
-    "supervisor": { "claude": { "model": "sonnet", "effort": "medium" }, "codex": { "model": "gpt-6.2-sol", "effort": "medium" } },
-    "worker": { "claude": { "model": "sonnet", "effort": "high", "xhigh": "opus" }, "codex": { "model": "gpt-6.2-sol", "effort": "high", "xhigh": "gpt-6.2-astra" } }
+    "supervisor": { "claude": { "model": "sonnet", "effort": "medium" }, "codex": { "model": "gpt-6.2-sol", "effort": "low" } },
+    "worker": { "claude": { "model": "sonnet", "effort": "high", "xhigh": "opus" }, "codex": { "model": "gpt-6.2-sol", "effort": "medium", "xhigh": "gpt-6.2-astra" } }
   },
   "factory": {
     "_doc": "Fixed seats of the software factory; streams come from routing.supervisors. bin/factory.mjs brings them up.",

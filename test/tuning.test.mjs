@@ -90,7 +90,7 @@ test('a retune records no dispatch; the record dispatches on the tick after its 
 });
 
 // W-1023 (Alex 12-10): config.models names the cheaper defaults for every seat, supervisor and worker.
-test('with the shipped models, a worker runs sonnet high on Claude and sol high on Codex; xhigh records get the bigger model; a Claude model a record asks for wins only on Claude', async () => {
+test('with the shipped models, a worker runs sonnet high on Claude and sol medium on Codex (W-1232); xhigh records get the bigger model; a Claude model a record asks for wins only on Claude', async () => {
   const { readFileSync } = await import('node:fs');
   const { models } = JSON.parse(readFileSync(new URL('../config.json', import.meta.url), 'utf8'));
   const p = (works, running = {}) => Object.fromEntries(autoDispatchPlan(works, { ...cfg, models, running }).map(x => [x.id, x]));
@@ -99,7 +99,8 @@ test('with the shipped models, a worker runs sonnet high on Claude and sol high 
   assert.deepEqual(p([w('W-1', { effort: 'xhigh' })])['W-1'].want, { model: 'opus', effort: 'xhigh' });
   assert.deepEqual(p([w('W-1', { model: 'haiku' })])['W-1'].want, { model: 'haiku', effort: 'high' });
   const pin = { owner: S2, stream: S2, streamPin: { by: 'Alex' } };
-  assert.deepEqual(p([w('W-1', pin)])['W-1'].want, { model: 'gpt-6.2-sol', effort: 'high' });
+  assert.deepEqual(p([w('W-1', pin)])['W-1'].want, { model: 'gpt-6.2-sol', effort: 'medium' });
+  assert.deepEqual(p([w('W-1', { ...pin, effort: 'high' })])['W-1'].want, { model: 'gpt-6.2-sol', effort: 'high' }, 'a record that asks for high keeps it');
   assert.deepEqual(p([w('W-1', { ...pin, model: 'opus', effort: 'xhigh' })])['W-1'].want, { model: 'gpt-6.2-astra', effort: 'xhigh' });
 });
 
