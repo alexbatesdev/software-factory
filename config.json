@@ -10,7 +10,10 @@
       },
       "sup: stream-2": {
         "workspace": "Stream 2",
-        "worker": "sbx: stream-2"
+        "worker": "sbx: stream-2",
+        "agent": "codex",
+        "agentSince": "2026-12-14T18:13:42Z",
+        "supervisorKind": "codex"
       },
       "sup: host": {
         "workspace": "Host",
