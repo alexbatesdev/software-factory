@@ -76,3 +76,13 @@ test('a red card says how its CI was assessed and what comes next', () => {
   assert.match(ciRedText(work({ findings: [ci('F5', 'accepted', 'red on main: rspec-3')] }), red), /Assessed as red on main \(F5\): the factory asks for a merge of main once main is green/);
   assert.match(ciRedText(work({ findings: [ci('F5', 'open', null)] }), red), /Assessing it as F5/);
 });
+
+test('a GitHub Actions check still red after its flake verdict reopens without asking for a CircleCI rerun; a CircleCI job still asks for one', () => {
+  const LATER = '2026-12-15T09:00:00.000Z';
+  const gh = observe(work({ findings: [{ ...ci('F5', 'accepted', 'flake: i18n', { checks: ['Check i18n files are formatted'] }), at: at(-13, LATER) }] }), ['Check i18n files are formatted'], LATER);
+  assert.equal(gh.findings[0].status, 'open');
+  assert.doesNotMatch(gh.findings[0].note, /CircleCI/);
+  assert.match(gh.findings[0].note, /red on main/);
+  const cc = observe(work({ findings: [{ ...ci('F5', 'accepted', 'flake: rspec', { checks: ['ci/circleci: test'] }), at: at(-13, LATER) }] }), ['ci/circleci: test'], LATER);
+  assert.match(cc.findings[0].note, /Rerun CircleCI once at e8bdf68/);
+});

@@ -114,7 +114,7 @@ export const ciKeys = ws => new Map(ws.flatMap(w => [w.source?.key, ...(w.aliase
 export const trackedRedOnMain = state => ciKeys(Object.values(state.work).filter(w => !W.TERMINAL.includes(w.phase)));
 
 /** The PR's failing CircleCI checks to compare test by test with main's last finished run: red on main now, or tracked as red there (W-738). */
-export const checksToCompare = (failing, repo, mainFailing, tracked) => failing.filter(f => f.startsWith('ci/circleci: ') && (mainFailing.includes(f) || tracked.has(`ci:${repo}:${f}`)));
+export const checksToCompare = (failing, repo, mainFailing, tracked) => failing.filter(f => W.circleCheck(f) && (mainFailing.includes(f) || tracked.has(`ci:${repo}:${f}`)));
 
 export function healthCommands(state, health, { owner, now, exclude, mainGreen = new Map(), mainFailing = new Map(), mainPassing = new Map(), branches = new Map(), ciCompare = new Map(), ciTests = new Map(), ciMessages = new Map(), subtasks = new Map() }) {
   const cmds = [], idx = sourceIndex(state), acting = w => w && [...W.BUILDING, ...W.HEALTH_REOPENS].includes(w.phase);

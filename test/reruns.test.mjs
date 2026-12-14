@@ -78,3 +78,12 @@ test('a red rerun reopens the finding and asks for a fixes round; a green one on
   assert.deepEqual(rerunsDue(store.state), []);
   assert.throws(() => store.append({ kind: 'event', target: 'W-1', payload: { type: 'finding', findingId: 'F1', status: 'open', rerunResult: 'red', note: 'x' } }, { now: NOW, by: 't' }), /no CircleCI rerun waiting/);
 });
+
+test('a flake verdict on a red GitHub Actions check needs no CircleCI rerun, which could not prove it', async () => {
+  const GH = 'Check i18n files are formatted';
+  const f = await serve({ failing: [GH, C] });
+  try {
+    f.store.state.work['W-1'].findings[0].source = { type: 'ci', head: H, checks: [GH] };
+    assert.equal((await f.settle({ note: `flake: ${GH}, passes locally` }))[0], 200);
+  } finally { f.close(); }
+});

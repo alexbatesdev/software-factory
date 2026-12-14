@@ -22,7 +22,7 @@ import { decideTaskRequests, STUCK_MS } from './task-requests.mjs';
 import { decideAwsRequests } from './aws-access.mjs';
 // W-826: where a support refusal sends a record Alex already called normal work (W-719's override).
 const NOT_SUPPORT = 'If Alex said it is not support (e.g. a checkpoint answered "a normal fix"), have the factory lead clear the mark: triage support: false with his quote (W-719); every support rule then lets it go.';
-import { escapes, redBefore, sameSha, redOnMainText, needsPrApproval, awaitsPrApproval, wouldAwaitPrApproval, DEFAULT_REPO, TERMINAL, LIVE_ASSIGNMENT, isHotfixBranch, hotfixRepo } from './work.mjs';
+import { escapes, redBefore, sameSha, redOnMainText, circleCheck, needsPrApproval, awaitsPrApproval, wouldAwaitPrApproval, DEFAULT_REPO, TERMINAL, LIVE_ASSIGNMENT, isHotfixBranch, hotfixRepo } from './work.mjs';
 import { resolveThreads } from '../effects/threads.mjs';
 import { toolsFor, readTool, READ_TOOLS, CHECKPOINTS_NAME, DECISIONS_NAME } from '../mcp/server.mjs';
 import { DECISION_ID } from './questions.mjs';
@@ -155,10 +155,11 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
     const repeat = flakes.flatMap(f => redBefore(fw, f).map(r => ({ ...r, of: f.id })))[0];
     if (repeat) return [409, { error: `${repeat.of} can't be settled as a flake: ${repeat.test} was also red at ${repeat.head.slice(0, 7)} (${repeat.finding}). The same test red on two heads isn't a flake (W-883): fix it, or show it red on main ("red on main: <test>").` }];
     // DQ-332 a: a flake verdict while the PR is still red at its head names the one CircleCI run started to prove it.
-    const checks = fw && observed().prChecks?.get(fw.links?.pr), redNow = checks && sameSha(checks.head, fw.head) && checks.failing?.length;
+    // Only a red CircleCI job can be proved by a CircleCI rerun; a GitHub Actions check can't.
+    const checks = fw && observed().prChecks?.get(fw.links?.pr), redNow = checks && sameSha(checks.head, fw.head) ? (checks.failing || []).filter(c => circleCheck(c) && flakes.some(f => !f.source.checks || f.source.checks.includes(c))) : [];
     const rerun = action === 'done' ? args.noChange?.rerun : args.rerun;
-    if (featureOn(s, config, 'ciRerun') && flakes.length && redNow && !String(rerun || '').trim())
-      return [409, { error: `${flakes.map(f => f.id).join(', ')}: CI is still red at ${fw.head.slice(0, 7)} (${checks.failing.join(', ')}), so a flake verdict needs one CircleCI rerun (DQ-332). Start it with the circleci trigger_run tool on branch ${fw.links?.branch || "the PR's branch"} at ${fw.head.slice(0, 7)}, then pass its pipeline id as ${action === 'done' ? 'noChange.rerun' : 'rerun'}. The factory follows that run: green confirms the flake, red on the same test reopens the finding for a fix.` }];
+    if (featureOn(s, config, 'ciRerun') && flakes.length && redNow.length && !String(rerun || '').trim())
+      return [409, { error: `${flakes.map(f => f.id).join(', ')}: CI is still red at ${fw.head.slice(0, 7)} (${redNow.join(', ')}), so a flake verdict needs one CircleCI rerun (DQ-332). Start it with the circleci trigger_run tool on branch ${fw.links?.branch || "the PR's branch"} at ${fw.head.slice(0, 7)}, then pass its pipeline id as ${action === 'done' ? 'noChange.rerun' : 'rerun'}. The factory follows that run: green confirms the flake, red on the same test reopens the finding for a fix.` }];
     if (action === 'done' && args.noChange && supportOf(s, args.work)) args = { ...args, support: true };
     // A plan brought to Alex before any code (W-709): with his answer still open, the discovery round ends, not the record.
     if (action === 'done') args = { ...args, awaitsGo: !!(args.noChange && !args.support && s.work[args.work] && derivedCtx(s, args.work).openQuestions > 0) };

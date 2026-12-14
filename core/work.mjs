@@ -1134,6 +1134,8 @@ export const redOnMainText = t => /red on main/i.test(t || '');
 export const ciVerdict = f => f?.source?.type === 'ci' && f.status === 'accepted' ? (redOnMainText(f.note) ? 'red on main' : 'flake') : null;
 /** The checks a CI finding covers, or null for one raised before W-1059, which covers every check at its head. */
 const ciChecks = f => f.source.checks || null;
+/** A CircleCI job's check name; every other red check (GitHub Actions) is one a CircleCI rerun can't prove. */
+export const circleCheck = c => String(c).startsWith('ci/circleci: ');
 export function observeHealth(work, { head, conflict, base, failing = [], inherited = [], trackedOn = {}, changesRequested = [], threads = [], comments = [], mainGreen = null, ciCompare = {}, prBodyTasks = null, prOwnTasks = [], ciTests = null, ciMessages = null }, ctx) {
   const atHead = !!head && sameSha(head, work.head);
   if (TERMINAL.includes(work.phase) || !head || (!atHead && ctx.now < FEEDBACK_ANY_HEAD_FROM)) return work;
@@ -1179,7 +1181,8 @@ export function observeHealth(work, { head, conflict, base, failing = [], inheri
   }
   for (const f of w.findings.filter(x => stillRed.some(r => r.id === x.id))) {
     const red = failing.filter(c => !ciChecks(f) || ciChecks(f).includes(c));
-    Object.assign(f, { status: 'open', at: ctx.now, note: `Still red at ${head.slice(0, 7)} on ${red.join(', ')} ${Math.round(FLAKE_WAIT_MS / 3600e3)}h after it was judged a flake, and no run turned it green. Rerun CircleCI once at ${head.slice(0, 7)} and settle with that rerun, or fix it (W-1059). Verdict was: ${f.note}`.slice(0, 1000) });
+    const next = ctx.now >= GH_FLAKE_FROM && !red.some(circleCheck) ? `A GitHub Actions rerun isn't the factory's to start: fix it, or show it red on main ("red on main: <test>")` : `Rerun CircleCI once at ${head.slice(0, 7)} and settle with that rerun, or fix it`;
+    Object.assign(f, { status: 'open', at: ctx.now, note: `Still red at ${head.slice(0, 7)} on ${red.join(', ')} ${Math.round(FLAKE_WAIT_MS / 3600e3)}h after it was judged a flake, and no run turned it green. ${next} (W-1059). Verdict was: ${f.note}`.slice(0, 1000) });
   }
   if (newInherited) note(w, ctx, inheritedNote);
   for (const f of w.findings.filter(x => untested.some(u => u.id === x.id))) {
@@ -1325,6 +1328,7 @@ function settleStaleFixes(w, ctx) {
 const pendingFixes = (w, ctx) => { settleStaleFixes(w, ctx); return w.requests.some(r => r.type === 'fixes' && !r.ack); };
 const fixesRequest = (w, ctx, by) => (settleStaleFixes(w, ctx), { id: nextId(w.requests, 'R'), type: 'fixes', at: ctx.now, by, delivery: 'pending', ack: null, head: w.head, findings: w.findings.filter(f => f.status === 'open').map(f => f.id) });
 const DECLINE_OWN_FINDINGS_FROM = '2026-12-10T12:00:00.000Z';
+const GH_FLAKE_FROM = '2026-12-14T23:30:00.000Z';
 /** W-991: fixes requests a supervisor took (received) whose findings all settled since, with no round of its own stream done after it took them. */
 export function settledRequests(works, workerOf = () => null) {
   return Object.values(works).flatMap(w => (w.requests || []).filter(r => r.type === 'fixes' && r.at >= DECLINE_OWN_FINDINGS_FROM && r.ack?.outcome === 'received' && r.findings?.length

@@ -24,7 +24,7 @@ import { autoDispatchPlan, busyStreams, workersDown, resumeTold, toldRequests as
 import { scoutPlan } from '../core/scout.mjs';
 import { routinePlan } from '../core/routines.mjs';
 import { mergeCloses, mergeCommands, holdReleases, closedPrWithdrawals, closedPrAsks, staleRestartParks, productionChecks, needsBackport, watched, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
-import { TERMINAL, PRODUCTION, targetsProduction, trackOf, stranded, heldReviewed, waitsOnQuestion, observeHealth, skipNotes, REVIEW_CAP_FROM, settledRequests } from '../core/work.mjs';
+import { TERMINAL, PRODUCTION, targetsProduction, trackOf, stranded, heldReviewed, waitsOnQuestion, observeHealth, skipNotes, REVIEW_CAP_FROM, settledRequests, circleCheck } from '../core/work.mjs';
 import { readPrLines, readPrHealth, readPrs, readMain, readCompare, readGrowth, readOpenPrFiles, readTeamPrs, readOpenPrsInto } from '../sources/github.mjs';
 import { duplicateCommands, unbuiltProposals, repoOf } from '../core/duplicates.mjs';
 import { readTasks, readTopParents, readTaskFeedback, createTask, getTask, findTask, readTree, postTaskComment, taskComments, taskThread } from '../sources/teamwork.mjs';
@@ -387,7 +387,7 @@ async function readCiTests(health, prs, owner) {
   const out = new Map();
   if (!circleReady()) return out;
   for (const [key, h] of health) {
-    const [repo, n] = key.split(':'), branch = prs.get(`${repo}-${n}`)?.branch, red = h.failing.filter(f => f.startsWith('ci/circleci: '));
+    const [repo, n] = key.split(':'), branch = prs.get(`${repo}-${n}`)?.branch, red = h.failing.filter(circleCheck);
     if (!branch || !red.length) continue;
     try {
       const jobs = await ciRun(`gh/${owner}/${repo}@${h.head}`, () => readJobFailures(`gh/${owner}/${repo}`, branch, h.head));
