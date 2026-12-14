@@ -292,6 +292,13 @@ test("a recreated sandbox gets the checkout's pinned Ruby as a prebuilt download
   assert.match(pinnedToolsCommand, /MISE_RUBY_COMPILE=false mise install "ruby@\$\(git show origin\/main:\.ruby-version\)"/);
 });
 
+test('a sandbox baseline pins a gh that can edit PRs, ahead of the image apt gh (W-1228)', async () => {
+  const { pinnedToolsCommand, SBX_GH } = await import('../hosts/sbx.mjs');
+  assert.match(pinnedToolsCommand, new RegExp(`&& mise use -g gh@${SBX_GH.replace(/\./g, '\\.')} &&`));
+  const [maj, min] = SBX_GH.split('.').map(Number);
+  assert.ok(maj > 2 || min >= 97, 'gh 2.46 (the image apt one) still asks for projectCards');
+});
+
 test("a recreated sandbox also gets the Ruby the host's origin/main pins, since the VM clone's origin/main can predate the bump (W-781: stream-2 got 3.4.12, main pins 3.4.13)", async () => {
   const { pinnedToolsFor } = await import('../hosts/sbx.mjs');
   assert.match(pinnedToolsFor('3.4.13'), /&& MISE_RUBY_COMPILE=false mise install ruby@3\.4\.13$/);
