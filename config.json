@@ -185,7 +185,7 @@
       },
       {
         "label": "local-head", "stays": true,
-        "kind": "claude",
+        "kind": "codex",
         "role": "local-head",
         "workspace": "Main",
         "tab": "Local head"
