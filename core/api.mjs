@@ -401,9 +401,9 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
       if (req.method === 'POST' && url.pathname === '/api/actions') {
         // A custom header a web page can't send cross-origin without a preflight this server never answers.
         if (req.headers['x-factory'] !== '1') return send(res, 403, { error: 'Missing x-factory header.' });
-        if (readOnly) return send(res, 405, { error: 'This factory is read-only (shadow mode).' });
         const { action, args = {} } = await readBody(req);
-        if (READ_TOOLS.includes(action)) return toolsFor(roleOf(config, seat), { scorecard: scorecardEnabled(config), supportTwoGates: twoGates(store.state) }).some(t => t.name === action) ? send(res, 200, readTool(store.state, action, args)) : send(res, 403, { error: `${seat} has no ${action} tool.` });
+        if (readOnly && !READ_TOOLS.includes(action)) return send(res, 405, { error: 'This factory is read-only (shadow mode).' });
+        if (READ_TOOLS.includes(action)) return toolsFor(roleOf(config, seat), { scorecard: scorecardEnabled(config), supportTwoGates: twoGates(store.state) }).some(t => t.name === action) ? send(res, 200, readTool(store.state, action, args, observed().queue || [])) : send(res, 403, { error: `${seat} has no ${action} tool.` });
         return send(res, ...await act(seat, action, args));
       }
       return send(res, 404, { error: 'not found' });

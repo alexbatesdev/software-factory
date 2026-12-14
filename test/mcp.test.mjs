@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createMcp } from '../mcp/server.mjs';
+import { createMcp, readTool } from '../mcp/server.mjs';
 
 const config = { roles: { 'local-head': 'local-head', 'questions router': 'questions-router' }, routing: { supervisors: { 'sup: s1': {} } } };
 const rpc = (method, params) => ({ jsonrpc: '2.0', id: 1, method, params });
@@ -28,7 +28,7 @@ test('read takes a question id, and questions lists what reaches Alex in full, w
   const state = { work: { 'W-1': { id: 'W-1', title: 'Ashby openings', phase: 'clarification', stream: 'sup: s1', project: { name: 'Ashby' } } },
     questions: { 'TB-1': { title: 'Per req?', status: 'open', verification: 'verified', work: 'W-1', options: [{ key: 'a', text: 'per req' }], recommend: 'a', promptedBy: 'reviewer: "count per req"' },
       'TB-2': { title: 'Old', status: 'open', verification: 'unverified', work: 'W-1', options: [] }, 'TB-3': { title: 'Done', status: 'answered', work: 'W-1' } } };
-  const mcp = createMcp({ config, seatOf: async () => 'local-head', api: { get: async () => state, post: async () => ({}) } });
+  const mcp = createMcp({ config, seatOf: async () => 'local-head', api: { get: async () => state, post: async (action, args) => readTool(state, action, args) } });
   const text = async (name, args) => JSON.parse((await mcp(rpc('tools/call', { name, arguments: args }))).result.content[0].text);
   assert.equal((await text('read', { question: 'TB-1' })).recommend, 'a');
   assert.equal((await text('read', { work: 'TB-1' })).title, 'Per req?', 'a TB id passed as work still reads the question');
@@ -68,4 +68,22 @@ test('tools/list answers with its own table while the server is still restarting
   const mcp = createMcp({ config, seatOf: async () => 'questions router', api, toolsWaitMs: 20 });
   const tools = (await mcp(rpc('tools/list'))).result.tools;
   assert.ok(tools.some(t => t.name === 'route'));
+});
+
+// W-1225 (and W-1089): ready records held by the New PRs gate were twice filed as dispatch bugs; the hold never showed on the record.
+test("reading a record the dispatch plan holds shows why it waits; one it dispatches or doesn't list shows nothing", () => {
+  const state = { work: { 'W-1': { id: 'W-1', phase: 'ready' }, 'W-2': { id: 'W-2', phase: 'ready' }, 'W-3': { id: 'W-3', phase: 'ready' } }, questions: {} };
+  const plan = [{ id: 'W-1', action: null, reason: "needs Alex's go to open a new PR (dashboard: New PRs)" }, { id: 'W-2', action: 'dispatch', to: 'sup: s1', reason: 'free stream' }];
+  assert.equal(readTool(state, 'read', { work: 'W-1' }, plan).queueWait, "needs Alex's go to open a new PR (dashboard: New PRs)");
+  assert.equal(readTool(state, 'read', { work: 'W-2' }, plan).queueWait, undefined);
+  assert.equal(readTool(state, 'read', { work: 'W-3' }, plan).queueWait, undefined);
+  assert.equal(state.work['W-1'].queueWait, undefined, 'the stored record is untouched');
+});
+
+test('a seat reads through the API, which knows the dispatch plan', async () => {
+  const calls = [];
+  const mcp = createMcp({ config, seatOf: async () => 'local-head', api: { get: async () => { throw new Error('no state read'); }, post: async (action, args) => { calls.push([action, args]); return { id: 'W-1', queueWait: 'held' }; } } });
+  const out = JSON.parse((await mcp(rpc('tools/call', { name: 'read', arguments: { work: 'W-1' } }))).result.content[0].text);
+  assert.deepEqual(calls, [['read', { work: 'W-1' }]]);
+  assert.equal(out.queueWait, 'held');
 });

@@ -62,12 +62,14 @@ export const READ_TOOLS = ['read', 'deliverables', 'questions', 'checkpoints'];
 export const CHECKPOINTS_NAME = 'Sign-offs';
 /** What Alex's decision questions are called (W-683); config.decisions.name renames them. Ids are DQ-n, older ones DQ-n. */
 export const DECISIONS_NAME = 'Decisions';
-/** A read tool's answer from the factory state (as /api/state serves it). */
-export function readTool(s, name, args = {}) {
+/** A read tool's answer from the factory state (as /api/state serves it); plan is the dispatch plan, whose hold on a record shows as queueWait (W-1225). */
+export function readTool(s, name, args = {}, plan = []) {
   if (name === 'read') {
     const q = args.question || (QUESTION_ID.test(args.work || '') ? args.work : null);
     if (q) return s.questions[q] ? { id: q, ...s.questions[q] } : `There is no ${q}.`;
-    return args.work ? readRecord(s, args.work) || `There is no ${args.work}.` : { work: Object.values(s.work).map(w => ({ id: w.id, title: w.title, phase: w.phase, stream: w.stream })) };
+    const r = args.work && readRecord(s, args.work), held = r && plan.find(p => p.id === r.id && !p.action && p.reason);
+    if (held) return { ...r, queueWait: held.reason };
+    return args.work ? r || `There is no ${args.work}.` : { work: Object.values(s.work).map(w => ({ id: w.id, title: w.title, phase: w.phase, stream: w.stream })) };
   }
   if (name === 'deliverables') {
     const all = Object.values(s.deliverables || {});
@@ -113,7 +115,6 @@ export function createMcp({ config, seatOf, api, toolsWaitMs = 5000 }) {
   async function call(name, args = {}) {
     if (!(await mine()).some(t => t.name === name)) return text(`${seat} has no ${name} tool.`, true);
     if (name === 'inbox') return text(await api.get('/api/inbox', seat));
-    if (READ_TOOLS.includes(name)) return text(readTool(await api.get('/api/state', seat), name, args));
     const r = await api.post(name, args, seat);
     return text(r, !!r.error);
   }
