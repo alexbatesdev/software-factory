@@ -214,6 +214,14 @@ test('the seat restart switches a seat to its configured agent at its next gap (
   assert.deepEqual(at([{ ...agents[0], agent: 'codex' }]), [], 'already on Codex and restarted today: nothing to do');
 });
 
+test('a fresh Codex seat with no role file still gets its pane, its model and its CLAUDE.md section (W-1229)', async () => {
+  const { seatArgs } = await import('../fleet/factory.mjs');
+  const args = seatArgs({ label: 'agent-unblocker', kind: 'codex', tune: { model: 'gpt-6-luna', effort: 'low' } }, 'w1:p9');
+  assert.ok(args.includes('mcp_servers.software-factory.env.HERDR_PANE_ID="w1:p9"'), 'the factory finds its seat by pane');
+  assert.ok(args.includes('model="gpt-6-luna"') && args.includes('model_reasoning_effort="low"'));
+  assert.match(args.at(-1), /Code\/CLAUDE\.md for a pane labelled "agent-unblocker"/);
+});
+
 test('a fresh Codex seat starts with its role, and a stop quits the agent actually running (W-557)', async () => {
   const { startSeat, stopSeat } = await import('../fleet/factory.mjs');
   const calls = [], herdr = async (...a) => { calls.push(a); return a[0] === 'pane' && a[1] === 'process-info' ? { process_info: { foreground_processes: [] } } : {}; };

@@ -206,14 +206,14 @@
       },
       {
         "label": "questions router",
-        "kind": "claude",
+        "kind": "codex",
         "role": "questions-router",
         "workspace": "Services",
         "tab": "Factory"
       },
       {
         "label": "agent-unblocker", "stays": true,
-        "kind": "claude",
+        "kind": "codex",
         "workspace": "Main",
         "tab": "Agent Unblocker"
       }

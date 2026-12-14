@@ -154,7 +154,9 @@ export const argvOf = async (herdr, pane) => ((await herdr('pane', 'process-info
 /** The arguments a seat's agent starts with (pure). */
 export function seatArgs(seat, pane) {
   const own = seat.kind === 'codex' ? ['-c', `shell_environment_policy.set.HERDR_PANE_ID="${pane}"`, '-c', `mcp_servers.software-factory.env.HERDR_PANE_ID="${pane}"`, '-c', 'check_for_update_on_startup=false', ...(seat.codexArgs || []), ...(seat.tune?.model ? ['-c', `model="${seat.tune.model}"`] : []), ...(seat.tune?.effort ? ['-c', `model_reasoning_effort="${seat.tune.effort}"`] : [])] : [];
-  return seat.kind === 'codex' ? (seat.resume ? ['resume', ...own, seat.resume] : seat.role ? [...own,`You are the "${seat.label}" seat of the software factory. Read ${os.homedir()}/Code/.claude/agents/${seat.role}.md now and act as that role for this whole session. Your factory tools are the software-factory MCP tools; the factory knows your seat from your pane label.`] : [])
+  return seat.kind === 'codex' ? (seat.resume ? ['resume', ...own, seat.resume] : seat.role ? [...own,`You are the "${seat.label}" seat of the software factory. Read ${os.homedir()}/Code/.claude/agents/${seat.role}.md now and act as that role for this whole session. Your factory tools are the software-factory MCP tools; the factory knows your seat from your pane label.`]
+      // W-1229: a seat with no role file (the agent unblocker) still needs its pane and model; its policy is its ~/Code/CLAUDE.md section.
+      : [...own, `You are the "${seat.label}" seat of the software factory. Your policy is the section of ${os.homedir()}/Code/CLAUDE.md for a pane labelled "${seat.label}"; read it now and follow it for this whole session. Then wait for your next prompt.`])
     : ['--permission-mode', 'auto', ...(seat.tune?.model ? ['--model', seat.tune.model] : []), ...(seat.tune?.effort ? ['--effort', seat.tune.effort] : []), ...(seat.role ? ['--agent', seat.role] : [])];
 }
 

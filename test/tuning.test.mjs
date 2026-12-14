@@ -103,13 +103,13 @@ test('with the shipped models, a worker runs sonnet high on Claude and sol high 
   assert.deepEqual(p([w('W-1', { ...pin, model: 'opus', effort: 'xhigh' })])['W-1'].want, { model: 'gpt-6.2-astra', effort: 'xhigh' });
 });
 
-test('each seat starts on its configured model: haiku for the lead and router, sonnet for the unblocker, sonnet medium for supervisors, and the Codex models when a seat runs Codex', async () => {
+test('each seat starts on its configured model: haiku for the Claude lead, luna low for the Codex router and unblocker (W-1229), sonnet medium for supervisors, and the Codex models when a seat runs Codex', async () => {
   const { readFileSync } = await import('node:fs');
   const { seatsOf, startSeat } = await import('../fleet/factory.mjs');
   const config = JSON.parse(readFileSync(new URL('../config.json', import.meta.url), 'utf8'));
   const tune = Object.fromEntries(seatsOf(config).map(s => [s.label, s.tune]));
   assert.deepEqual([tune['factory lead'], tune['questions router'], tune['agent-unblocker'], tune['sup: stream-1']],
-    [{ model: 'haiku', effort: null }, { model: 'haiku', effort: null }, { model: 'sonnet', effort: null }, { model: 'sonnet', effort: 'medium' }]);
+    [{ model: 'haiku', effort: null }, { model: 'gpt-6-luna', effort: 'low' }, { model: 'gpt-6-luna', effort: 'low' }, { model: 'sonnet', effort: 'medium' }]);
   const calls = [], herdr = async (...a) => { calls.push(a); return {}; };
   const lead = seatsOf(config).find(s => s.label === 'factory lead');
   await startSeat(lead, 'p1', herdr);
