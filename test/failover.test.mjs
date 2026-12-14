@@ -6,6 +6,7 @@ import { quotaStop } from '../fleet/context.mjs';
 import { planSeatRestarts } from '../fleet/factory.mjs';
 import { planRecycles } from '../core/recycle.mjs';
 import { pluginKind } from '../hosts/sbx.mjs';
+import { openRounds } from '../core/notifier.mjs';
 
 // W-1232 (Alex 12-14): when Claude runs out of usage, every Claude seat, stream and review moves to Codex.
 const T = '2026-12-14T19:00:00.000Z';
@@ -60,6 +61,14 @@ test('in a failover a stream supervisor switches mid-job, since it cannot finish
   const plan = failover => planSeatRestarts(seats, agents, state, { now: T, hourUtc: 23, enabled: true, failover }).map(r => r.seat.label);
   assert.deepEqual(plan(false), []);
   assert.deepEqual(plan(true), ['sup: a']);
+  agents[0].status = 'blocked';
+  assert.deepEqual(plan(false), []);
+  assert.deepEqual(plan(true), ['sup: a'], 'a seat parked at its limit menu still switches in a failover');
+});
+
+test('a supervisor restarted mid-job is told its started round as well as the queued ones', () => {
+  const works = { 'W-1': { id: 'W-1', stream: 'sup: a', phase: 'implementation', requests: [], assignments: [{ id: 'R1', kind: 'implementation', status: 'started' }, { id: 'R2', status: 'blocked', waitingOn: 'DQ-1' }] } };
+  assert.deepEqual(openRounds(works, 'sup: a'), ['W-1 R1 (implementation, started before the restart: resume it from its handoff)'], 'a parked round waits on its blocker, not the fresh session');
 });
 
 test('a stream switched to the other agent rebuilds its sandbox between jobs, or at once in a failover', () => {
@@ -69,6 +78,7 @@ test('a stream switched to the other agent rebuilds its sandbox between jobs, or
   assert.deepEqual(due('idle', {}, false), ['its stream now runs codex']);
   assert.deepEqual(due('idle', busy, false), [], 'a running job finishes first');
   assert.deepEqual(due('blocked', busy, true), ['its stream now runs codex']);
+  assert.deepEqual(due('working', busy, true), [], 'never a sandbox whose worker is still working');
   const same = { id: 'u', supervisor: { label: S }, worker: { label: 'sbx: a', status: 'idle', running: 'codex', agent: 'codex' } };
   assert.deepEqual(planRecycles({ units: [same], works: {}, supervisors: [S] }).due, []);
   assert.deepEqual([pluginKind('codex'), pluginKind('claude')], ['codex-built', 'claude-code']);

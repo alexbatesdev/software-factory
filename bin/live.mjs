@@ -894,7 +894,8 @@ async function recycleTick() {
     log(`recycle ${d.worker.label}: starting (${d.why})`);
     const r = await host.recycle(d.worker, log).catch(e => ({ ok: false, detail: e.message }));
     log(`recycle ${d.worker.label}: ${r.ok ? 'done' : 'FAILED'}: ${r.detail}`);
-    if (r.ok) { delete recycling[d.unit]; delete health[d.unit]; tell(d.to, { recycled: `${d.worker.sandbox}/${now()}` }, `${d.worker.label} was recycled (fresh sandbox, clean disk). It has none of its earlier context; brief it cold. If its pane shows Claude's bypass-permissions prompt, that one is Alex's to accept: ask local-head to tell him.${dropped ? ` Discarded with the old sandbox (replaced or stale): ${dropped}.` : ''}`); }
+    // A fresh sandbox runs its template's model until retuned, so the next dispatch retunes it (W-1232).
+    if (r.ok) { delete recycling[d.unit]; delete health[d.unit]; delete tuned[d.to]; writeFileSync(TUNED, JSON.stringify(tuned, null, 2)); tell(d.to, { recycled: `${d.worker.sandbox}/${now()}` }, `${d.worker.label} was recycled (fresh sandbox, clean disk). It has none of its earlier context; brief it cold. If its pane shows Claude's bypass-permissions prompt, that one is Alex's to accept: ask local-head to tell him.${dropped ? ` Discarded with the old sandbox (replaced or stale): ${dropped}.` : ''}`); }
     else { recycling[d.unit] = { step: 'failed', failed: r.detail }; tell(LEAD, { recycleFailed: `${d.worker.sandbox}/${now()}` }, `Recycling ${d.worker.label} failed: ${r.detail}. Its stream takes no new work until this is fixed; file it as a factory record.`); }
   }
 }
@@ -942,7 +943,7 @@ async function seatRestartTick() {
     log(`seat restart ${seat.label} (${why}): ${started ? 'fresh session, verified up' : stopped ? 'at its shell, NOT STARTED: started again in 30 min, or run factory.mjs up' : 'did not exit; left running; retried in 30 min'}`);
     // W-791: a fresh supervisor forgets what its last session acked; tell it what's still its to start.
     const open = started && supervisors.includes(seat.label) ? openRounds(store.state.work, seat.label) : [];
-    if (open.length) apply([{ kind: 'message', payload: { to: seat.label, about: { freshRounds: `${seat.label}/${now()}` }, text: `[software factory] You restarted fresh (${why}). These rounds on your stream are not started: ${open.join('; ')}. Read each record, ack what is unacked, and start them in queue order.` } }], 'factory');
+    if (open.length) apply([{ kind: 'message', payload: { to: seat.label, about: { freshRounds: `${seat.label}/${now()}` }, text: `[software factory] You restarted fresh (${why}). These rounds on your stream wait on you: ${open.join("; ")}. Read each record, ack what is unacked, resume a round already started from its handoff, and start the rest in queue order.` } }], 'factory');
   }
 }
 

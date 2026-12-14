@@ -138,7 +138,8 @@ export function planSeatRestarts(seats, agents, state, { now, hourUtc = 10, enab
   const down = restartable.filter(s => failedAt[s.label]?.pane && !resting(s) && !agents.some(a => a.label === s.label && a.agent)).map(seat => ({ seat, pane: failedAt[seat.label].pane, startOnly: true }));
   return [...down, ...restartable.filter(s => due(s) && !resting(s)).flatMap(seat => {
     const a = agents.find(x => x.label === seat.label);
-    if (!a || !['idle', 'done'].includes(a.status)) return [];
+    // A Claude seat out of quota may sit at its limit menu (blocked); in a failover that is a safe gap too.
+    if (!a || !(['idle', 'done'].includes(a.status) || (failover && switched(seat) && a.status === 'blocked'))) return [];
     // A seat on the wrong agent can't be woken to read its inbox, so unread messages wait for the switched session.
     if (!switched(seat) && Object.values(state.messages).some(m => m.to === seat.label && !m.ackedAt)) return [];
     // W-1232: a supervisor out of Claude quota can't finish its job, so a failover switches it mid-job; its handoff carries the job.

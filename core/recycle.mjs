@@ -26,8 +26,8 @@ export function planRecycles({ units, health = {}, works, threshold = 0.75, hard
     if (!u.worker || !supervisors.includes(to)) continue;
     if (recycling[u.id]) { drain.set(to, recycling[u.id].failed ? `${u.worker.label} recycle failed: ${recycling[u.id].failed}` : `recycling ${u.worker.label} (${recycling[u.id].step})`); continue; }
     // W-1232: a stream switched to the other agent rebuilds its sandbox as that agent between jobs; in a failover at once,
-    // since a quota-stopped job can't finish (the recycle preflight still keeps unpushed work).
-    if (u.worker.running && u.worker.running !== u.worker.agent && !hold[to] && (failover || (!streamBusy(works, to) && ['idle', 'done'].includes(u.worker.status)))) {
+    // since a quota-stopped job can't finish; never while it works, and the recycle preflight keeps unpushed work.
+    if (u.worker.running && u.worker.running !== u.worker.agent && !hold[to] && u.worker.status !== 'working' && (failover || (!streamBusy(works, to) && ['idle', 'done'].includes(u.worker.status)))) {
       drain.set(to, `${u.worker.label} switches to ${u.worker.agent}`);
       due.push({ unit: u.id, to, worker: u.worker, why: `its stream now runs ${u.worker.agent}` });
       continue;

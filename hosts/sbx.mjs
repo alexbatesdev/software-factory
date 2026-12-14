@@ -432,12 +432,12 @@ export const pluginKind = agent => agent === 'codex' ? 'codex-built' : 'claude-c
 export async function recycle(worker, log = () => {}, stateDir = STATE) {
   // A stream switched between Claude and Codex comes back up as its configured agent.
   const { getPaneEntry, updatePaneEntry } = await plugin('state.mjs'), kind = pluginKind(worker.agent);
-  if (getPaneEntry(stateDir, worker.ref) && getPaneEntry(stateDir, worker.ref).agentKind !== kind) { updatePaneEntry(stateDir, worker.ref, { agentKind: kind }); log(`recycle ${worker.label}: its sandbox agent becomes ${kind}`); }
-  const line = await bridgeLine(worker, stateDir);
   if (!(await exitAgent(worker))) return { ok: false, detail: `the agent did not exit; nothing removed; its pane shows: ${stuckScreen(lastScreen) || '(nothing read)'}` };
   // The old sandbox's own Codex sign-in, kept in memory across the rebuild (W-570).
   const codexAuth = worker.agent === 'codex' ? await sbxRead(worker.sandbox)(CODEX_AUTH) : '';
   const codexConfig = worker.agent === 'codex' ? await sbxRead(worker.sandbox)(CODEX_CONFIG) : '';
+  if (getPaneEntry(stateDir, worker.ref) && getPaneEntry(stateDir, worker.ref).agentKind !== kind) { updatePaneEntry(stateDir, worker.ref, { agentKind: kind }); log(`recycle ${worker.label}: its sandbox agent becomes ${kind}`); }
+  const line = await bridgeLine(worker, stateDir);
   log(`recycle ${worker.label}: agent exited; removing ${worker.sandbox}`);
   await run('sbx', ['rm', '--force', worker.sandbox], { timeout: 300000 });
   await herdr('pane', 'run', worker.ref, line);

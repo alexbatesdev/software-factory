@@ -1,4 +1,4 @@
-import { TERMINAL as TERMINAL_PHASES, REVIEWING, queueOrder, workIdOf, enteredAt } from './work.mjs';
+import { TERMINAL as TERMINAL_PHASES, REVIEWING, queueOrder, workIdOf, enteredAt, parked } from './work.mjs';
 // Automatic request pickup: decide which board requests each stream supervisor should hear about, and when.
 // Pure functions; the server persists notification records and owns the transport.
 
@@ -194,6 +194,8 @@ const ackedUnstarted = (r, q) => ['dispatch', 'review', 'fixes'].includes(q.type
 export function openRounds(works, to) {
   return Object.values(works).filter(r => r.stream === to && !TERMINAL_PHASES.includes(r.phase)).flatMap(r => [
     ...(r.assignments || []).filter(a => a.status === 'queued').map(a => `${r.id} ${a.id} (${a.kind || 'work'}, queued)`),
+    // Only a failover restarts a supervisor mid-job (W-1232): its started round goes on from the handoff.
+    ...(r.assignments || []).filter(a => ['started', 'blocked'].includes(a.status) && !parked(a)).map(a => `${r.id} ${a.id} (${a.kind || 'work'}, ${a.status} before the restart: resume it from its handoff)`),
     ...(r.requests || []).filter(q => ackedUnstarted(r, q)).map(q => `${r.id} ${q.id} (${q.type}, acked, never started)`),
     ...(r.requests || []).filter(q => ['dispatch', 'review', 'fixes'].includes(q.type) && current(r, q)).map(q => `${r.id} ${q.id} (${q.type}, not acked)`),
   ]);
