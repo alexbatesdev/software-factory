@@ -14,10 +14,19 @@ import { openRounds } from '../core/notifier.mjs';
 const T = '2026-12-14T19:00:00.000Z';
 const row = (text, over = {}) => JSON.stringify({ type: 'assistant', timestamp: T, isApiErrorMessage: true, error: 'rate_limit', message: { content: [{ type: 'text', text }] }, ...over });
 const ok = JSON.stringify({ type: 'assistant', timestamp: T, message: { content: [{ type: 'text', text: 'done' }] } });
+const individualWeekly = "You've hit your individual spend limit · run /usage-credits to ask your admin for a higher limit · your weekly limit resets 2pm (America/Denver)";
 
 test('a Claude session whose last turn hit the subscription limit is a quota stop', () => {
   for (const text of ["You've hit your limit · resets 3pm (Europe/London)", "You've hit your session limit · resets 8pm", "API Error: You've hit your usage limit", 'Claude usage limit reached. Your limit will reset at 5pm'])
     assert.deepEqual(quotaStop([ok, row(text)].join('\n')), { at: T, text }, text);
+});
+
+test('a Claude individual spend limit with a weekly reset stops subscription usage', () => {
+  assert.deepEqual(quotaStop([ok, row(individualWeekly)].join('\n')), { at: T, text: individualWeekly });
+  assert.equal(quotaStop(row(individualWeekly, { error: 'server_error' })), null);
+  assert.equal(quotaStop(row("You've hit your individual spend limit")), null);
+  assert.equal(quotaStop(row('API Error: gateway budget exceeded (weekly limit resets 2pm)')), null);
+  assert.equal(quotaStop(row('Weekly usage: 100% · resets 2pm')), null);
 });
 
 test('partial limits, other API errors, recovered sessions and subagents are not a quota stop', () => {

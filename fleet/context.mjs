@@ -115,8 +115,8 @@ export const oversizedHandoffs = (files, now) => files
   .filter(f => /(handoff|pending)[\w-]*\.md$/.test(f.name) && !/-history\.md$/.test(f.name) && f.size > HANDOFF_BYTES && now - f.mtimeMs < 7 * 86400000)
   .sort((a, b) => b.size - a.size);
 
-// W-1232: Claude's whole-subscription stops; a model's own limit (Sonnet, Opus, Fable), fast mode, spend caps and context aren't.
 const QUOTA_STOP = /^(?:API Error: )?(?:You've hit your (?:session |usage |weekly |5-hour )?limit|(?:Claude )?usage limit reached)\b/i;
+const INDIVIDUAL_WEEKLY_STOP = /^You['’]ve hit your individual spend limit · (?:run \/usage-credits to ask your admin for a higher limit · )?your weekly limit resets\s+\S/i;
 /** A Claude session log tail whose last main-thread assistant entry is a subscription quota stop: { at, text }, else null. Pure. */
 export function quotaStop(tail) {
   const lines = String(tail).split('\n');
@@ -125,7 +125,8 @@ export function quotaStop(tail) {
     let e; try { e = JSON.parse(lines[i]); } catch { continue; }
     if (e.type !== 'assistant' || e.isSidechain) continue;
     const text = (e.message?.content || []).map(c => c.text || '').join(' ').trim();
-    return e.isApiErrorMessage && QUOTA_STOP.test(text) ? { at: e.timestamp || null, text: text.slice(0, 200) } : null;
+    const stopped = e.isApiErrorMessage && (QUOTA_STOP.test(text) || (e.error === 'rate_limit' && INDIVIDUAL_WEEKLY_STOP.test(text)));
+    return stopped ? { at: e.timestamp || null, text: text.slice(0, 200) } : null;
   }
   return null;
 }
