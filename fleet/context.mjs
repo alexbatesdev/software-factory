@@ -1,5 +1,5 @@
 // W-879: how full a seat's context is now: the last request's input tokens (cache included), never the session's total.
-import { openSync, readSync, closeSync, fstatSync, readdirSync, existsSync } from 'node:fs';
+import { openSync, readSync, closeSync, fstatSync, readdirSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import os from 'node:os';
 
@@ -130,15 +130,82 @@ export function quotaStop(tail) {
   return null;
 }
 
-/** Each Claude seat whose session's last turn ended on a quota stop within `withinMs`: [{ label, at, text }]. */
+// W-1232: Codex classifies its own errors; only usage_limit_exceeded is a stop (cyber_policy, auth and transport errors aren't).
+/** A Codex session log tail whose last finished turn failed on a usage limit: { at, text }, else null. Pure. */
+export function codexQuotaStop(tail) {
+  const lines = String(tail).split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].includes('"task_complete"')) continue;
+    let e; try { e = JSON.parse(lines[i]); } catch { continue; }
+    if (e.payload?.type !== 'task_complete') continue;
+    const err = e.payload.error;
+    return err?.codex_error_info === 'usage_limit_exceeded' ? { at: e.timestamp || null, text: String(err.message || '').slice(0, 200) } : null;
+  }
+  return null;
+}
+
+/** Each Claude or Codex seat whose session's last turn ended on a usage-limit stop within `withinMs`: [{ label, agent, at, text }]. */
 export function readQuotaStops(agents, { now = Date.now(), withinMs = 1800000, home } = {}) {
   const out = [];
   for (const a of agents) {
-    if (a.agent !== 'claude' || !a.session) continue;
+    if (!['claude', 'codex'].includes(a.agent) || !a.session) continue;
     try {
-      const f = sessionFile('claude', a.session, home), stop = f && quotaStop(tailOf(f, 1 << 16));
-      if (stop && now - Date.parse(stop.at) < withinMs) out.push({ label: a.label, ...stop });
+      const f = sessionFile(a.agent, a.session, home), stop = f && (a.agent === 'codex' ? codexQuotaStop : quotaStop)(tailOf(f, 1 << 16));
+      if (stop && now - Date.parse(stop.at) < withinMs) out.push({ label: a.label, agent: a.agent, ...stop });
     } catch { /* an unreadable log is read again next tick */ }
   }
   return out;
+}
+
+const iso = t => t == null || t === '' ? null : new Date(typeof t === 'number' || /^\d+$/.test(t) ? Number(t) * 1000 : t).toISOString();
+
+/** The last usage report in a Codex session tail: { at, limit, windows: [{ usedPercent, windowMinutes, resetsAt }], reached }, else null. Pure. */
+export function codexUsage(tail) {
+  const lines = String(tail).split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].includes('"rate_limits"')) continue;
+    let e; try { e = JSON.parse(lines[i]); } catch { continue; }
+    const r = e.payload?.rate_limits;
+    if (!r) continue;
+    return { at: e.timestamp || null, limit: r.limit_id || null, reached: r.rate_limit_reached_type || null,
+      windows: [r.primary, r.secondary].filter(Boolean).map(w => ({ usedPercent: w.used_percent, windowMinutes: w.window_minutes, resetsAt: iso(w.resets_at) })) };
+  }
+  return null;
+}
+
+/** Claude's status-line rate_limits as the status line saved them ({ at, rate_limits }): the same shape as codexUsage, else null. Pure. */
+export function claudeUsage(saved) {
+  const r = saved?.rate_limits;
+  if (!r) return null;
+  const windows = [['five_hour', 300], ['seven_day', 10080]].filter(([k]) => r[k]).map(([k, m]) => ({ usedPercent: r[k].used_percentage ?? null, windowMinutes: m, resetsAt: iso(r[k].resets_at) }));
+  return windows.length ? { at: saved.at ? iso(saved.at) : null, limit: 'claude', reached: null, windows } : null;
+}
+
+// W-1232: one ChatGPT login serves host and sandbox Codex (12-14: both read 6% of one 7-day window, resets 1s apart); one Claude login serves the host.
+export const USAGE_POOLS = {
+  codex: 'ChatGPT login: host Codex seats and sandbox Codex workers (sbx proxy OAuth)',
+  claude: 'Claude login on this Mac (sandbox Claude uses the sbx proxy Anthropic OAuth; not measured)',
+};
+
+/** Each pool's freshest usage per limit, with age and staleness; a pool with no reading says why. Pure. */
+export function usageView(readings, { now = Date.now(), staleMs = 1800000 } = {}) {
+  const out = {};
+  for (const [pool, scope] of Object.entries(USAGE_POOLS)) {
+    const best = {};
+    for (const r of readings.filter(x => x.pool === pool && x.at)) if (!best[r.limit] || r.at > best[r.limit].at) best[r.limit] = r;
+    const limits = Object.values(best).map(({ pool: _, ...r }) => ({ ...r, ageMin: Math.round((now - Date.parse(r.at)) / 60000), stale: now - Date.parse(r.at) > staleMs }));
+    out[pool] = { scope, limits, ...!limits.length && { unknown: pool === 'claude' ? 'no status-line reading saved yet' : 'no host Codex seat has reported usage' } };
+  }
+  return out;
+}
+
+/** Every pool's usage from the host Codex seats' session logs and Claude's saved status-line reading. */
+export function readQuotaUsage(agents, { now = Date.now(), home, claudeFile } = {}) {
+  const readings = [];
+  for (const a of agents) {
+    if (a.agent !== 'codex' || !a.session) continue;
+    try { const f = sessionFile('codex', a.session, home), u = f && codexUsage(tailOf(f, 1 << 16)); if (u) readings.push({ pool: 'codex', source: `${a.label} session log`, ...u }); } catch { /* read again next tick */ }
+  }
+  try { const u = claudeFile && claudeUsage(JSON.parse(readFileSync(claudeFile, 'utf8'))); if (u) readings.push({ pool: 'claude', source: 'Claude status line', ...u }); } catch { /* none saved yet */ }
+  return usageView(readings, { now });
 }

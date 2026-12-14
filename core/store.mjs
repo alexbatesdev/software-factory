@@ -166,7 +166,8 @@ export function fold(state, row, { supervisors = [] } = {}) {
   // W-1026: a stream switched off takes no new dispatches until it is switched back on.
   if (kind === 'stream_off') { const off = { ...state.streamsOff }; if (payload.off) off[payload.stream] = { at: observed.now, by: observed.by, why: payload.why || null }; else delete off[payload.stream]; state.streamsOff = off; state.seq = row.seq; return null; }
   // W-1232: Claude failed over to Codex (on: a quota stop or a person), or back (off: by hand).
-  if (kind === 'failover') { state.failover = payload.on ? { at: observed.now, by: observed.by, why: payload.why || null } : null; state.seq = row.seq; return null; }
+  if (kind === 'failover') { state.failover = payload.on ? { at: observed.now, by: observed.by, why: payload.why || null, ...payload.from && { from: payload.from } } : null; state.seq = row.seq; return null; }
+  if (kind === 'quota_park') { state.quotaPark = payload.on ? { at: observed.now, by: observed.by, why: payload.why || null } : null; state.seq = row.seq; return null; }
   if (kind === 'support_pause') { state.supportPause = payload.paused ? { at: observed.now, by: observed.by } : null; state.seq = row.seq; return null; }
   if (kind === 'message' || kind === 'ack_message') { const m = foldMessage(state, row); state.seq = row.seq; return m; }
   if (['ask', 'answer', 'route', 'question_ack', 'question_verify', 'question_close', 'question_amend', 'question_route', 'question_reply', 'question_supersede'].includes(kind)) {

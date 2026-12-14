@@ -31,20 +31,37 @@ export function refreshAgents(config, fresh) {
   return [...new Set(changed)];
 }
 
+/** The provider a failover moves off (old failover events carry no `from`: they were Claude's) and the one it moves to. */
+export const failoverWay = fo => { const from = fo?.from || 'claude'; return { from, to: from === 'claude' ? 'codex' : 'claude' }; };
+
 /**
- * W-1232 (Alex 12-14): while Claude is failed over, every Claude seat, stream, worker and internal review runs Codex.
+ * W-1232 (Alex 12-14): while one provider is failed over, every seat, stream, worker and internal review on it runs the other.
  * Applied to each fresh read of config.json (refreshAgents), never written to it. Pure; returns a copy.
  */
 export function failedOver(cfg, failover) {
   if (!failover) return cfg;
-  const c = structuredClone(cfg), at = failover.at || null;
+  const c = structuredClone(cfg), at = failover.at || null, { from, to } = failoverWay(failover);
   for (const s of Object.values(c.routing?.supervisors || {})) {
-    if ((s.agent || 'claude') === 'claude') { s.agent = 'codex'; s.agentSince = at; }
-    if ((s.supervisorKind || 'claude') === 'claude') s.supervisorKind = 'codex';
+    if ((s.agent || 'claude') === from) { s.agent = to; s.agentSince = at; }
+    if ((s.supervisorKind || 'claude') === from) s.supervisorKind = to;
   }
-  for (const s of c.factory?.seats || []) if (s.kind === 'claude') s.kind = 'codex';
-  if (c.routing) c.reviewAgent = 'codex';
+  for (const s of c.factory?.seats || []) if (s.kind === from) s.kind = to;
+  if (c.routing) c.reviewAgent = to;
   return c;
+}
+
+/**
+ * W-1232: what usage-limit stops do. Not failed over: one provider stopped fails it over to the other, unless the other
+ * is stopped too or its own fresh report says its limit is reached, which parks. Failed over: a stop on the provider it
+ * moved to parks, never a switch back. Parked: nothing until someone clears it. Pure: { from, why } | { park, why } | null.
+ */
+export function quotaDecision({ failover, quotaPark, stops = [], usage }) {
+  if (quotaPark || !stops.length) return null;
+  const hit = new Set(stops.map(s => s.agent)), why = stops.map(x => `${x.label} (${x.agent}): "${x.text}" at ${x.at}`).join('; ');
+  if (failover) return hit.has(failoverWay(failover).to) ? { park: true, why } : null;
+  if (hit.size > 1) return { park: true, why };
+  const { from, to } = failoverWay({ from: [...hit][0] }), full = usage?.[to]?.limits?.find(l => l.reached && !l.stale);
+  return full ? { park: true, why: `${why}; ${to} reports ${full.reached} (${full.source})` } : { from, why };
 }
 
 // W-1023 (Alex 12-10): config.models names each agent's model and effort per seat, supervisor and worker: { model, effort, xhigh? }.

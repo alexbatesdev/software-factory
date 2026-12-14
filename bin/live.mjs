@@ -51,7 +51,7 @@ import { autoReadyTick } from '../effects/pr-ready.mjs';
 import { planRecycles, toollessWorkers, releaseFinished, blockKey, diskNote, hungWorkers, execDetail } from '../core/recycle.mjs';
 import { retainArtifacts, unretainedStreams, storeBytes, looksSecret } from '../core/artifacts.mjs';
 import { readReport, readUsage } from '../hosts/sbx.mjs';
-import { contextNotices, readSeatContext, readQuotaStops } from '../fleet/context.mjs';
+import { contextNotices, readSeatContext, readQuotaStops, readQuotaUsage } from '../fleet/context.mjs';
 import { readFile } from 'node:fs/promises';
 import { backup, backupPlan, verifyBackup } from './backup.mjs';
 import { createRuntimeLog } from '../core/runtime-log.mjs';
@@ -69,7 +69,7 @@ import { rerequestPlan } from '../core/rerequest.mjs';
 import { escalationAsk, escalationPlan, openEscalationAsk, currentDev } from '../core/escalation.mjs';
 import { syncStandards, skillSyncNotice } from '../hosts/standards.mjs';
 import { agentOf, seatAgent } from '../fleet/factory.mjs';
-import { refreshAgents, failedOver } from '../core/agents.mjs';
+import { refreshAgents, failedOver, quotaDecision, failoverWay } from '../core/agents.mjs';
 
 // Dry run (FACTORY_DRY=1, FACTORY_DB=<a copy of data/factory.db>): reads are real, nothing is typed, marked or moved.
 const DRY = process.env.FACTORY_DRY === '1';
@@ -163,7 +163,7 @@ function autoDispatchTick() {
   const toldRequests = toldNow(s.work, s.messages);
   // A stream whose worker isn't running takes no new work either (W-698); only a fresh fleet read says so.
   const hung = hungWorkers(failing, Date.now()).map(h => fleet?.units.find(u => u.id === h.unit)).filter(u => u?.supervisor).map(u => [u.supervisor.label, `${u.worker.label}'s sandbox isn't answering`]);
-  const held = new Map([...(fleet ? workersDown(fleet.units, config.routing.supervisors) : []), ...hung, ...drain, ...streamsOff(store.state)]);
+  const held = new Map([...(fleet ? workersDown(fleet.units, config.routing.supervisors) : []), ...hung, ...drain, ...streamsOff(store.state), ...store.state.quotaPark ? Object.keys(config.routing.supervisors).map(k => [k, 'Claude and Codex are both at their usage limits']) : []]);
   const plan = autoDispatchPlan(views, { supervisors: config.routing.supervisors, ...skipped(), drain: held, prApproval: config.prApproval, reviewAgent: config.reviewAgent, models: config.models, ignoreRepos: config.ignoreRepos, running: tuned, toldRequests, now: now(), agentFallbackMs: config.autoDispatch?.agentFallbackMs, score: featureOn(store.state, config, 'priorityScore') ? { due: new Map(views.map(w => [w.id, taskDue.get(taskIdOf(w))]).filter(([, d]) => d)), nowMs: Date.parse(now()) } : null }, { terminals });
   heldRequests = new Set(plan.filter(p => !p.action && p.request).map(p => p.request));
   // One factory queue (W-505): a waiting round moves to the free stream; its owner follows when it was the old stream's.
@@ -228,7 +228,7 @@ function refreshConfigAgents() {
     const at = statSync(join(ROOT, 'config.json')).mtimeMs, fo = store.state.failover || null;
     if (at === configMtime && (fo?.at || null) === failoverAt) return;
     configMtime = at; failoverAt = fo?.at || null;
-    for (const label of refreshAgents(config, failedOver(JSON.parse(readFileSync(join(ROOT, 'config.json'), 'utf8')), fo))) log(`config: ${label}'s agent changed${fo ? ' (Claude failed over to Codex)' : ''}; it applies from this tick`);
+    for (const label of refreshAgents(config, failedOver(JSON.parse(readFileSync(join(ROOT, 'config.json'), 'utf8')), fo))) log(`config: ${label}'s agent changed${fo ? ` (${failoverWay(fo).from} failed over to ${failoverWay(fo).to})` : ''}; it applies from this tick`);
   } catch (e) { once(`config re-read failed: ${e.message}`); }
 }
 
@@ -739,7 +739,7 @@ http.createServer(createApi({ store, config, artifactRoot: ARTIFACTS, mounts: [m
   const git = await mainGit(repo);
   return !git || git('cat-file', '-e', `origin/main:${path}`).then(() => true, () => false);
 }, awsHost: DRY ? null : (await import('../hosts/sbx.mjs')).obsAccess(config.aws?.profile), readPr: async url => (await readPrs([url]))[0] || null,
-  observed: () => ({ planning: () => ({ planning: projectsRead.planning || [], readAt: projectsRead.readAt }), specs: () => ({ ...specView(store.state, specRead()), readAt: projectsRead.readAt }), projects: () => ({ ...buildProjects({ ...projectsRead, works: store.state.work, prs: ownPrs, me: config.githubLogin, meName: config.teamworkName }), readAt: projectsRead.readAt, me: config.githubLogin }), units: fleet?.units || [], prs: openPrs, prChecks, prsReadAt, idleSince: watches.idleQueues || {}, graceMs: config.notify?.idleQueueGraceMs ?? 300000, queue: lastPlan, busy: lastBusy, drain, health, restartWaiting }) }))
+  observed: () => ({ planning: () => ({ planning: projectsRead.planning || [], readAt: projectsRead.readAt }), specs: () => ({ ...specView(store.state, specRead()), readAt: projectsRead.readAt }), projects: () => ({ ...buildProjects({ ...projectsRead, works: store.state.work, prs: ownPrs, me: config.githubLogin, meName: config.teamworkName }), readAt: projectsRead.readAt, me: config.githubLogin }), units: fleet?.units || [], prs: openPrs, prChecks, prsReadAt, idleSince: watches.idleQueues || {}, graceMs: config.notify?.idleQueueGraceMs ?? 300000, queue: lastPlan, busy: lastBusy, drain, health, restartWaiting, usage }) }))
   .listen(PORT, '127.0.0.1', () => { log(`API and page on http://127.0.0.1:${PORT}`); apply(restartCommands(store.state, { lead: LEAD, bootAt: now() }), 'factory (restart)'); });
 
 // The sandbox port (sbx workers on the board): MCP over HTTP only. The sandbox network policy allows this port and never
@@ -910,21 +910,29 @@ const SEAT_TOOLS = join(dirname(DB), 'seat-tools.json');
 const toolsDone = (() => { try { return JSON.parse(readFileSync(SEAT_TOOLS, 'utf8')); } catch { return {}; } })();
 const toolsOf = seat => toolsFor(roleOf(config, seat.label)).map(t => t.name).sort().join(',');
 const seatFailedAt = {}, contextDone = {};
-// W-1232 (Alex 12-14): a Claude seat whose last turn ended on a subscription quota stop fails every Claude seat over to Codex.
+// W-1232 (Alex 12-14): a seat whose last turn ended on its provider's usage-limit stop fails that provider over to the other; both stopped parks dispatch.
+let usage = null;
+const CLAUDE_USAGE = join(dirname(DB), 'usage-claude.json');
 function quotaFailover(agents) {
-  if (store.state.failover || !featureOn(store.state, config, 'claudeFailover')) return;
-  const stops = readQuotaStops(agents);
-  if (!stops.length) return;
-  const why = stops.map(x => `${x.label}: "${x.text}" at ${x.at}`).join('; ');
-  log(`failover: Claude quota stop (${why}); every Claude seat, stream and review moves to Codex`);
-  apply([{ kind: 'failover', payload: { on: true, why } },
-    ...['local-head', 'factory-developer'].map(to => ({ kind: 'message', payload: { to, about: { failover: stops[0].at }, text: `[software factory, automated, not Alex] Claude hit its usage limit (${why}). The factory failed every Claude seat, stream, internal review and host launch over to Codex; seats switch at their next safe gap. Seats marked stays (the factory developer) and sandboxes with unpushed work switch by hand. Switch back on the dashboard or POST /api/failover {on:false} once Claude resets.` } }))], 'factory (quota)');
+  if (!featureOn(store.state, config, 'claudeFailover')) return;
+  const d = quotaDecision({ failover: store.state.failover, quotaPark: store.state.quotaPark, stops: readQuotaStops(agents), usage });
+  if (!d) return;
+  const tell = text => ['local-head', 'factory-developer'].map(to => ({ kind: 'message', payload: { to, about: { quota: d.why.slice(0, 120) }, text: `[software factory, automated, not Alex] ${text}` } }));
+  const resets = Object.entries(usage || {}).map(([p, u]) => u.limits.map(l => `${p} ${l.limit} ${l.windows.map(w => `${w.usedPercent}% of ${w.windowMinutes}m, resets ${w.resetsAt}`).join(', ')} (${l.ageMin}m old)`).join('; ') || `${p} unknown`).join('; ');
+  if (d.park) {
+    log(`quota park: ${d.why}`);
+    return apply([{ kind: 'quota_park', payload: { on: true, why: d.why } }, ...tell(`Claude and Codex are both at their usage limits (${d.why}). The factory holds dispatch on every stream and switches nothing. Usage: ${resets}. Clear it on the dashboard or POST /api/failover {on:false} once a provider resets.`)], 'factory (quota)');
+  }
+  const to = d.from === 'claude' ? 'Codex' : 'Claude', from = d.from === 'claude' ? 'Claude' : 'Codex';
+  log(`failover: ${from} quota stop (${d.why}); every ${from} seat, stream and review moves to ${to}`);
+  apply([{ kind: 'failover', payload: { on: true, from: d.from, why: d.why } }, ...tell(`${from} hit its usage limit (${d.why}). The factory failed every ${from} seat, stream, internal review and host launch over to ${to}; seats switch at their next safe gap. Seats marked stays and sandboxes with unpushed work switch by hand. Usage: ${resets}. Switch back on the dashboard or POST /api/failover {on:false} once ${from} resets.`)], 'factory (quota)');
 }
 
 async function seatRestartTick() {
   if (!fleet || !config.seatRecycle?.enabled) return;
   const agents = [...fleet.others, ...fleet.units.flatMap(u => [u.supervisor, u.worker].filter(Boolean))];
   const seats = seatsOf(config);
+  usage = readQuotaUsage(agents, { claudeFile: CLAUDE_USAGE });
   quotaFailover(agents);
   const context = await readSeatContext(seats, agents, config.seatRecycle, async pane => (await herdrRaw('pane', 'process-info', '--pane', pane)).process_info.foreground_processes);
   apply(contextNotices(context, config.seatRecycle.noticeTokens, store.state.messages), 'factory (context notice)');

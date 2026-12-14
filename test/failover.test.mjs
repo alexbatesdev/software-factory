@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openStore } from '../core/store.mjs';
-import { failedOver, refreshAgents, streamAgent, reviewAgent } from '../core/agents.mjs';
-import { quotaStop } from '../fleet/context.mjs';
+import { failedOver, refreshAgents, streamAgent, reviewAgent, quotaDecision } from '../core/agents.mjs';
+import { quotaStop, codexQuotaStop, codexUsage, claudeUsage, usageView } from '../fleet/context.mjs';
 import { planSeatRestarts } from '../fleet/factory.mjs';
 import { planRecycles } from '../core/recycle.mjs';
 import { pluginKind } from '../hosts/sbx.mjs';
@@ -82,4 +82,65 @@ test('a stream switched to the other agent rebuilds its sandbox between jobs, or
   const same = { id: 'u', supervisor: { label: S }, worker: { label: 'sbx: a', status: 'idle', running: 'codex', agent: 'codex' } };
   assert.deepEqual(planRecycles({ units: [same], works: {}, supervisors: [S] }).due, []);
   assert.deepEqual([pluginKind('codex'), pluginKind('claude')], ['codex-built', 'claude-code']);
+});
+
+// Shapes copied from real Codex session logs (12-07 spend-cap stop, 12-14 usage report).
+const done = (error, at = T) => JSON.stringify({ timestamp: at, type: 'event_msg', payload: { type: 'task_complete', last_agent_message: null, ...error && { error } } });
+const capped = { message: 'You hit your spend cap set by the owner of your workspace. Ask an owner to increase your spend cap to continue.', codex_error_info: 'usage_limit_exceeded' };
+const report = (over = {}) => JSON.stringify({ timestamp: T, type: 'event_msg', payload: { type: 'token_count', info: {}, rate_limits: { limit_id: 'codex', primary: { used_percent: 6.0, window_minutes: 10080, resets_at: 1797657484 }, secondary: null, rate_limit_reached_type: null, ...over } } });
+
+test("a Codex session whose last turn failed on Codex's own usage-limit classification is a quota stop", () => {
+  assert.deepEqual(codexQuotaStop([done(null), done(capped)].join('\n')), { at: T, text: capped.message });
+});
+
+test('Codex policy, transport and other errors, and a turn that worked after the stop, are not a quota stop', () => {
+  for (const info of ['cyber_policy', 'other']) assert.equal(codexQuotaStop(done({ message: 'x', codex_error_info: info })), null, info);
+  assert.equal(codexQuotaStop([done(capped), done(null)].join('\n')), null, 'Codex is back');
+  assert.equal(codexQuotaStop(report()), null);
+});
+
+test('failing Codex over moves every Codex stream, seat and review to Claude, and old Claude-only events still mean Claude', () => {
+  const on = failedOver(cfg(), { at: T, from: 'codex' });
+  assert.deepEqual(on.routing.supervisors['sup: b'], { worker: 'sbx: b', agent: 'claude', agentSince: T, supervisorKind: 'claude' });
+  assert.deepEqual(on.routing.supervisors['sup: a'], { worker: 'sbx: a' }, 'a Claude stream stays as it is');
+  assert.deepEqual(on.factory.seats.map(s => s.kind), ['claude', 'claude', 'shell']);
+  assert.equal(reviewAgent(on), 'claude');
+  assert.equal(failedOver(cfg(), { at: T }).routing.supervisors['sup: b'].agent, 'codex');
+  const store = openStore(':memory:');
+  store.append({ kind: 'failover', payload: { on: true, from: 'codex', why: 'router: cap' } }, { now: T, by: 'factory (quota)' });
+  assert.deepEqual(store.state.failover, { at: T, by: 'factory (quota)', why: 'router: cap', from: 'codex' });
+  store.append({ kind: 'quota_park', payload: { on: true, why: 'both' } }, { now: T, by: 'factory (quota)' });
+  assert.deepEqual(store.state.quotaPark, { at: T, by: 'factory (quota)', why: 'both' });
+  store.append({ kind: 'quota_park', payload: { on: false } }, { now: T, by: 'Alex (dashboard)' });
+  assert.equal(store.state.quotaPark, null);
+});
+
+test('a stop fails its provider over; a stop on the provider it moved to, or both at once, parks instead of bouncing', () => {
+  const stop = agent => ({ label: agent === 'codex' ? 'router' : 'lead', agent, at: T, text: 'limit' });
+  assert.equal(quotaDecision({ stops: [] }), null);
+  assert.deepEqual(quotaDecision({ stops: [stop('claude')] }), { from: 'claude', why: 'lead (claude): "limit" at ' + T });
+  assert.equal(quotaDecision({ stops: [stop('codex')] }).from, 'codex');
+  assert.equal(quotaDecision({ stops: [stop('claude'), stop('codex')] }).park, true);
+  assert.equal(quotaDecision({ failover: { at: T }, stops: [stop('claude')] }), null, 'Claude seats not switched yet still show the old stop');
+  assert.equal(quotaDecision({ failover: { at: T }, stops: [stop('codex')] }).park, true, 'never back to the provider that is out');
+  assert.equal(quotaDecision({ failover: { at: T, from: 'codex' }, stops: [stop('claude')] }).park, true);
+  assert.equal(quotaDecision({ quotaPark: { at: T }, stops: [stop('codex')] }), null);
+  const full = reached => ({ codex: { limits: [{ limit: 'premium', reached, stale: false, source: 'router session log' }] } });
+  assert.equal(quotaDecision({ stops: [stop('claude')], usage: full('workspace_member_usage_limit_reached') }).park, true, "Codex's own report says it is out too");
+  assert.equal(quotaDecision({ stops: [stop('claude')], usage: full(null) }).from, 'claude');
+});
+
+test("usage comes from each provider's own report, per pool, freshest per limit, never summed, with age and unknowns", () => {
+  assert.deepEqual(codexUsage(['{"bad', report(), done(null)].join('\n')), { at: T, limit: 'codex', reached: null, windows: [{ usedPercent: 6, windowMinutes: 10080, resetsAt: new Date(1797657484000).toISOString() }] });
+  assert.equal(codexUsage(done(null)), null);
+  assert.deepEqual(claudeUsage({ at: T, rate_limits: { five_hour: { used_percentage: 34, resets_at: 1797657484 } } }).windows, [{ usedPercent: 34, windowMinutes: 300, resetsAt: new Date(1797657484000).toISOString() }]);
+  assert.equal(claudeUsage({ at: T }), null, 'a session with no rate limits yet (no response, or not a subscription)');
+  const r = (at, used) => ({ pool: 'codex', source: 's', at, limit: 'codex', reached: null, windows: [{ usedPercent: used }] });
+  const v = usageView([r('2026-12-14T18:00:00.000Z', 5), r('2026-12-14T18:50:00.000Z', 6)], { now: Date.parse(T) });
+  assert.equal(v.codex.limits.length, 1);
+  assert.equal(v.codex.limits[0].windows[0].usedPercent, 6);
+  assert.equal(v.codex.limits[0].ageMin, 10);
+  assert.equal(v.codex.limits[0].stale, false);
+  assert.equal(usageView([r('2026-12-14T17:00:00.000Z', 6)], { now: Date.parse(T) }).codex.limits[0].stale, true, 'an idle reading is marked stale, not dropped');
+  assert.match(v.claude.unknown, /no status-line reading/);
 });
