@@ -214,6 +214,14 @@ test('the seat restart switches a seat to its configured agent at its next gap (
   assert.deepEqual(at([{ ...agents[0], agent: 'codex' }]), [], 'already on Codex and restarted today: nothing to do');
 });
 
+test('a seat waiting to switch agents switches even with unread messages, which the old agent can never be woken for (W-1229)', () => {
+  const seats = [{ label: 'sup: s2', kind: 'codex', role: 'stream-supervisor' }, { label: 'lead', kind: 'claude', role: 'board-lead' }];
+  const agents = [{ label: 'sup: s2', status: 'done', ref: 'p1', agent: 'claude' }, { label: 'lead', status: 'idle', ref: 'p2', agent: 'claude' }];
+  const unread = { messages: { a: { to: 'sup: s2', ackedAt: null }, b: { to: 'lead', ackedAt: null } }, work: {} };
+  const plan = planSeatRestarts(seats, agents, unread, { now: '2026-12-14T19:00:00.000Z', hourUtc: 10, enabled: true }).map(r => r.seat.label);
+  assert.deepEqual(plan, ['sup: s2'], 'a seat on its configured agent still waits for its inbox');
+});
+
 test('a fresh Codex seat with no role file still gets its pane, its model and its CLAUDE.md section (W-1229)', async () => {
   const { seatArgs } = await import('../fleet/factory.mjs');
   const args = seatArgs({ label: 'agent-unblocker', kind: 'codex', tune: { model: 'gpt-6-luna', effort: 'low' } }, 'w1:p9');

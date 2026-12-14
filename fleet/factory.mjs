@@ -139,7 +139,8 @@ export function planSeatRestarts(seats, agents, state, { now, hourUtc = 10, enab
   return [...down, ...restartable.filter(s => due(s) && !resting(s)).flatMap(seat => {
     const a = agents.find(x => x.label === seat.label);
     if (!a || !['idle', 'done'].includes(a.status)) return [];
-    if (Object.values(state.messages).some(m => m.to === seat.label && !m.ackedAt)) return [];
+    // A seat on the wrong agent can't be woken to read its inbox, so unread messages wait for the switched session.
+    if (!switched(seat) && Object.values(state.messages).some(m => m.to === seat.label && !m.ackedAt)) return [];
     if (seat.role === 'stream-supervisor' && streamBusy(state.work, seat.label)) return [];
     return [{ seat, pane: a.ref }];
   })];
