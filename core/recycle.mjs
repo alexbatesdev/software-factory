@@ -19,7 +19,7 @@ export const freshWaits = (works, stream) => Object.values(works).filter(r => r.
   .filter(a => parked(a) && /\bfresh\b.*\bsession\b/i.test(a.waitingOn)).map(a => ({ job: `${r.id} ${a.id}`, at: Date.parse(enteredAt(a, 'blocked') || a.at || 0) })));
 /** A job is started or blocked on the stream and not parked (a parked job's handoff is written; the stream is free). */
 export const streamBusy = (works, stream) => Object.values(works).some(r => r.stream === stream && (r.assignments || []).some(a => ['started', 'blocked'].includes(a.status) && !parked(a)));
-export function planRecycles({ units, health = {}, works, threshold = 0.75, hardStop = 0.9, recycling = {}, supervisors = [], sessions = {}, now = Date.now(), restartStale = false, hold = {}, goneTwice = new Set(), toolless = new Set(), failover = false }) {
+export function planRecycles({ units, health = {}, works, threshold = 0.75, hardStop = 0.9, recycling = {}, supervisors = [], sessions = {}, now = Date.now(), restartStale = false, hold = {}, goneTwice = new Set(), toolless = new Set(), failover = false, quotaHeld = false }) {
   const drain = new Map(), due = [], stop = new Map();
   for (const u of units) {
     const to = u.supervisor?.label, h = health[u.id];
@@ -63,7 +63,8 @@ export function planRecycles({ units, health = {}, works, threshold = 0.75, hard
     // Between tasks: nothing running on the stream (a parked job's handoff is written, W-538), and the worker's agent has stopped.
     if (!streamBusy(works, to) && ['idle', 'done'].includes(u.worker.status)) due.push({ unit: u.id, to, worker: u.worker, diskPct: h.diskPct, why });
   }
-  return { drain, due, stop };
+  // W-1232: both providers out of quota: nothing restarts, since any start would land on a stopped provider.
+  return { drain, due: quotaHeld ? [] : due, stop };
 }
 
 /**

@@ -352,11 +352,12 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
       if (req.method === 'POST' && url.pathname === '/api/failover') {
         if (req.headers['x-factory'] !== '1') return send(res, 403, { error: 'Missing x-factory header.' });
         if (readOnly) return send(res, 405, { error: 'This factory does not write.' });
-        const { on, from = 'claude', why, by } = await readBody(req);
-        if (!['claude', 'codex'].includes(from)) return send(res, 400, { error: 'from is claude or codex.' });
+        const { on, from, why, by } = await readBody(req);
+        if (on && ![undefined, null, 'claude', 'codex'].includes(from)) return send(res, 400, { error: 'from is claude or codex.' });
         const who = { now: now(), by: String(by || '').trim() || 'Alex (dashboard)' }, note = String(why || '').trim() || null;
-        store.append({ kind: 'failover', payload: { on: !!on, why: note, ...on && { from } } }, who);
+        // Off clears a usage-limit hold first, keeping the failover; a second off switches back.
         if (!on && store.state.quotaPark) store.append({ kind: 'quota_park', payload: { on: false, why: note } }, who);
+        else store.append({ kind: 'failover', payload: { on: !!on, why: note, ...on && { from: from || 'claude' } } }, who);
         return send(res, 200, { failover: store.state.failover || null, quotaPark: store.state.quotaPark || null });
       }
       if (req.method === 'POST' && url.pathname === '/api/support-pause') {

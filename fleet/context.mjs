@@ -204,7 +204,7 @@ export function readQuotaUsage(agents, { now = Date.now(), home, claudeFile } = 
   const readings = [];
   for (const a of agents) {
     if (a.agent !== 'codex' || !a.session) continue;
-    try { const f = sessionFile('codex', a.session, home), u = f && codexUsage(tailOf(f, 1 << 16)); if (u) readings.push({ pool: 'codex', source: `${a.label} session log`, ...u }); } catch { /* read again next tick */ }
+    try { const f = sessionFile('codex', a.session, home), u = f && codexUsage(tailOf(f, 1 << 19)); if (u) readings.push({ pool: 'codex', source: `${a.label} session log`, ...u }); } catch { /* read again next tick */ }
   }
   try { const u = claudeFile && claudeUsage(JSON.parse(readFileSync(claudeFile, 'utf8'))); if (u) readings.push({ pool: 'claude', source: 'Claude status line', ...u }); } catch { /* none saved yet */ }
   return usageView(readings, { now });

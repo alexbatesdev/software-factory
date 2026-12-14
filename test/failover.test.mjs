@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { openStore } from '../core/store.mjs';
+import { createApi } from '../core/api.mjs';
 import { failedOver, refreshAgents, streamAgent, reviewAgent, quotaDecision } from '../core/agents.mjs';
 import { quotaStop, codexQuotaStop, codexUsage, claudeUsage, usageView } from '../fleet/context.mjs';
 import { planSeatRestarts } from '../fleet/factory.mjs';
@@ -143,4 +145,30 @@ test("usage comes from each provider's own report, per pool, freshest per limit,
   assert.equal(v.codex.limits[0].stale, false);
   assert.equal(usageView([r('2026-12-14T17:00:00.000Z', 6)], { now: Date.parse(T) }).codex.limits[0].stale, true, 'an idle reading is marked stale, not dropped');
   assert.match(v.claude.unknown, /no status-line reading/);
+});
+
+test("the dashboard button's posts: on names a provider, off clears a usage-limit hold first and then switches back", async () => {
+  const store = openStore(':memory:'), config = { roles: {}, routing: { supervisors: { 'sup: a': {} } } };
+  const server = http.createServer(createApi({ store, config, now: () => T }));
+  await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+  const post = async body => (await fetch(`http://127.0.0.1:${server.address().port}/api/failover`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-factory': '1' }, body: JSON.stringify(body) })).status;
+  try {
+    assert.equal(await post({ on: true, from: 'gemini' }), 400);
+    assert.equal(await post({ on: true, from: 'codex' }), 200);
+    assert.equal(store.state.failover.from, 'codex');
+    store.append({ kind: 'quota_park', payload: { on: true, why: 'both' } }, { now: T, by: 'factory (quota)' });
+    assert.equal(await post({ on: false }), 200);
+    assert.deepEqual([store.state.quotaPark, store.state.failover.from], [null, 'codex'], 'the hold clears, the failover stays');
+    assert.equal(await post({ on: false }), 200);
+    assert.equal(store.state.failover, null);
+    assert.equal(await post({ on: true }), 200);
+    assert.equal(store.state.failover.from, 'claude', 'a bare on is the original Claude failover');
+  } finally { server.close(); }
+});
+
+test('while both providers are held, no seat restarts and no sandbox is rebuilt or restarted onto either', () => {
+  const seats = [{ label: 'sup: a', kind: 'codex', role: 'stream-supervisor' }], agents = [{ label: 'sup: a', status: 'idle', ref: 'p1', agent: 'claude' }];
+  assert.deepEqual(planSeatRestarts(seats, agents, { messages: {}, work: {} }, { now: T, enabled: true, failover: true, quotaHeld: true }), []);
+  const unit = { id: 'u', supervisor: { label: 'sup: a', status: 'idle' }, worker: { label: 'sbx: a', status: 'idle', sandbox: 'box', running: 'claude', agent: 'codex' } };
+  assert.deepEqual(planRecycles({ units: [unit], works: {}, supervisors: ['sup: a'], failover: true, quotaHeld: true }).due, []);
 });

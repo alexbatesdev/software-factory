@@ -421,8 +421,9 @@ document.getElementById('restartBtn').onclick = async () => {
 };
 document.getElementById('failoverBtn').onclick = async e => {
   const on = !e.target.dataset.on, from = on ? prompt('Fail which provider over to the other: claude or codex?', 'claude')?.trim().toLowerCase() : null;
-  if (on ? !['claude', 'codex'].includes(from) : !confirm('Switch the factory back and clear any usage-limit hold?')) return;
-  await fetch('/api/failover', { method: 'POST', headers: { 'content-type': 'application/json', 'x-factory': '1' }, body: JSON.stringify({ on, from }) });
+  if (on ? !['claude', 'codex'].includes(from) : !confirm(e.target.textContent.includes('clear') ? 'Clear the usage-limit hold? Dispatch resumes; the failover stays.' : 'Switch the factory back?')) return;
+  const r = await fetch('/api/failover', { method: 'POST', headers: { 'content-type': 'application/json', 'x-factory': '1' }, body: JSON.stringify(on ? { on, from } : { on }) });
+  if (!r.ok) alert((await r.json().catch(() => ({}))).error || `Failover failed: ${r.status}`);
   render();
 };
 document.getElementById('supportBtn').onclick = async e => {

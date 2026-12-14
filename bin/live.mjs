@@ -846,7 +846,7 @@ async function recycleTick() {
     apply([{ kind: 'message', payload: { to: u.supervisor.label, about, text: `${text} Until then, relay its reports on the record yourself.` } },
       { kind: 'message', payload: { to: LEAD, about, text } }], 'factory');
   }
-  const plan = planRecycles({ units: fleet.units, health, works: store.state.work, threshold: RC.threshold, hardStop: RC.hardStop, recycling, supervisors, sessions, restartStale: !!RC.restartStale, hold: RC.hold || {}, goneTwice, failover: !!store.state.failover, toolless: new Set(toolless.map(t => t.unit)) });
+  const plan = planRecycles({ units: fleet.units, health, works: store.state.work, threshold: RC.threshold, hardStop: RC.hardStop, recycling, supervisors, sessions, restartStale: !!RC.restartStale, hold: RC.hold || {}, goneTwice, failover: !!store.state.failover, quotaHeld: !!store.state.quotaPark, toolless: new Set(toolless.map(t => t.unit)) });
   drain = plan.drain; hardStops = plan.stop; drainRead = true;
   // A record's model or effort: restart its stream's free worker with them, then the next dispatch tick sends it.
   for (const [to, p] of retune) {
@@ -938,7 +938,7 @@ async function seatRestartTick() {
   apply(contextNotices(context, config.seatRecycle.noticeTokens, store.state.messages), 'factory (context notice)');
   const launched = {};
   for (const seat of seats.filter(s => s.kind === 'claude' && !s.stays && !s.resume)) { const a = agents.find(x => x.label === seat.label && x.agent === 'claude'); if (a?.ref) launched[seat.label] = await argvOf(herdrRaw, a.ref).catch(() => null); }
-  for (const { seat, pane, startOnly } of planSeatRestarts(seats, agents, store.state, { now: now(), ...config.seatRecycle, done: restartedOn, toolsOf, toolsDone, failedAt: seatFailedAt, context, contextDone, launched, failover: !!store.state.failover })) {
+  for (const { seat, pane, startOnly } of planSeatRestarts(seats, agents, store.state, { now: now(), ...config.seatRecycle, done: restartedOn, toolsOf, toolsDone, failedAt: seatFailedAt, context, contextDone, launched, failover: !!store.state.failover, quotaHeld: !!store.state.quotaPark })) {
     const a = agents.find(x => x.label === seat.label);
     const ctx = context[seat.label], over = ctx && config.seatRecycle?.contextTokens?.[seat.role] <= ctx.tokens && contextDone[seat.label]?.sid !== ctx.sid;
     const why = startOnly ? 'its last restart left it at the shell' : over ? `its context reached ${Math.round(ctx.tokens / 1000)}k` : a?.agent && a.agent !== seat.kind ? `switching from ${a.agent} to ${seat.kind}` : toolsDone[seat.label] !== toolsOf(seat) ? 'its factory tools changed' : staleLaunch(seat, launched[seat.label]) ? 'its launch line changed' : 'daily fresh start';

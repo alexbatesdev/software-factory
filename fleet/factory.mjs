@@ -120,7 +120,8 @@ export async function slotFor(seat, herdr, cwd = seat.cwd) {
  * @param agents [{label, ref, status}] from the fleet read @param state {messages, work}
  * @param opts {now, hourUtc, enabled, done: {label: 'YYYY-MM-DD' last restarted}} @returns [{seat, pane}]
  */
-export function planSeatRestarts(seats, agents, state, { now, hourUtc = 10, enabled = false, done = {}, toolsOf = null, toolsDone = {}, failedAt = {}, retryMs = 1800000, context = {}, contextTokens = {}, contextDone = {}, launched = {}, failover = false }) {
+export function planSeatRestarts(seats, agents, state, { now, hourUtc = 10, enabled = false, done = {}, toolsOf = null, toolsDone = {}, failedAt = {}, retryMs = 1800000, context = {}, contextTokens = {}, contextDone = {}, launched = {}, failover = false, quotaHeld = false }) {
+  if (quotaHeld) return []; // W-1232: both providers out of quota, so no seat starts
   // From the quiet hour on, so a seat busy through it restarts at its first idle gap that day (W-879).
   const day = String(now).slice(0, 10), daily = new Date(now).getUTCHours() >= hourUtc;
   if (!enabled) return [];
