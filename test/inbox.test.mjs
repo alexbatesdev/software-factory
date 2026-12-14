@@ -451,3 +451,22 @@ test('a Claude pane outside its permission mode is flagged to the factory lead o
   assert.equal(flags([sbx('❯ \n  ⏵⏵ bypass permissions on (shift+tab to cycle)')]).length, 0);
   assert.match(flags([sbx('❯ \n  ⏵⏵ auto mode on (shift+tab to cycle)')])[0].payload.text, /sbx: stream-2 runs Claude in "auto" permission mode, not "bypassPermissions"/);
 });
+
+test("an answer is delivered with its option's words, and an ack that doubts it goes to local-head once (W-1230: DQ-367 (a) read as keep)", async () => {
+  const { inboxCommands } = await import('../core/inbox.mjs');
+  const q = { work: 'W-1', from: 'sup: s1', status: 'answered', options: [{ key: 'a', text: 'Drop the doc from the PR; keep Closes #9475' }, { key: 'c', text: 'Keep the doc as is' }],
+    answer: { choice: 'a', note: '', at: '2026-12-14T19:00:00Z' } };
+  const state = q => ({ work: { 'W-1': { id: 'W-1', phase: 'implementation' } }, questions: { 'DQ-1': q }, messages: {}, notifications: {} });
+  const cfg = { supervisors: ['sup: s1'], seats: ['sup: s1'] };
+  const [answer] = inboxCommands(state(q), cfg, null).cmds.filter(m => m.payload.about?.answers);
+  assert.match(answer.payload.text, /Answer to DQ-1: \(a\) "Drop the doc from the PR; keep Closes #9475"/);
+  const acked = { ...q, answer: { ...q.answer, sentTo: 'sup: s1', ack: { by: 'sup: s1', outcome: 'received', at: '2026-12-14T19:01:00Z', note: 'I read it as "keep"; no change needed. If (a) meant otherwise, say so.' } } };
+  const doubts = s => inboxCommands(s, cfg, null).cmds.filter(m => m.payload.about?.answerDoubt);
+  const [d] = doubts(state(acked));
+  assert.equal(d.payload.to, 'local-head');
+  assert.match(d.payload.text, /sup: s1 acked DQ-1 unsure.*Alex chose \(a\) "Drop the doc/);
+  const told = { ...state(acked), messages: { 'M-1': { to: 'local-head', about: { answerDoubt: 'DQ-1' } } } };
+  assert.equal(doubts(told).length, 0, 'once');
+  const plain = { ...acked, answer: { ...acked.answer, ack: { ...acked.answer.ack, note: 'Dropping docs/global-search-review.md now.' } } };
+  assert.equal(doubts(state(plain)).length, 0, 'a plain ack is not a doubt');
+});

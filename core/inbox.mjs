@@ -55,6 +55,9 @@ function dupeNote(w, works) {
   return hits.length ? ` Likely duplicate of ${hits.join(', ')}: check before triaging; if so, withdraw it with a note there.` : '';
 }
 
+const DOUBT = /meant otherwise|means? otherwise|say so\b|I read it as|\bif \(?[a-z]\)? meant\b/i;
+const DOUBT_FROM = '2026-12-14T18:00:00Z';
+
 export function inboxCommands(state, cfg, fleet = null) {
   const told = toldKeys(state, cfg.v1Before), cmds = [];
   for (const e of eligibleRequests(state.work, cfg.cutoff, cfg.supervisors)) {
@@ -71,11 +74,19 @@ export function inboxCommands(state, cfg, fleet = null) {
     const support = cfg.supervisors.includes(to) ? Object.values(state.work).filter(o => o.id !== q.work && !TERMINAL.includes(o.phase) && routeOf(o, cfg.supervisors) === to && supportOf(state, o.id)
       && !(o.assignments || []).some(a => ['started', 'blocked'].includes(a.status))).flatMap(o => (o.assignments || []).filter(a => a.status === 'queued').map(a => `${o.id} ${a.id}`)) : [];
     const first = support.length && q.work ? ` Support first (Alex, 11-09): start ${support.join(', ')} before resuming ${q.work}; ${q.work} resumes after it.` : '';
-    const text = `Answer to ${id}${q.from && q.from !== to ? ` (asked by ${q.from})` : ''}: ${[q.answer.choice && `(${q.answer.choice})`, q.answer.note].filter(Boolean).join(' ')}${first}`;
+    // W-1230: the chosen option's own words go with its letter; a bare "(a)" was read as a different option.
+    const chosen = q.answer.choice && (q.options || []).find(o => o?.key === q.answer.choice)?.text;
+    const text = `Answer to ${id}${q.from && q.from !== to ? ` (asked by ${q.from})` : ''}: ${[q.answer.choice && `(${q.answer.choice})${chosen ? ` "${chosen}"` : ''}`, q.answer.note].filter(Boolean).join(' ')}${first}`;
     cmds.push(msg(to, q.work || null, { answers: id }, text));
     // The record's own seat hears it too when someone else asked (W-243).
     const own = rec && [rec.stream, rec.owner].find(x => x && x !== to && cfg.seats.includes(x));
     if (own) cmds.push(msg(own, q.work, { answers: id }, text));
+  }
+  // W-1230: an ack that second-guesses the answer ("I read it as...", "if (a) meant otherwise, say so") closes nothing silently.
+  for (const [id, q] of Object.entries(state.questions)) {
+    const ack = q.answer?.ack;
+    if (!ack?.note || ack.at < DOUBT_FROM || !DOUBT.test(ack.note) || told.has(`answerDoubt:${id}`)) continue;
+    cmds.push(msg('local-head', q.work || null, { answerDoubt: id }, `${ack.by} acked ${id} unsure of the answer: "${String(ack.note).slice(0, 300)}". Alex chose (${q.answer.choice || '-'})${(q.options || []).find(o => o?.key === q.answer.choice) ? ` "${q.options.find(o => o.key === q.answer.choice).text}"` : ''}. Check it was applied as meant and tell ${ack.by} if not.`));
   }
   // W-595: a reviewer's blocker that joined a running round: its supervisor hears once, to fold it in now.
   for (const w of Object.values(state.work)) for (const f of (w.findings || []).filter(f => f.status === 'open' && f.source?.joins)) {
