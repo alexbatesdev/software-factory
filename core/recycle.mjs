@@ -19,12 +19,19 @@ export const freshWaits = (works, stream) => Object.values(works).filter(r => r.
   .filter(a => parked(a) && /\bfresh\b.*\bsession\b/i.test(a.waitingOn)).map(a => ({ job: `${r.id} ${a.id}`, at: Date.parse(enteredAt(a, 'blocked') || a.at || 0) })));
 /** A job is started or blocked on the stream and not parked (a parked job's handoff is written; the stream is free). */
 export const streamBusy = (works, stream) => Object.values(works).some(r => r.stream === stream && (r.assignments || []).some(a => ['started', 'blocked'].includes(a.status) && !parked(a)));
-export function planRecycles({ units, health = {}, works, threshold = 0.75, hardStop = 0.9, recycling = {}, supervisors = [], sessions = {}, now = Date.now(), restartStale = false, hold = {}, goneTwice = new Set(), toolless = new Set() }) {
+export function planRecycles({ units, health = {}, works, threshold = 0.75, hardStop = 0.9, recycling = {}, supervisors = [], sessions = {}, now = Date.now(), restartStale = false, hold = {}, goneTwice = new Set(), toolless = new Set(), failover = false }) {
   const drain = new Map(), due = [], stop = new Map();
   for (const u of units) {
     const to = u.supervisor?.label, h = health[u.id];
     if (!u.worker || !supervisors.includes(to)) continue;
     if (recycling[u.id]) { drain.set(to, recycling[u.id].failed ? `${u.worker.label} recycle failed: ${recycling[u.id].failed}` : `recycling ${u.worker.label} (${recycling[u.id].step})`); continue; }
+    // W-1232: a stream switched to the other agent rebuilds its sandbox as that agent between jobs; in a failover at once,
+    // since a quota-stopped job can't finish (the recycle preflight still keeps unpushed work).
+    if (u.worker.running && u.worker.running !== u.worker.agent && !hold[to] && (failover || (!streamBusy(works, to) && ['idle', 'done'].includes(u.worker.status)))) {
+      drain.set(to, `${u.worker.label} switches to ${u.worker.agent}`);
+      due.push({ unit: u.id, to, worker: u.worker, why: `its stream now runs ${u.worker.agent}` });
+      continue;
+    }
     // No agent in the sandbox (an exit that finished after a restart gave up, W-240): start one, job or not.
     // Mid-job only when two readings in a row found no agent and herdr doesn't show it working: one missed reading isn't an exit (W-718: W-674 R3).
     if (restartStale && h && h.agentSince === null && u.worker.status !== 'working' && (!streamBusy(works, to) || goneTwice.has(u.id))) { due.push({ unit: u.id, to, worker: u.worker, restart: true }); continue; }

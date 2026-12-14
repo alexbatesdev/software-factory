@@ -67,6 +67,7 @@
     "retryHours": 6,
     "maxUntriaged": 5
   },
+  "claudeFailover": { "enabled": true, "_doc": "W-1232 (Alex 12-14): a Claude subscription usage-limit stop fails every Claude seat, stream, review and host launch over to Codex (models.*.codex). Switch back by hand: dashboard or POST /api/failover {on:false}." },
   "routines": {
     "_doc": "Phase 6 (toggle Routines, off by default): each due occurrence becomes one ready record, priority 4. Monthly on schedule.day (1 to 28) at schedule.hour UTC. <month> in branch is the occurrence's yyyy-mm.",
     "mutation-monthly": {

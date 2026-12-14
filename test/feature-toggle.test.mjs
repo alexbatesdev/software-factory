@@ -23,10 +23,10 @@ test('the board shows each feature as config sets it until Alex flips it, then a
   const f = await serve();
   try {
     const off = { enabled: false };
-    assert.deepEqual((await f.board()).toggles, { decisionRouting: { enabled: true }, escalation: off, rerequest: off, ciRerun: off, supportTwoGates: off, priorityScore: off, routines: off });
+    assert.deepEqual((await f.board()).toggles, { decisionRouting: { enabled: true }, escalation: off, rerequest: off, ciRerun: off, supportTwoGates: off, priorityScore: off, routines: off, claudeFailover: off });
     assert.equal((await f.flip({ name: 'escalation', enabled: true })).status, 200);
     assert.equal((await f.flip({ name: 'decisionRouting', enabled: false })).status, 200);
-    assert.deepEqual((await f.board()).toggles, { decisionRouting: { enabled: false, at: T, by: 'Alex (dashboard)' }, escalation: { enabled: true, at: T, by: 'Alex (dashboard)' }, rerequest: off, ciRerun: off, supportTwoGates: off, priorityScore: off, routines: off });
+    assert.deepEqual((await f.board()).toggles, { decisionRouting: { enabled: false, at: T, by: 'Alex (dashboard)' }, escalation: { enabled: true, at: T, by: 'Alex (dashboard)' }, rerequest: off, ciRerun: off, supportTwoGates: off, priorityScore: off, routines: off, claudeFailover: off });
   } finally { f.close(); }
 });
 

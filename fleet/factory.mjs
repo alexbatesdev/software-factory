@@ -120,7 +120,7 @@ export async function slotFor(seat, herdr, cwd = seat.cwd) {
  * @param agents [{label, ref, status}] from the fleet read @param state {messages, work}
  * @param opts {now, hourUtc, enabled, done: {label: 'YYYY-MM-DD' last restarted}} @returns [{seat, pane}]
  */
-export function planSeatRestarts(seats, agents, state, { now, hourUtc = 10, enabled = false, done = {}, toolsOf = null, toolsDone = {}, failedAt = {}, retryMs = 1800000, context = {}, contextTokens = {}, contextDone = {}, launched = {} }) {
+export function planSeatRestarts(seats, agents, state, { now, hourUtc = 10, enabled = false, done = {}, toolsOf = null, toolsDone = {}, failedAt = {}, retryMs = 1800000, context = {}, contextTokens = {}, contextDone = {}, launched = {}, failover = false }) {
   // From the quiet hour on, so a seat busy through it restarts at its first idle gap that day (W-879).
   const day = String(now).slice(0, 10), daily = new Date(now).getUTCHours() >= hourUtc;
   if (!enabled) return [];
@@ -141,7 +141,8 @@ export function planSeatRestarts(seats, agents, state, { now, hourUtc = 10, enab
     if (!a || !['idle', 'done'].includes(a.status)) return [];
     // A seat on the wrong agent can't be woken to read its inbox, so unread messages wait for the switched session.
     if (!switched(seat) && Object.values(state.messages).some(m => m.to === seat.label && !m.ackedAt)) return [];
-    if (seat.role === 'stream-supervisor' && streamBusy(state.work, seat.label)) return [];
+    // W-1232: a supervisor out of Claude quota can't finish its job, so a failover switches it mid-job; its handoff carries the job.
+    if (seat.role === 'stream-supervisor' && streamBusy(state.work, seat.label) && !(failover && switched(seat))) return [];
     return [{ seat, pane: a.ref }];
   })];
 }

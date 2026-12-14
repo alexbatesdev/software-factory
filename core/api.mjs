@@ -280,7 +280,7 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
           stale: staleWatched(s.work, Date.parse(now())),
           taskRequests: Object.values(s.taskRequests || {}).filter(t => ['requested', 'approved', 'failed'].includes(t.status)).map(t => ({ ...t, stuck: t.status === 'approved' && Date.parse(now()) - Date.parse(t.approvedAt) > STUCK_MS, waitsOnAlex: t.status === 'requested', support: supportOf(s, t.work) })),
           threads: Object.values(s.threads || {}).filter(t => !['resolved', 'dismissed'].includes(t.status)).map(t => ({ ...t, title: s.work[t.work]?.title || null, support: supportOf(s, t.work) })),
-          drain: Object.fromEntries(o.drain || []), disk, streams: Object.keys(config.routing?.supervisors || {}), streamsOff: s.streamsOff || {}, supportPause: s.supportPause || null, restart: s.restartRequest ? { ...s.restartRequest, waiting: o.restartWaiting || [] } : null, toggles: Object.fromEntries(FEATURE_TOGGLES.map(n => [n, { enabled: featureOn(s, config, n), ...s.toggles?.[n] && { at: s.toggles[n].at, by: s.toggles[n].by } }])), escalationDev: s.escalationDev ? { ...s.escalationDev, current: currentDev(s.escalationDev, now()) } : null, megamap: !!config.megamap, cards: boardView(s, { supervisors: Object.keys(config.routing?.supervisors || {}), prApproval: config.prApproval, githubOwner: config.githubOwner, ...o })
+          drain: Object.fromEntries(o.drain || []), disk, streams: Object.keys(config.routing?.supervisors || {}), streamsOff: s.streamsOff || {}, failover: s.failover || null, supportPause: s.supportPause || null, restart: s.restartRequest ? { ...s.restartRequest, waiting: o.restartWaiting || [] } : null, toggles: Object.fromEntries(FEATURE_TOGGLES.map(n => [n, { enabled: featureOn(s, config, n), ...s.toggles?.[n] && { at: s.toggles[n].at, by: s.toggles[n].by } }])), escalationDev: s.escalationDev ? { ...s.escalationDev, current: currentDev(s.escalationDev, now()) } : null, megamap: !!config.megamap, cards: boardView(s, { supervisors: Object.keys(config.routing?.supervisors || {}), prApproval: config.prApproval, githubOwner: config.githubOwner, ...o })
             .map(c => ({ ...c, map: (p => p ? `/megamap/?project=${encodeURIComponent(p.id)}` : null)(projectFor(config.megamap, s.work[c.id] || {})), prMap: prMapFor(config.megamap, s.work[c.id] || {}) })) });
       }
       if (req.method === 'GET' && url.pathname === '/api/escapes') {
@@ -348,6 +348,13 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
         if (!config.routing?.supervisors?.[stream]) return send(res, 400, { error: `stream is one of ${Object.keys(config.routing?.supervisors || {}).join(', ')}.` });
         store.append({ kind: 'stream_off', payload: { stream, off: !!off, why: String(why || '').trim() || null } }, { now: now(), by: String(by || '').trim() || 'Alex (dashboard)' });
         return send(res, 200, { streamsOff: store.state.streamsOff || {} });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/failover') {
+        if (req.headers['x-factory'] !== '1') return send(res, 403, { error: 'Missing x-factory header.' });
+        if (readOnly) return send(res, 405, { error: 'This factory does not write.' });
+        const { on, why, by } = await readBody(req);
+        store.append({ kind: 'failover', payload: { on: !!on, why: String(why || '').trim() || null } }, { now: now(), by: String(by || '').trim() || 'Alex (dashboard)' });
+        return send(res, 200, { failover: store.state.failover || null });
       }
       if (req.method === 'POST' && url.pathname === '/api/support-pause') {
         if (req.headers['x-factory'] !== '1') return send(res, 403, { error: 'Missing x-factory header.' });

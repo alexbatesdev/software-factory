@@ -24,11 +24,27 @@ export function refreshAgents(config, fresh) {
   const changed = [], set = (o, k, v, label) => { if ((o[k] ?? null) !== (v ?? null)) { if (v == null) delete o[k]; else o[k] = v; changed.push(label); } };
   for (const [label, s] of Object.entries(config.routing?.supervisors || {})) {
     const f = fresh.routing?.supervisors?.[label];
-    if (f) { set(s, 'agent', f.agent, label); set(s, 'supervisorKind', f.supervisorKind, label); }
+    if (f) { set(s, 'agent', f.agent, label); set(s, 'supervisorKind', f.supervisorKind, label); if (f.agentSince) s.agentSince = f.agentSince; }
   }
   for (const s of config.factory?.seats || []) { const f = (fresh.factory?.seats || []).find(x => x.label === s.label); if (f) set(s, 'kind', f.kind, s.label); }
   if (fresh.routing) { set(config, 'reviewAgent', fresh.reviewAgent, 'reviewAgent'); if (JSON.stringify(config.models) !== JSON.stringify(fresh.models)) { config.models = fresh.models; changed.push('models'); } }
   return [...new Set(changed)];
+}
+
+/**
+ * W-1232 (Alex 12-14): while Claude is failed over, every Claude seat, stream, worker and internal review runs Codex.
+ * Applied to each fresh read of config.json (refreshAgents), never written to it. Pure; returns a copy.
+ */
+export function failedOver(cfg, failover) {
+  if (!failover) return cfg;
+  const c = structuredClone(cfg), at = failover.at || null;
+  for (const s of Object.values(c.routing?.supervisors || {})) {
+    if ((s.agent || 'claude') === 'claude') { s.agent = 'codex'; s.agentSince = at; }
+    if ((s.supervisorKind || 'claude') === 'claude') s.supervisorKind = 'codex';
+  }
+  for (const s of c.factory?.seats || []) if (s.kind === 'claude') s.kind = 'codex';
+  if (c.routing) c.reviewAgent = 'codex';
+  return c;
 }
 
 // W-1023 (Alex 12-10): config.models names each agent's model and effort per seat, supervisor and worker: { model, effort, xhigh? }.

@@ -51,7 +51,7 @@ import { autoReadyTick } from '../effects/pr-ready.mjs';
 import { planRecycles, toollessWorkers, releaseFinished, blockKey, diskNote, hungWorkers, execDetail } from '../core/recycle.mjs';
 import { retainArtifacts, unretainedStreams, storeBytes, looksSecret } from '../core/artifacts.mjs';
 import { readReport, readUsage } from '../hosts/sbx.mjs';
-import { contextNotices, readSeatContext } from '../fleet/context.mjs';
+import { contextNotices, readSeatContext, readQuotaStops } from '../fleet/context.mjs';
 import { readFile } from 'node:fs/promises';
 import { backup, backupPlan, verifyBackup } from './backup.mjs';
 import { createRuntimeLog } from '../core/runtime-log.mjs';
@@ -69,7 +69,7 @@ import { rerequestPlan } from '../core/rerequest.mjs';
 import { escalationAsk, escalationPlan, openEscalationAsk, currentDev } from '../core/escalation.mjs';
 import { syncStandards, skillSyncNotice } from '../hosts/standards.mjs';
 import { agentOf, seatAgent } from '../fleet/factory.mjs';
-import { refreshAgents } from '../core/agents.mjs';
+import { refreshAgents, failedOver } from '../core/agents.mjs';
 
 // Dry run (FACTORY_DRY=1, FACTORY_DB=<a copy of data/factory.db>): reads are real, nothing is typed, marked or moved.
 const DRY = process.env.FACTORY_DRY === '1';
@@ -222,13 +222,13 @@ function autoDispatchTick() {
 }
 
 // W-891: a seat's agent flipped in config.json applies at the next tick, with no restart.
-let configMtime = 0;
+let configMtime = 0, failoverAt;
 function refreshConfigAgents() {
   try {
-    const at = statSync(join(ROOT, 'config.json')).mtimeMs;
-    if (at === configMtime) return;
-    configMtime = at;
-    for (const label of refreshAgents(config, JSON.parse(readFileSync(join(ROOT, 'config.json'), 'utf8')))) log(`config: ${label}'s agent changed; it applies from this tick`);
+    const at = statSync(join(ROOT, 'config.json')).mtimeMs, fo = store.state.failover || null;
+    if (at === configMtime && (fo?.at || null) === failoverAt) return;
+    configMtime = at; failoverAt = fo?.at || null;
+    for (const label of refreshAgents(config, failedOver(JSON.parse(readFileSync(join(ROOT, 'config.json'), 'utf8')), fo))) log(`config: ${label}'s agent changed${fo ? ' (Claude failed over to Codex)' : ''}; it applies from this tick`);
   } catch (e) { once(`config re-read failed: ${e.message}`); }
 }
 
@@ -678,7 +678,8 @@ async function fleetTick() {
     // A seat started by hand has no herdr agent name, and `herdr agent prompt <seat>` finds agents by name (W-495).
     for (const r of seatRenames(seatsOf(config), [...fleet.others, ...fleet.units.flatMap(u => [u.supervisor, u.worker].filter(Boolean))]))
       await herdrRaw('agent', 'rename', r.ref, r.name).then(() => log(`named ${r.label}'s agent ${r.name}`), e => once(`naming ${r.label}: ${e.message}`));
-    for (const u of fleet.units) if (u.worker) u.worker.agent = agentOf(config, u.worker.label);
+    // The agent herdr sees in the pane, kept beside the configured one so a switched stream is rebuilt (W-1232).
+    for (const u of fleet.units) if (u.worker) { u.worker.running = u.worker.agent || null; u.worker.agent = agentOf(config, u.worker.label); }
     await blockedAlertTick();
     for (const u of fleet.units) {
       if (u.worker?.status !== 'working') { delete quiet[u.id]; delete screens[u.id]; continue; }
@@ -845,7 +846,7 @@ async function recycleTick() {
     apply([{ kind: 'message', payload: { to: u.supervisor.label, about, text: `${text} Until then, relay its reports on the record yourself.` } },
       { kind: 'message', payload: { to: LEAD, about, text } }], 'factory');
   }
-  const plan = planRecycles({ units: fleet.units, health, works: store.state.work, threshold: RC.threshold, hardStop: RC.hardStop, recycling, supervisors, sessions, restartStale: !!RC.restartStale, hold: RC.hold || {}, goneTwice, toolless: new Set(toolless.map(t => t.unit)) });
+  const plan = planRecycles({ units: fleet.units, health, works: store.state.work, threshold: RC.threshold, hardStop: RC.hardStop, recycling, supervisors, sessions, restartStale: !!RC.restartStale, hold: RC.hold || {}, goneTwice, failover: !!store.state.failover, toolless: new Set(toolless.map(t => t.unit)) });
   drain = plan.drain; hardStops = plan.stop; drainRead = true;
   // A record's model or effort: restart its stream's free worker with them, then the next dispatch tick sends it.
   for (const [to, p] of retune) {
@@ -908,15 +909,27 @@ const SEAT_TOOLS = join(dirname(DB), 'seat-tools.json');
 const toolsDone = (() => { try { return JSON.parse(readFileSync(SEAT_TOOLS, 'utf8')); } catch { return {}; } })();
 const toolsOf = seat => toolsFor(roleOf(config, seat.label)).map(t => t.name).sort().join(',');
 const seatFailedAt = {}, contextDone = {};
+// W-1232 (Alex 12-14): a Claude seat whose last turn ended on a subscription quota stop fails every Claude seat over to Codex.
+function quotaFailover(agents) {
+  if (store.state.failover || !featureOn(store.state, config, 'claudeFailover')) return;
+  const stops = readQuotaStops(agents);
+  if (!stops.length) return;
+  const why = stops.map(x => `${x.label}: "${x.text}" at ${x.at}`).join('; ');
+  log(`failover: Claude quota stop (${why}); every Claude seat, stream and review moves to Codex`);
+  apply([{ kind: 'failover', payload: { on: true, why } },
+    ...['local-head', 'factory-developer'].map(to => ({ kind: 'message', payload: { to, about: { failover: stops[0].at }, text: `[software factory, automated, not Alex] Claude hit its usage limit (${why}). The factory failed every Claude seat, stream, internal review and host launch over to Codex; seats switch at their next safe gap. Seats marked stays (the factory developer) and sandboxes with unpushed work switch by hand. Switch back on the dashboard or POST /api/failover {on:false} once Claude resets.` } }))], 'factory (quota)');
+}
+
 async function seatRestartTick() {
   if (!fleet || !config.seatRecycle?.enabled) return;
   const agents = [...fleet.others, ...fleet.units.flatMap(u => [u.supervisor, u.worker].filter(Boolean))];
   const seats = seatsOf(config);
+  quotaFailover(agents);
   const context = await readSeatContext(seats, agents, config.seatRecycle, async pane => (await herdrRaw('pane', 'process-info', '--pane', pane)).process_info.foreground_processes);
   apply(contextNotices(context, config.seatRecycle.noticeTokens, store.state.messages), 'factory (context notice)');
   const launched = {};
   for (const seat of seats.filter(s => s.kind === 'claude' && !s.stays && !s.resume)) { const a = agents.find(x => x.label === seat.label && x.agent === 'claude'); if (a?.ref) launched[seat.label] = await argvOf(herdrRaw, a.ref).catch(() => null); }
-  for (const { seat, pane, startOnly } of planSeatRestarts(seats, agents, store.state, { now: now(), ...config.seatRecycle, done: restartedOn, toolsOf, toolsDone, failedAt: seatFailedAt, context, contextDone, launched })) {
+  for (const { seat, pane, startOnly } of planSeatRestarts(seats, agents, store.state, { now: now(), ...config.seatRecycle, done: restartedOn, toolsOf, toolsDone, failedAt: seatFailedAt, context, contextDone, launched, failover: !!store.state.failover })) {
     const a = agents.find(x => x.label === seat.label);
     const ctx = context[seat.label], over = ctx && config.seatRecycle?.contextTokens?.[seat.role] <= ctx.tokens && contextDone[seat.label]?.sid !== ctx.sid;
     const why = startOnly ? 'its last restart left it at the shell' : over ? `its context reached ${Math.round(ctx.tokens / 1000)}k` : a?.agent && a.agent !== seat.kind ? `switching from ${a.agent} to ${seat.kind}` : toolsDone[seat.label] !== toolsOf(seat) ? 'its factory tools changed' : staleLaunch(seat, launched[seat.label]) ? 'its launch line changed' : 'daily fresh start';

@@ -426,8 +426,14 @@ export async function settleReconnected(worker) {
 }
 
 /** Exit the agent, remove the sandbox, then the plugin's bridge recreates it (same name, template and kit) in the same pane. */
-export async function recycle(worker, log = () => {}) {
-  const line = await bridgeLine(worker);
+/** W-1229/W-1232: the plugin agent kind a worker's agent runs as; the built-sbx template ships only Claude, so Codex is the custom kind that installs it. */
+export const pluginKind = agent => agent === 'codex' ? 'codex-built' : 'claude-code';
+
+export async function recycle(worker, log = () => {}, stateDir = STATE) {
+  // A stream switched between Claude and Codex comes back up as its configured agent.
+  const { getPaneEntry, updatePaneEntry } = await plugin('state.mjs'), kind = pluginKind(worker.agent);
+  if (getPaneEntry(stateDir, worker.ref) && getPaneEntry(stateDir, worker.ref).agentKind !== kind) { updatePaneEntry(stateDir, worker.ref, { agentKind: kind }); log(`recycle ${worker.label}: its sandbox agent becomes ${kind}`); }
+  const line = await bridgeLine(worker, stateDir);
   if (!(await exitAgent(worker))) return { ok: false, detail: `the agent did not exit; nothing removed; its pane shows: ${stuckScreen(lastScreen) || '(nothing read)'}` };
   // The old sandbox's own Codex sign-in, kept in memory across the rebuild (W-570).
   const codexAuth = worker.agent === 'codex' ? await sbxRead(worker.sandbox)(CODEX_AUTH) : '';
@@ -442,8 +448,8 @@ export async function recycle(worker, log = () => {}) {
       const hook = await restoreBaseline(worker.sandbox, worker.agent).then(() => 'baseline restored', e => `baseline NOT restored: ${e.message}`);
       if (codexConfig) await sbxPut(worker.sandbox)(CODEX_CONFIG, withModelChoice(await sbxRead(worker.sandbox)(CODEX_CONFIG), codexConfig)).catch(e => log(`recycle ${worker.label}: model choice not carried: ${e.message}`));
       // A fresh VM has no Codex login: the old sandbox's carries over; without one, Alex signs it in (the login check raises it).
-      if (worker.agent === 'codex' && !(await carryCodexLogin(async () => codexAuth, auth => sbxPutSecret(worker.sandbox)(CODEX_AUTH, auth)).catch(() => false)))
-        return { ok: true, detail: `${worker.sandbox} recreated; ${hook}. Codex needs Alex: bin/sbx-codex-login ${worker.sandbox} from built-rails-a, then a restart to load its board tools` };
+      // A fresh Codex sandbox signs in through sbx's proxy (the host's ChatGPT OAuth, W-1229), so there is nothing to carry.
+      if (worker.agent === 'codex' && codexAuth) await carryCodexLogin(async () => codexAuth, auth => sbxPutSecret(worker.sandbox)(CODEX_AUTH, auth)).catch(() => false);
       // ...but its MCP servers and skills only at start, and this one started before the baseline went in (W-444).
       const fresh = await restart(worker).catch(e => ({ ok: false, detail: e.message }));
       return { ok: true, detail: `${worker.sandbox} recreated; ${hook}; ${fresh.ok ? 'agent restarted to load its board tools and skills' : `agent NOT restarted, so it has no board tools until its next restart: ${fresh.detail}`}` };
