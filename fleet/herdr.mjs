@@ -25,7 +25,10 @@ import { ORCHESTRATOR_TAB, WORKER_TAB as WORKER_TAB_LABEL } from './factory.mjs'
 // One workspace per stream with an "Orchestrator" tab and a "Worker" tab; the rest is in status.mjs.
 const ORCH_TAB = new RegExp(`^${ORCHESTRATOR_TAB}$`, 'i'), WORKER_TAB = new RegExp(`^${WORKER_TAB_LABEL}$`, 'i');
 
-const run = promisify(execFile);
+const exec = promisify(execFile);
+export const sandboxHint = e => /Operation not permitted|PermissionDenied/.test(String(e?.stderr || '') + String(e?.message || ''))
+  ? Object.assign(new Error(`herdr refused the socket (Operation not permitted): this shell's sandbox blocks herdr. Run it with the sandbox off.`), { cause: e, sandboxed: true }) : e;
+const run = (cmd, args, opts) => exec(cmd, args, opts).catch(e => { throw sandboxHint(e); });
 const PLANS = path.join(process.env.HOME, 'Code/plans');
 const SUP = /^sup:\s*(.+)$/i;
 const WORKER = /^sbx(?::\s*|-)(.+)$/i;

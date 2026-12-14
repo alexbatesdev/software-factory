@@ -170,7 +170,7 @@ else if (cmd === 'restart') {
 else if (cmd === 'down') await down();
 else if (cmd === 'rename') await rename();
 else if (cmd === 'up' || cmd === 'status') {
-  await up(cmd === 'up');
+  await up(cmd === 'up').catch(e => { if (!e.sandboxed) throw e; console.error(e.message); process.exit(1); });
   // W-686: a stream's tooling comes from config.streamTools; a Claude role file that drifts from it is reported here.
   if (config.streamTools) {
     const d = toolsDrift(fs.readFileSync(path.join(os.homedir(), 'Code/.claude/agents/stream-supervisor.md'), 'utf8'), config.streamTools);

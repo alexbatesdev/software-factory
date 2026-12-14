@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseFooter, agentState, layoutIssues } from '../fleet/status.mjs';
-import { copyInSteps } from '../fleet/herdr.mjs';
+import { copyInSteps, sandboxHint } from '../fleet/herdr.mjs';
 
 test('the Claude Code footer reports background shells', () => {
   assert.equal(parseFooter('  ⏵⏵ auto mode on · 1 shell').jobs, 1);
@@ -90,4 +90,13 @@ test("a brief and its context files go into the worker's own /tmp/briefs, owned 
   assert.deepEqual(paths, ['/tmp/briefs/w699-r4-brief.md', '/tmp/briefs/ctx.md']);
   assert.deepEqual(steps.map(s => s.join(' ')), ['sbx exec sb-2 mkdir -p /tmp/briefs', 'sbx cp /Users/a/Code/plans/w699-r4-brief.md sb-2:/tmp/briefs/w699-r4-brief.md',
     'sbx cp /Users/a/Code/repos/x/tmp/brief/ctx.md sb-2:/tmp/briefs/ctx.md', 'sbx exec sb-2 sudo chown -R agent:agent /tmp/briefs']);
+});
+
+test('a herdr call the shell sandbox refuses names the sandbox; other failures pass through unchanged', () => {
+  const refused = Object.assign(new Error('Command failed: herdr pane list'), { stderr: 'Os { code: 1, kind: PermissionDenied, message: "Operation not permitted" }' });
+  const e = sandboxHint(refused);
+  assert.equal(e.sandboxed, true);
+  assert.match(e.message, /sandbox/);
+  const other = new Error('Command failed: herdr pane list: no such pane');
+  assert.equal(sandboxHint(other), other);
 });
