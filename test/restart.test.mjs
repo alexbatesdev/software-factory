@@ -4,7 +4,7 @@ import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { openStore } from '../core/store.mjs';
 import { createApi } from '../core/api.mjs';
-import { restartGate, restartCarried, restartDoneCommands } from '../core/restart.mjs';
+import { restartGate, restartCarried, restartDoneCommands, restartHolds } from '../core/restart.mjs';
 
 // Alex 12-08: agents queue a factory restart; the factory runs it at its next quiet moment.
 const T = '2026-12-08T22:00:00.000Z', ms = Date.parse(T), SUP = 'sup: stream-1';
@@ -76,4 +76,13 @@ test('a restart whose checks failed waits for a new commit instead of retrying t
   const later = { ...quiet, request: s.state.restartRequest, nowMs: ms + 3600000 };
   assert.deepEqual(restartGate({ ...later, head: 'bad1234' }), { go: false, waiting: ['a fix: the restart checks failed on bad1234 (node --check failed on core/x.mjs)'] });
   assert.equal(restartGate({ ...later, head: 'fix5678' }).go, true, 'a new commit gets a fresh try');
+});
+
+test('a restart that has waited an hour holds new jobs on every stream so quiet can come; a fresh or running one holds nothing', () => {
+  const at = '2026-12-14T16:38:00.000Z', streams = ['sup: a', 'sup: b'], t = m => Date.parse(at) + m * 60000;
+  assert.deepEqual(restartHolds(null, streams, t(300)), []);
+  assert.deepEqual(restartHolds({ at }, streams, t(59)), []);
+  assert.deepEqual(restartHolds({ at }, streams, t(60)).map(([s]) => s), streams);
+  assert.match(restartHolds({ at }, streams, t(60))[0][1], /restart queued at 16:38Z waits for running jobs/);
+  assert.deepEqual(restartHolds({ at, startedAt: at }, streams, t(300)), [], 'once it runs, nothing to hold');
 });

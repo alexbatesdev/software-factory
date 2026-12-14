@@ -4,6 +4,12 @@ import { streamBusy } from './recycle.mjs';
 export const RESTART_KINDS = ['restart_request', 'restart_start', 'restart_failed', 'restart_done'];
 const RETRY_MS = 10 * 60000;
 
+// W-1232 (12-14): a restart queued at 16:38 never ran, since each stream took a new job as its last one finished.
+export const RESTART_HOLD_MS = 3600000;
+/** A restart that has waited an hour holds new jobs on every stream, so running jobs finish and quiet comes: [[stream, why]]. Pure. */
+export const restartHolds = (request, streams, nowMs) => request && !request.startedAt && nowMs - Date.parse(request.at) >= RESTART_HOLD_MS
+  ? streams.map(s => [s, `the factory restart queued at ${request.at.slice(11, 16)}Z waits for running jobs to finish`]) : [];
+
 export function foldRestart(state, { kind, payload }, observed) {
   // A request after the restart began may not be in it, so it starts the next one.
   const r = state.restartRequest?.startedAt && kind === 'restart_request' ? null : state.restartRequest;

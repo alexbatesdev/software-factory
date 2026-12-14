@@ -41,7 +41,7 @@ import { toolsFor } from '../mcp/server.mjs';
 import { roleOf } from '../core/api.mjs';
 import { LEAD_ROLE, DEVELOPER_ROLE } from '../core/capabilities.mjs';
 import { execFile, spawn } from 'node:child_process';
-import { restartGate, restartDoneCommands } from '../core/restart.mjs';
+import { restartGate, restartDoneCommands, restartHolds } from '../core/restart.mjs';
 import { promisify } from 'node:util';
 import { createLogWake } from '../wake/log.mjs';
 import { reconcile as reconcileBlocked, nextAlert, afterRestart, prune as pruneBlocked } from '../core/blocked-alert.mjs';
@@ -163,7 +163,7 @@ function autoDispatchTick() {
   const toldRequests = toldNow(s.work, s.messages);
   // A stream whose worker isn't running takes no new work either (W-698); only a fresh fleet read says so.
   const hung = hungWorkers(failing, Date.now()).map(h => fleet?.units.find(u => u.id === h.unit)).filter(u => u?.supervisor).map(u => [u.supervisor.label, `${u.worker.label}'s sandbox isn't answering`]);
-  const held = new Map([...(fleet ? workersDown(fleet.units, config.routing.supervisors) : []), ...hung, ...drain, ...streamsOff(store.state), ...store.state.quotaPark ? Object.keys(config.routing.supervisors).map(k => [k, 'Claude and Codex are both at their usage limits']) : []]);
+  const held = new Map([...(fleet ? workersDown(fleet.units, config.routing.supervisors) : []), ...hung, ...drain, ...streamsOff(store.state), ...restartHolds(store.state.restartRequest, Object.keys(config.routing.supervisors), Date.now()), ...store.state.quotaPark ? Object.keys(config.routing.supervisors).map(k => [k, 'Claude and Codex are both at their usage limits']) : []]);
   const plan = autoDispatchPlan(views, { supervisors: config.routing.supervisors, ...skipped(), drain: held, prApproval: config.prApproval, reviewAgent: config.reviewAgent, models: config.models, ignoreRepos: config.ignoreRepos, running: tuned, toldRequests, now: now(), agentFallbackMs: config.autoDispatch?.agentFallbackMs, score: featureOn(store.state, config, 'priorityScore') ? { due: new Map(views.map(w => [w.id, taskDue.get(taskIdOf(w))]).filter(([, d]) => d)), nowMs: Date.parse(now()) } : null }, { terminals });
   heldRequests = new Set(plan.filter(p => !p.action && p.request).map(p => p.request));
   // One factory queue (W-505): a waiting round moves to the free stream; its owner follows when it was the old stream's.
