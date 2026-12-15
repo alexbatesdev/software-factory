@@ -340,21 +340,40 @@ let lastScreen = '';
 /** What a pane that wouldn't quit showed, for the failure notice (W-652). */
 export const stuckScreen = screen => String(screen).split('\n').map(l => l.trim()).filter(Boolean).slice(-6).join(' / ').slice(0, 400);
 /** Quit the worker's agent and wait for its pane's shell; false when it didn't exit within a minute. */
-async function exitAgent(worker) {
+async function exitAgent(worker, canExit = () => true) {
   const quit = QUIT[worker.agent] || QUIT.claude;
+  const screenOf = () => herdr('pane', 'read', worker.ref, '--source', 'visible').then(r => r.stdout, () => '');
+  const submitQuit = async () => {
+    if (canExit()) { await herdr('pane', 'send-keys', worker.ref, 'enter'); return true; }
+    if (exitChoice(await screenOf(), quit) === 'enter') await herdr('pane', 'send-keys', worker.ref, 'ctrl+u');
+    return false;
+  };
   // Codex drops an Enter that lands in the same burst as the text, so let the text settle first.
-  await herdr('pane', 'send-text', worker.ref, quit); await pause(500); await herdr('pane', 'send-keys', worker.ref, 'enter');
+  await herdr('pane', 'send-text', worker.ref, quit);
+  await pause(500);
+  if (!(await submitQuit())) return false;
   for (let i = 0; i < 20 && !(await atShell(worker)); i++) {
     await pause(3000);
     // Callers exit only between jobs, so the tasks it stops are a finished job's leftovers (Alex, TB-158 a).
-    const screen = (await herdr('pane', 'read', worker.ref, '--source', 'visible').catch(() => ({ stdout: '' }))).stdout;
+    const screen = await screenOf();
+    if (!canExit()) {
+      if (exitChoice(screen, quit) === 'enter') await herdr('pane', 'send-keys', worker.ref, 'ctrl+u');
+      return false;
+    }
     const key = exitChoice(screen, quit);
     if (key && key !== 'retype') await herdr('pane', 'send-keys', worker.ref, key);
     // A dialog, a still-booting agent or a merged retype ate the quit, so the box is cleared and the quit typed again.
-    if (key === 'retype' || (key && /Approaching rate limits/.test(screen)) || (!key && i % 4 === 3 && idlePrompt(screen))) { await pause(1000); await herdr('pane', 'send-keys', worker.ref, 'ctrl+u'); await herdr('pane', 'send-text', worker.ref, quit); await pause(500); await herdr('pane', 'send-keys', worker.ref, 'enter'); }
+    if (key === 'retype' || (key && /Approaching rate limits/.test(screen)) || (!key && i % 4 === 3 && idlePrompt(screen))) {
+      await pause(1000);
+      if (!canExit()) return false;
+      await herdr('pane', 'send-keys', worker.ref, 'ctrl+u');
+      await herdr('pane', 'send-text', worker.ref, quit);
+      await pause(500);
+      if (!(await submitQuit())) return false;
+    }
   }
   if (await atShell(worker)) return true;
-  lastScreen = (await herdr('pane', 'read', worker.ref, '--source', 'visible').catch(() => ({ stdout: '' }))).stdout;
+  lastScreen = await screenOf();
   return false;
 }
 
@@ -380,9 +399,11 @@ async function tune(worker, want) {
 }
 
 /** A fresh agent session in the same sandbox: its disk, repo and installed board MCP stay; its context doesn't. `want` sets its model and effort. */
-export async function restart(worker, want = null) {
+export async function restart(worker, want = null, canRestart = () => true) {
   const line = await bridgeLine(worker);
-  if (!(await atShell(worker)) && !(await exitAgent(worker))) return { ok: false, detail: `the agent did not exit; its pane shows: ${stuckScreen(lastScreen) || '(nothing read)'}` };
+  const shell = await atShell(worker);
+  if (!canRestart()) return { ok: false, detail: 'the stream is no longer free for a retune' };
+  if (!shell && !(await exitAgent(worker, canRestart))) return { ok: false, detail: canRestart() ? `the agent did not exit; its pane shows: ${stuckScreen(lastScreen) || '(nothing read)'}` : 'the stream is no longer free for a retune' };
   if (worker.agent !== 'codex') await markNudgeSeen(worker.sandbox).catch(() => {}); // the unblocker rule still covers the dialog if this fails
   if (want) try { await tune(worker, want); } catch (e) { return { ok: false, detail: `couldn't set model/effort: ${e.message}` }; }
   await herdr('pane', 'run', worker.ref, line);

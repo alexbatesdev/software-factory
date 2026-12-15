@@ -77,11 +77,12 @@ export function derivedCtx(state, id, { prState = () => null, owner, now } = {})
       // Parked for its stream's disk recycle (the hard stop, W-550): cleared by the recycled notice after the park (W-571).
       const parkedAt = (a.history || []).at(-1)?.at || '';
       const recycle = /recycle/i.test(a.waitingOn) && Object.values(state.messages || {}).some(m => m.to === w.stream && m.about?.recycled && m.at > parkedAt);
+      const freshReview = a.kind === 'review' && Object.values(state.messages || {}).some(m => m.to === w.stream && m.at > parkedAt && m.about?.reviewResumes?.includes(`${w.id} ${a.id}`));
       // W-882: a vendor safety stop isn't waited out; the job moves to a stream whose agent can run it (Alex's W-880 grant).
       const safety = SAFETY_STOP.test(a.waitingOn);
       return { assignmentId: a.id, version: a.version, waitingOn: a.waitingOn, owner: a.owner || null, ...(merged && { why: `${a.waitingOn} merged on GitHub` }), ...(recycle && { recycle: true, why: 'its stream was recycled' }),
         ...(safety && { safety: true, why: 'a vendor safety stop, so it moves to a Claude stream' }),
-        cleared: QUESTION_ID.test(a.waitingOn) ? state.questions[a.waitingOn]?.status !== 'open' : /^W-\d+$/.test(a.waitingOn) ? W.SATISFIES_DEPS.includes(rec(a.waitingOn)?.phase) : merged || recycle || safety };
+        cleared: QUESTION_ID.test(a.waitingOn) ? state.questions[a.waitingOn]?.status !== 'open' : /^W-\d+$/.test(a.waitingOn) ? W.SATISFIES_DEPS.includes(rec(a.waitingOn)?.phase) : merged || recycle || safety || freshReview };
     }),
   };
 }

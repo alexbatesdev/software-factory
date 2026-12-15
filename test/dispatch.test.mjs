@@ -1,7 +1,9 @@
 import { DEFAULT_REPO } from '../core/work.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { autoDispatchPlan } from '../core/dispatch.mjs';
+import { autoDispatchPlan, heldRoundRequests } from '../core/dispatch.mjs';
+import { inboxCommands } from '../core/inbox.mjs';
+import { derivedCtx, openStore } from '../core/store.mjs';
 
 const S1 = 'sup: stream-1 (support+sec)', S2 = 'sup: stream-conf-stack';
 const cfg = { supervisors: { [S1]: { areas: 'PED', match: ['position end date', 'support'] }, [S2]: { areas: 'ATS', match: ['ats', 'ashby'] } }, exclude: ['W-67'], mutationBranch: 'mutation' };
@@ -669,6 +671,50 @@ test('the internal review follows config.reviewAgent: Claude by default, Codex w
   const to = c => autoDispatchPlan([rec], { supervisors: sups, ...c }).find(p => p.id === 'W-50').to;
   assert.equal(to({}), C);
   assert.equal(to({ reviewAgent: 'codex' }), X);
+});
+
+test('a routine Codex review waits for its worker to retune before the inbox delivers it', () => {
+  const worker = 'sbx: stream-2';
+  const standard = { model: 'gpt-6.2-sol', effort: 'medium' };
+  const old = { model: 'gpt-6.2-astra', effort: 'high' };
+  const config = { supervisors: { [S2]: { worker, agent: 'codex' } }, reviewAgent: 'codex',
+    models: { worker: { codex: { ...standard, xhigh: old.model } } } };
+  const review = loose('W-1007', { phase: 'rereview', owner: S2, effort: 'high', head: 'h',
+    requests: [{ id: 'R9', type: 'review', head: 'h' }] });
+  const state = { work: { [review.id]: review }, messages: {}, questions: {}, notifications: {} };
+  const next = (work, running) => autoDispatchPlan([work], { ...config, running: { [S2]: running } });
+  const notices = plan => inboxCommands(state, { supervisors: [S2], seats: [S2], heldRequests: heldRoundRequests(plan) }).cmds;
+
+  const waiting = next(review, old);
+  assert.equal(waiting[0].action, 'retune');
+  assert.deepEqual(waiting[0].want, standard);
+  assert.equal(notices(waiting).some(c => c.payload.about?.requests === 'W-1007/R9'), false);
+  const ready = next(review, standard);
+  assert.equal(ready[0].action, 'deliver');
+  assert.equal(notices(ready).some(c => c.payload.about?.requests === 'W-1007/R9'), true);
+  assert.deepEqual(next({ ...review, effort: 'xhigh' }, standard)[0].want, { ...old, effort: 'xhigh' });
+
+  const parked = { ...review, requests: [], parked: [{ assignmentId: 'R9', cleared: true }],
+    assignments: [{ id: 'R9', kind: 'review', owner: worker, status: 'blocked', waitingOn: 'W-1232' }] };
+  assert.equal(next(parked, old)[0].action, 'retune');
+  assert.equal(next(parked, standard)[0].action, 'resume');
+
+  const queued = { ...review, assignments: [{ id: 'R9', kind: 'review', owner: worker, status: 'queued' }] };
+  const fleet = { units: [{ id: 'stream', supervisor: { label: S2, status: 'idle' }, worker: { label: worker, status: 'idle' } }],
+    watches: { idleQueues: { stream: 1 } }, now: 300002 };
+  const idleNotices = reviewCanStart => inboxCommands({ ...state, work: { [queued.id]: queued } }, { supervisors: [S2], seats: [S2], reviewCanStart }, fleet).cmds;
+  assert.equal(idleNotices(() => false).some(c => c.payload.about?.idleQueue), false);
+  assert.equal(idleNotices(() => true).some(c => c.payload.about?.idleQueue), true);
+  fleet.retuning = new Map([[S2, 'retuning']]);
+  assert.equal(idleNotices(() => true).some(c => c.payload.about?.idleQueue), false);
+
+  const board = openStore(':memory:').state;
+  board.work[parked.id] = { ...parked, assignments: [{ ...parked.assignments[0], waitingOn: 'fresh worker session',
+    history: [{ status: 'blocked', at: '2026-12-15T00:10:00Z' }] }] };
+  board.messages['M-1'] = { to: S2, at: '2026-12-15T00:09:00Z', about: { reviewResumes: ['W-1007 R9'] } };
+  assert.equal(derivedCtx(board, parked.id).parked[0].cleared, false);
+  board.messages['M-1'].at = '2026-12-15T00:11:00Z';
+  assert.equal(derivedCtx(board, parked.id).parked[0].cleared, true);
 });
 
 test('routing rules read a seat agent only through core/agents.mjs, never a hard-coded comparison (W-891)', async () => {

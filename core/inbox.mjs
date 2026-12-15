@@ -128,7 +128,11 @@ export function inboxCommands(state, cfg, fleet = null) {
       const theirs = Object.values(state.messages).filter(m => m.to === u.supervisor?.label);
       const crossingTold = kind => { const t = theirs.filter(m => m.about?.[kind] === key).at(-1); return t && !theirs.some(m => (m.about?.recycled || m.about?.drainLifted) && m.at >= t.at); };
       const stop = fleet.stop?.get(u.supervisor?.label);
-      if (stop && u.worker && !crossingTold('hardStop')) cmds.push(msg(u.supervisor.label, stop.work, { hardStop: key }, `${u.worker.label} disk at ${Math.round(stop.diskPct * 100)}%, past the hard stop: a running job can fill it. Have your worker stop ${stop.work} ${stop.assignment} at its next checkpoint, commit and push, and write its handoff. Then park it: progress --stage blocked --waitingOn "disk recycle" --actor other. The factory recycles the worker; after its recycled notice, brief a fresh worker from the handoff and clear the wait (waitingOn "clear").`));
+      if (stop && u.worker && !crossingTold('hardStop')) {
+        const review = state.work[stop.work]?.assignments?.some(a => a.id === stop.assignment && a.kind === 'review');
+        const resume = review ? 'Wait for the factory Resume notice before you brief the review again.' : 'After its recycled notice, brief a fresh worker from the handoff and clear the wait (waitingOn "clear").';
+        cmds.push(msg(u.supervisor.label, stop.work, { hardStop: key }, `${u.worker.label} disk at ${Math.round(stop.diskPct * 100)}%, past the hard stop: a running job can fill it. Have your worker stop ${stop.work} ${stop.assignment} at its next checkpoint, commit and push, and write its handoff. Then park it: progress --stage blocked --waitingOn "disk recycle" --actor other. The factory recycles the worker. ${resume}`));
+      }
       if (why && u.worker && !crossingTold('recycle')) cmds.push(msg(u.supervisor.label, null, { recycle: key }, `${why}. Finish the running job, then start nothing new: the factory recycles the worker between tasks and tells you when the fresh one is up.`));
       // A drain that lifts without a recycle is withdrawn, or the supervisor holds its queue for a recycle that won't come (W-537).
       if (why || !u.worker || !u.supervisor || !fleet.drainRead) continue;
@@ -138,8 +142,8 @@ export function inboxCommands(state, cfg, fleet = null) {
       const pct = fleet.health?.[u.id]?.diskPct;
       cmds.push(msg(to, null, { drainLifted: last.id }, `The drain on ${u.worker.label} (${last.id}) is over without a recycle: its disk ${pct == null ? 'has no fresh reading yet' : `reads ${Math.round(pct * 100)}% now`}, under the recycle threshold. Take queued work again.`));
     }
-    const idle = planIdleQueues({ units: fleet.units.filter(u => !drain.has(u.supervisor?.label)), works: state.work, watch: watches.idleQueues, sent, now: fleet.now, supervisors: cfg.supervisors });
-    for (const d of idle.due) cmds.push(msg(d.to, d.work, { idleQueue: d.key }, d.acked
+    const idle = planIdleQueues({ units: fleet.units.filter(u => !drain.has(u.supervisor?.label) && !fleet.retuning?.has(u.supervisor?.label)), works: state.work, watch: watches.idleQueues, sent, now: fleet.now, supervisors: cfg.supervisors });
+    for (const d of idle.due.filter(d => d.kind !== 'review' || (cfg.reviewCanStart?.(d) ?? true))) cmds.push(msg(d.to, d.work, { idleQueue: d.key }, d.acked
       ? `You acked ${d.work}'s ${d.kind} (${d.assignment}) as received, but no assignment is recorded and your stream is free: brief your worker and record \`assign … --status started\` now.`
       : d.unacked ? `Your stream is free and ${d.work}'s dispatch (${d.assignment}) was never acked: read it, ack it and start it now.`
       : `Your stream is free and ${d.work} ${d.assignment} (${d.kind}) is queued on it: start it.`));

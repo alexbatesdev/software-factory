@@ -1,5 +1,5 @@
 import { QUESTION_ID } from './questions.mjs';
-import { AGENT_NAME, streamAgent, isCodex, reviewAgent, takesReview, workerTuning } from './agents.mjs';
+import { AGENT_NAME, streamAgent, isCodex, reviewAgent, takesReview, workerTuning, codexReviewTuning } from './agents.mjs';
 // Auto-dispatch (Alex, 2026-10-28): which ready or queued records start themselves this tick, and why the rest wait.
 // Pure: the server applies the plan through ordinary events and logs each one on its record.
 import { routeOf, currentRequest } from './notifier.mjs';
@@ -112,6 +112,7 @@ export function streamLoad(works, labels) {
 
 /** The plan entries that record a dispatch (W-913): a retune only restarts the worker, and the next tick dispatches. */
 export const dispatches = plan => plan.filter(p => ['queue', 'request'].includes(p.action));
+export const heldRoundRequests = plan => new Set(plan.filter(p => p.request && (!p.action || p.action === 'retune')).map(p => p.request));
 
 /**
  * @param works server work views (openQuestions, openDeps, intakeHold included)
@@ -127,6 +128,15 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
   for (const w of works) { const to = routeOf(w, labels); if (to && !holdsNone(w) && isRunning(w) && !runningOn.has(to)) runningOn.set(to, w.id); }
   for (const [to, why] of cfg.drain || []) runningOn.set(to, why);
   const out = [], byId = new Map(works.map(w => [w.id, w])), load = streamLoad(works, labels);
+  const retune = (w, to, kind, request) => {
+    const worker = cfg.supervisors[to]?.worker;
+    if (!worker || (kind && (kind !== 'review' || !isCodex(cfg.supervisors, to)))) return false;
+    const want = kind === 'review' ? codexReviewTuning(cfg, w) : workerTuning(cfg, streamAgent(cfg.supervisors, to), w);
+    const have = { model: null, effort: null, ...cfg.running?.[to] };
+    if (want.model === have.model && want.effort === have.effort) return false;
+    out.push({ id: w.id, action: 'retune', to, want, ...(request && { request }), reason: `${worker} restarts first with model ${want.model || 'default'}, effort ${want.effort || 'default'}` });
+    return true;
+  };
   const order = works.filter(w => (['ready', 'queued'].includes(w.phase) && !(w.phase === 'queued' && !unrequested(w))) || waitingRequest(w, told))
     .sort(cfg.score ? scoredOrder(works, cfg.score) : queueOrder);
   // W-628: one internal review per PR at a time, and none while another record's job on that PR is moving its head.
@@ -197,14 +207,8 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
     if (!to) { wait(`every stream is busy (${[...holds].map(([l, id]) => `${l} with ${id}`).join(', ')}); waits its turn`); return; }
     busy.set(to, w.id); runningOn.set(to, w.id);
     if (job?.type === 'review' && onPr(w)) reviewing.set(onPr(w), w.id);
+    if (retune(w, to, job?.type, job && `${w.id}/${job.id}`)) return;
     if (job) { out.push({ id: w.id, action: to === w.stream ? 'deliver' : 'route', to, request: `${w.id}/${job.id}`, reason: `its ${job.type} round: ${to} is free${bound ? ` (${bound.why})` : to === w.stream || !w.stream ? '' : `, ${offStream(w.stream)}`}` }); return; }
-    // An sbx worker restarts with the record's model and effort before it's dispatched; a host worker is started with them.
-    // A model is a Claude alias: a Codex stream takes the record and runs only its effort (W-881).
-    const want = workerTuning(cfg, streamAgent(cfg.supervisors, to), w), have = { model: null, effort: null, ...cfg.running?.[to] };
-    if (cfg.supervisors[to]?.worker && (want.model !== have.model || want.effort !== have.effort)) {
-      out.push({ id: w.id, action: 'retune', to, want, reason: `${cfg.supervisors[to].worker} restarts first with model ${want.model || 'default'}, effort ${want.effort || 'default'}` });
-      return;
-    }
     const flags = !cfg.supervisors[to]?.worker && (w.model || w.effort) ? `; start its worker with ${[w.model && `--model ${w.model}`, w.effort && `--effort ${w.effort}`].filter(Boolean).join(' ')}` : '';
     const spread = labels.map(l => `${l}: ${cost(l)}`).join(', ');
     if (mine) load[mine]--;
@@ -229,6 +233,7 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
     const to = elsewhere || own;
     if (busy.has(to)) { out.push({ id: w.id, action: null, reason: `${p.waitingOn} cleared; ${to} is busy with ${busy.get(to)}, resumes next` }); return; }
     busy.set(to, w.id); runningOn.set(to, w.id);
+    if (w.assignments?.find(a => a.id === p.assignmentId)?.kind === 'review' && retune(w, to, 'review')) return;
     const worker = cfg.supervisors[to]?.worker || to;
     out.push({ id: w.id, action: 'resume', to, ...(elsewhere ? { from: own } : {}), ...(p.owner && p.owner !== worker ? { owner: worker } : {}), assignmentId: p.assignmentId, version: p.version,
       reason: `${p.why || `${p.waitingOn} cleared`}, ${to} is free${elsewhere && busy.has(own) ? ` (${own} is busy with ${busy.get(own)})` : ''}` });
@@ -245,6 +250,7 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
     const to = labels.find(l => l !== w.stream && !busy.has(l) && canTake(w, l, cfg.supervisors) && !(a.kind === 'review' && !takesReview(cfg, cfg.supervisors, l)) && !(w.model && isCodex(cfg.supervisors, l)));
     if (!to) return;
     busy.set(to, w.id);
+    if (a.kind === 'review' && retune(w, to, 'review')) return;
     out.push({ id: w.id, action: 'offer', to, from: w.stream, assignmentId: a.id, version: a.version, kind: a.kind, evidence: a.evidence || null,
       reason: `${a.id} (${a.kind}) has waited since ${a.at} for ${a.owner}, and ${w.stream} is busy with ${runner.id}; ${to} is free` });
   };

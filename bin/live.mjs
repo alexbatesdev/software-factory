@@ -20,7 +20,7 @@ import { inboxCommands, expiredMessages, restartCommands } from '../core/inbox.m
 import { wakePlan, waitsForInput } from '../core/wake.mjs';
 import { loadNotifierCache, saveNotifierCache } from '../core/notifier-cache.mjs';
 import { serverBehindNote, routeOf, openRounds } from '../core/notifier.mjs';
-import { autoDispatchPlan, busyStreams, workersDown, resumeTold, toldRequests as toldNow, dispatches, startedOn } from '../core/dispatch.mjs';
+import { autoDispatchPlan, busyStreams, workersDown, resumeTold, toldRequests as toldNow, dispatches, heldRoundRequests, startedOn } from '../core/dispatch.mjs';
 import { scoutPlan } from '../core/scout.mjs';
 import { routinePlan } from '../core/routines.mjs';
 import { mergeCloses, mergeCommands, holdReleases, closedPrWithdrawals, closedPrAsks, staleRestartParks, productionChecks, needsBackport, watched, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
@@ -69,7 +69,7 @@ import { rerequestPlan } from '../core/rerequest.mjs';
 import { escalationAsk, escalationPlan, openEscalationAsk, currentDev } from '../core/escalation.mjs';
 import { syncStandards, skillSyncNotice } from '../hosts/standards.mjs';
 import { agentOf, seatAgent } from '../fleet/factory.mjs';
-import { refreshAgents, failedOver, quotaDecision, failoverWay } from '../core/agents.mjs';
+import { refreshAgents, failedOver, quotaDecision, failoverWay, isCodex, codexReviewTuning } from '../core/agents.mjs';
 
 // Dry run (FACTORY_DRY=1, FACTORY_DB=<a copy of data/factory.db>): reads are real, nothing is typed, marked or moved.
 const DRY = process.env.FACTORY_DRY === '1';
@@ -125,6 +125,7 @@ let health = {}, recycling = {}, drain = new Map(), drainRead = false, restartFa
 const TUNED = join(dirname(DB), 'worker-tuning.json');
 const tuned = (() => { try { return JSON.parse(readFileSync(TUNED, 'utf8')); } catch { return {}; } })();
 const retune = new Map();
+const retuning = new Map();
 // Teamwork due dates by task id, from the last poll: the priority score's deadline (Phase 5, toggle priorityScore).
 let taskDue = new Map();
 // A refusal that repeats every tick is logged once.
@@ -163,9 +164,9 @@ function autoDispatchTick() {
   const toldRequests = toldNow(s.work, s.messages);
   // A stream whose worker isn't running takes no new work either (W-698); only a fresh fleet read says so.
   const hung = hungWorkers(failing, Date.now()).map(h => fleet?.units.find(u => u.id === h.unit)).filter(u => u?.supervisor).map(u => [u.supervisor.label, `${u.worker.label}'s sandbox isn't answering`]);
-  const held = new Map([...(fleet ? workersDown(fleet.units, config.routing.supervisors) : []), ...hung, ...drain, ...streamsOff(store.state), ...restartHolds(store.state.restartRequest, Object.keys(config.routing.supervisors), Date.now()), ...store.state.quotaPark ? Object.keys(config.routing.supervisors).map(k => [k, 'Claude and Codex are both at their usage limits']) : []]);
+  const held = new Map([...(fleet ? workersDown(fleet.units, config.routing.supervisors) : []), ...hung, ...drain, ...retuning, ...streamsOff(store.state), ...restartHolds(store.state.restartRequest, Object.keys(config.routing.supervisors), Date.now()), ...store.state.quotaPark ? Object.keys(config.routing.supervisors).map(k => [k, 'Claude and Codex are both at their usage limits']) : []]);
   const plan = autoDispatchPlan(views, { supervisors: config.routing.supervisors, ...skipped(), drain: held, prApproval: config.prApproval, reviewAgent: config.reviewAgent, models: config.models, ignoreRepos: config.ignoreRepos, running: tuned, toldRequests, now: now(), agentFallbackMs: config.autoDispatch?.agentFallbackMs, score: featureOn(store.state, config, 'priorityScore') ? { due: new Map(views.map(w => [w.id, taskDue.get(taskIdOf(w))]).filter(([, d]) => d)), nowMs: Date.parse(now()) } : null }, { terminals });
-  heldRequests = new Set(plan.filter(p => !p.action && p.request).map(p => p.request));
+  heldRequests = heldRoundRequests(plan);
   // One factory queue (W-505): a waiting round moves to the free stream; its owner follows when it was the old stream's.
   for (const p of plan.filter(p => p.action === 'route')) {
     const w = s.work[p.id], old = config.routing.supervisors[w.stream];
@@ -221,6 +222,16 @@ function autoDispatchTick() {
   else try { const { id } = store.append({ kind: 'create', payload: scout.create }, by('factory (scout)')); log(`scout ${id} for ${scout.to}`); } catch (e) { log(`scout refused: ${e.message}`); }
 }
 
+function idleReviewCanStart({ to, work, assignment }) {
+  if (!config.routing.supervisors[to]?.worker || !isCodex(config.routing.supervisors, to)) return true;
+  if (retuning.has(to) || heldRequests.has(`${work}/${assignment}`)) return false;
+  const want = codexReviewTuning(config, store.state.work[work]);
+  const have = tuned[to] || { model: null, effort: null };
+  if (want.model === have.model && want.effort === have.effort) return true;
+  if (!lastPlan.some(p => p.to === to && p.action)) retune.set(to, { id: work, want });
+  return false;
+}
+
 // W-891: a seat's agent flipped in config.json applies at the next tick, with no restart.
 let configMtime = 0, failoverAt;
 function refreshConfigAgents() {
@@ -246,8 +257,8 @@ async function inboxTick() {
   const workers = Object.fromEntries(Object.entries(config.routing.supervisors).filter(([, s]) => s.worker).map(([sup, s]) => [s.worker, sup]));
   const developer = Object.entries(config.roles || {}).find(([, r]) => r === DEVELOPER_ROLE)?.[0];
   const hostHowTo = Object.fromEntries(Object.entries(config.routing.supervisors).filter(([, s]) => s.howTo).map(([l, s]) => [l, s.howTo]));
-  const plan = inboxCommands(store.state, { ...skipped(), supervisors, seats, workers, hostHowTo, developer, developerSince: '2026-11-05T22:40:00.000Z', now: now(), workerSilentSince: '2026-11-06T17:45:00.000Z', workerSilentMs: config.notify?.workerSilentMs, router: config.routing.questionsRouter, cutoff: since, answersSince: config.notify?.answersSince || since, checkIn, triage, quietMs: config.notify?.quietWorkerMs, heldRequests, projectNotes, drainLiftSince: '2026-11-18T00:10:00.000Z' },
-    fleet && { units: fleet.units, others: fleet.others, now: Date.now(), watches, quiet, drain, drainRead, health, stop: hardStops });
+  const plan = inboxCommands(store.state, { ...skipped(), supervisors, seats, workers, hostHowTo, developer, developerSince: '2026-11-05T22:40:00.000Z', now: now(), workerSilentSince: '2026-11-06T17:45:00.000Z', workerSilentMs: config.notify?.workerSilentMs, router: config.routing.questionsRouter, cutoff: since, answersSince: config.notify?.answersSince || since, checkIn, triage, quietMs: config.notify?.quietWorkerMs, heldRequests, reviewCanStart: idleReviewCanStart, projectNotes, drainLiftSince: '2026-11-18T00:10:00.000Z' },
+    fleet && { units: fleet.units, others: fleet.others, now: Date.now(), watches, quiet, drain, retuning, drainRead, health, stop: hardStops });
   watches = { ...plan.watches, blockedAlerts: watches.blockedAlerts }; // the blocked-alert episodes are fleetTick's (W-995)
   for (const c of plan.cmds) { store.append(c, by('factory')); log(`message -> ${c.payload.to}: ${JSON.stringify(c.payload.about)}`); }
   const sessions = Object.fromEntries([...(fleet?.others || []), ...(fleet?.units || []).flatMap(u => [u.supervisor, u.worker].filter(Boolean))].map(a => [a.label, a.session]));
@@ -820,6 +831,18 @@ async function backupTick() {
   for (const d of readdirSync(root).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().slice(0, -keep)) rmSync(join(root, d), { recursive: true, force: true });
 }
 
+async function restartTunedWorker(to, worker, want) {
+  retuning.set(to, `${worker.label} is retuning`);
+  try {
+    delete tuned[to];
+    writeFileSync(TUNED, JSON.stringify(tuned, null, 2));
+    const canRestart = () => !store.state.quotaPark && !startedOn(store.state.work, [to, worker.label]);
+    const result = await host.restart(worker, want, canRestart).catch(e => ({ ok: false, detail: e.message }));
+    if (result.ok) { tuned[to] = want; writeFileSync(TUNED, JSON.stringify(tuned, null, 2)); }
+    return result;
+  } finally { retuning.delete(to); }
+}
+
 async function recycleTick() {
   if (!host || !fleet) return;
   for (const u of fleet.units.filter(u => supervisors.includes(u.supervisor?.label) && (u.worker?.sandbox || RC.host !== 'sbx'))) {
@@ -859,9 +882,9 @@ async function recycleTick() {
       continue;
     }
     if (DRY) { once(`dry run: would restart ${u.worker.label} with ${JSON.stringify(p.want)}`); continue; }
-    const r = await host.restart(u.worker, p.want).catch(e => ({ ok: false, detail: e.message }));
+    const r = await restartTunedWorker(to, u.worker, p.want);
     log(`retune ${u.worker.label} for ${p.id}: ${r.ok ? 'done' : 'FAILED'}: ${r.detail}`);
-    if (r.ok) { tuned[to] = p.want; writeFileSync(TUNED, JSON.stringify(tuned, null, 2)); delete health[u.id]; }
+    if (r.ok) delete health[u.id];
     else if (!Object.values(store.state.messages).some(m => m.about?.retuneFailed === `${to}/${p.id}`)) apply([{ kind: 'message', payload: { to: LEAD, work: p.id, about: { retuneFailed: `${to}/${p.id}` }, text: `[software factory] Restarting ${u.worker.label} with model ${p.want.model || 'default'}, effort ${p.want.effort || 'default'} for ${p.id} failed: ${r.detail}. ${p.id} waits; file a factory record if it repeats.` } }], 'factory');
   }
   for (const d of plan.due) {
@@ -870,9 +893,18 @@ async function recycleTick() {
       if (DRY) { once(`dry run: would restart ${d.worker.label}`); continue; }
       // A failed restart waits 10 min before the next try, so a broken agent start doesn't loop (11-11, stream-2).
       if (Date.now() - (restartFailedAt[d.unit] || 0) < 600000) continue;
-      const r = await host.restart(d.worker).catch(e => ({ ok: false, detail: e.message }));
+      const reviews = (d.resume || []).filter(ref => {
+        const [work, round] = ref.split(' ');
+        return store.state.work[work]?.assignments?.some(a => a.id === round && a.kind === 'review');
+      });
+      const want = reviews.length && isCodex(config.routing.supervisors, d.to) && codexReviewTuning(config, store.state.work[reviews[0].split(' ')[0]]);
+      const r = want ? await restartTunedWorker(d.to, d.worker, want) : await host.restart(d.worker).catch(e => ({ ok: false, detail: e.message }));
       log(`restart ${d.worker.label}: ${r.ok ? 'done' : 'FAILED'}: ${r.detail}`);
-      if (r.ok) { delete health[d.unit]; tell(d.to, { restarted: `${d.worker.label}/${now()}`, fyi: true }, `${d.worker.label} was restarted between jobs (a fresh session in the same sandbox: repo and disk kept, context gone). Brief it cold.${d.resume?.length ? ` Resume ${d.resume.join(', ')}: parked waiting on this fresh session.` : ''} If its pane parks on a startup dialog, send it to local-head.`); }
+      if (r.ok) {
+        delete health[d.unit];
+        const resume = (d.resume || []).filter(ref => !reviews.includes(ref));
+        tell(d.to, { restarted: `${d.worker.label}/${now()}`, fyi: true, ...(reviews.length && { reviewResumes: reviews }) }, `${d.worker.label} was restarted between jobs (a fresh session in the same sandbox: repo and disk kept, context gone). Brief it cold.${resume.length ? ` Resume ${resume.join(', ')}: parked waiting on this fresh session.` : ''}${reviews.length ? ' Wait for the factory Resume notice for each parked review.' : ''} If its pane parks on a startup dialog, send it to local-head.`);
+      }
       else restartFailedAt[d.unit] = Date.now(), tell(LEAD, { restartFailed: `${d.worker.label}/${now()}` }, `Restarting ${d.worker.label} between jobs failed: ${r.detail}. File it as a factory record if it repeats.`);
       continue;
     }
@@ -951,7 +983,7 @@ async function seatRestartTick() {
     log(`seat restart ${seat.label} (${why}): ${started ? 'fresh session, verified up' : stopped ? 'at its shell, NOT STARTED: started again in 30 min, or run factory.mjs up' : 'did not exit; left running; retried in 30 min'}`);
     // W-791: a fresh supervisor forgets what its last session acked; tell it what's still its to start.
     const open = started && supervisors.includes(seat.label) ? openRounds(store.state.work, seat.label) : [];
-    if (open.length) apply([{ kind: 'message', payload: { to: seat.label, about: { freshRounds: `${seat.label}/${now()}` }, text: `[software factory] You restarted fresh (${why}). These rounds on your stream wait on you: ${open.join("; ")}. Read each record, ack what is unacked, resume a round already started from its handoff, and start the rest in queue order.` } }], 'factory');
+    if (open.length) apply([{ kind: 'message', payload: { to: seat.label, about: { freshRounds: `${seat.label}/${now()}` }, text: `[software factory] You restarted fresh (${why}). These rounds on your stream wait on you: ${open.join("; ")}. Read each record, ack what is unacked, resume a round already started from its handoff, and start the rest in queue order. Before briefing a Codex review, verify the worker model and effort. If they do not match, wait for the factory retune.` } }], 'factory');
   }
 }
 
