@@ -220,10 +220,22 @@ test("an exit held by Claude's background-work dialog picks the option that exit
   assert.equal(exitChoice('Do you want to proceed?\n 1. Yes\n 2. No'), null, 'any other dialog is left alone');
 });
 
-test("a codex worker's health is read from its codex process, not claude's", async () => {
-  const { healthCmd } = await import('../hosts/sbx.mjs');
-  assert.match(healthCmd('codex'), /pgrep -o -x codex\b/);
-  assert.match(healthCmd(), /pgrep -o -x claude\b/);
+test("W-824: sandbox health measures the interactive agent despite detached predecessors", async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { healthCmd, parseHealth } = await import('../hosts/sbx.mjs');
+  const probe = (agent, rows) => {
+    const command = `ps() { [ "$2" = "$PROBE_AGENT" ] && printf '%s\\n' "$PROBE_PROCESSES"; }
+git() { return 1; }
+${healthCmd(agent)}`;
+    const output = execFileSync('sh', ['-c', command], {
+      encoding: 'utf8', env: { ...process.env, WORKSPACE_DIR: '/', PROBE_AGENT: agent ?? 'claude', PROBE_PROCESSES: rows },
+    });
+    return parseHealth(output, 100000000).agentSince;
+  };
+  const detached = '? Ssl 30141\n? Ssl 29771';
+  assert.equal(probe('codex', `${detached}\npts/0 Ssl+ 41\npts/2 Z 200`), 100000000 - 41000);
+  assert.equal(probe('codex', detached), null);
+  assert.equal(probe(undefined, 'pts/0 Sl+ 0'), 100000000);
 });
 
 test("Codex's board server block is written once, with the sandbox's headers, keeping the rest of its config", async () => {

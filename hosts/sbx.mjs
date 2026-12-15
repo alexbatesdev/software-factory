@@ -76,10 +76,17 @@ export function parseHealth(out, nowMs = Date.now()) {
     depsStale: lines.filter(l => l.startsWith('stale-deps ')).map(l => l.slice(11)) };
 }
 
-/** Disk use, the elapsed seconds of the sandbox's oldest `agent` process (its interactive session), then the shared install when it
+/** Disk use, the elapsed seconds of the sandbox's terminal-attached agent, then the shared install when it
  * was made from a lockfile other than main's, and each worktree linking one made from another lockfile than its own
  * (W-834: pnpm then refuses to run, ERR_PNPM_VERIFY_DEPS_BEFORE_RUN; the next worktree to link a stale shared install hits it too). */
-export const healthCmd = (agent = 'claude') => `df -P /; echo --; p=$(pgrep -o -x ${agent}) && ps -o etimes= -p "$p"
+export const healthCmd = (agent = 'claude') => `df -P /; echo --
+# Detached agent processes can outlive the interactive session.
+ps -C ${agent} -o tty=,stat=,etimes= | awk '
+  $1 != "?" && $2 !~ /^Z/ && $3 ~ /^[0-9]+$/ {
+    if (!found || $3 > age) age = $3
+    found = 1
+  }
+  END { if (found) print age }'
 cd "$WORKSPACE_DIR" 2>/dev/null || cd ${BUILT_RAILS_SBX} 2>/dev/null || exit 0
 [ -f node_modules/.pnpm/lock.yaml ] && git rev-parse -q --verify refs/factory/main >/dev/null && ! git show refs/factory/main:pnpm-lock.yaml | cmp -s - node_modules/.pnpm/lock.yaml && echo "stale-deps $PWD (main's lockfile)"
 git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r d; do
