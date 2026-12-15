@@ -440,6 +440,9 @@ test('a job parked waiting on a fresh session restarts the idle worker at once a
   assert.deepEqual(run(Date.parse('2026-12-04T23:08:00.000Z')), [{ unit: 'u', to: S, worker: unit('done').worker, restart: true, resume: ['W-758 R1'] }], 'within the quiet spell, still due');
   assert.deepEqual(run(Date.parse('2026-12-04T23:46:30.000Z')), [], 'a session begun after the park is already fresh: no second restart');
   assert.deepEqual(run(Date.parse('2026-12-04T23:08:00.000Z'), 'working'), [], 'never while its agent is working');
+  works['W-758'].assignments[0].history.push({ status: 'blocked', at: '2026-12-04T23:46:45.000Z' });
+  assert.deepEqual(run(Date.parse('2026-12-04T23:46:30.000Z'))[0]?.resume, ['W-758 R1'], 'a renewed fresh-session wait supersedes the old park');
+  assert.deepEqual(run(Date.parse('2026-12-04T23:46:50.000Z')), [], 'a session begun after the renewed wait satisfies it');
 });
 
 test("a retype that merged with an unsent quit (\"/quitquit\") is cleared and typed again, not left in the box (W-652, sbx: stream-2 12-07 22:38Z)", async () => {
