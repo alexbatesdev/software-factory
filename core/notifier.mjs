@@ -201,21 +201,25 @@ export function openRounds(works, to) {
   ]);
 }
 
+export function queuedForStream(works, to) {
+  const mine = Object.values(works).filter(r => r.stream === to && !TERMINAL_PHASES.includes(r.phase));
+  const queued = mine.flatMap(r => (r.assignments || []).filter(a => a.status === 'queued')
+    .map(a => [r, { to, work: r.id, assignment: a.id, kind: a.kind, key: `${r.id}/${a.id}/v${a.version ?? 1}` }]));
+  // W-651: a dispatch acked `received` with no assignment recorded since is a job nobody briefed.
+  const acked = mine.flatMap(r => (r.requests || []).filter(q => ackedUnstarted(r, q))
+    .map(q => [r, { to, work: r.id, assignment: q.id, kind: q.type, acked: true, key: `${r.id}/${q.id}/acked` }]));
+  // W-786: a dispatch nobody acked (typed into a pane at a dialog) is sent once more when the stream is idle.
+  const unacked = mine.filter(r => r.phase === 'queued').flatMap(r => (r.requests || []).filter(q => q.type === 'dispatch' && !q.ack)
+    .map(q => [r, { to, work: r.id, assignment: q.id, kind: 'dispatch', unacked: true, key: `${r.id}/${q.id}/unacked` }]));
+  return [...queued, ...acked, ...unacked].sort(([r1], [r2]) => queueOrder(r1, r2)).map(([, d]) => d);
+}
+
 export function planIdleQueues({ units, works, watch = {}, sent = {}, now, graceMs = 300000, supervisors }) {
   const next = {}, due = [], waiting = [];
   for (const u of units) {
     const to = u.supervisor?.label;
     if (!supervisors.includes(to) || streamHold(u, works)) continue;
-    const mine = Object.values(works).flatMap(r => r.stream === to ? (r.assignments || []).map(a => [r, a]) : []);
-    const queued = mine.filter(([, a]) => a.status === 'queued').map(([r, a]) => [r, { to, work: r.id, assignment: a.id, kind: a.kind, key: `${r.id}/${a.id}/v${a.version ?? 1}` }]);
-    // W-651: a dispatch acked `received` with no assignment recorded since is a job nobody briefed.
-    const acked = Object.values(works).filter(r => r.stream === to && !TERMINAL_PHASES.includes(r.phase)).flatMap(r => (r.requests || [])
-      .filter(q => ackedUnstarted(r, q))
-      .map(q => [r, { to, work: r.id, assignment: q.id, kind: q.type, acked: true, key: `${r.id}/${q.id}/acked` }]))
-      // W-786: a dispatch nobody acked (typed into a pane at a dialog) is sent once more when the stream is idle.
-      .concat(Object.values(works).filter(r => r.stream === to && r.phase === 'queued').flatMap(r => (r.requests || [])
-        .filter(q => q.type === 'dispatch' && !q.ack).map(q => [r, { to, work: r.id, assignment: q.id, kind: 'dispatch', unacked: true, key: `${r.id}/${q.id}/unacked` }])));
-    const candidates = [...queued, ...acked].sort(([r1], [r2]) => queueOrder(r1, r2)).map(([, d]) => d);
+    const candidates = queuedForStream(works, to);
     waiting.push(...candidates);
     const q = candidates.find(d => !sent[d.key]);
     if (!q) continue;
@@ -223,6 +227,12 @@ export function planIdleQueues({ units, works, watch = {}, sent = {}, now, grace
     if (now - next[u.id] >= graceMs) due.push(q);
   }
   return { watch: next, due, waiting };
+}
+
+export function notifiedReviewHeads(waiting, sent) {
+  const heads = new Map();
+  for (const d of waiting) if (!heads.has(d.to)) heads.set(d.to, d);
+  return [...heads.values()].filter(d => d.kind === 'review' && sent[d.key]);
 }
 
 // Phases where a record waits on Alex or on intake, not on the seat that owns it.

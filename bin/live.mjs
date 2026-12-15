@@ -19,7 +19,7 @@ import { parseAcs } from '../core/derive.mjs';
 import { inboxCommands, expiredMessages, restartCommands } from '../core/inbox.mjs';
 import { wakePlan, waitsForInput } from '../core/wake.mjs';
 import { loadNotifierCache, saveNotifierCache } from '../core/notifier-cache.mjs';
-import { serverBehindNote, routeOf, openRounds } from '../core/notifier.mjs';
+import { serverBehindNote, routeOf, openRounds, queuedForStream, notifiedReviewHeads } from '../core/notifier.mjs';
 import { autoDispatchPlan, busyStreams, workersDown, resumeTold, toldRequests as toldNow, dispatches, heldRoundRequests, startedOn } from '../core/dispatch.mjs';
 import { dispatchHealth } from '../core/dispatch-health.mjs';
 import { scoutPlan } from '../core/scout.mjs';
@@ -124,7 +124,12 @@ const host = RC.enabled ? await import(`../hosts/${RC.host}.mjs`) : null;
 let health = {}, recycling = {}, drain = new Map(), drainRead = false, restartFailedAt = {}, failing = {}, goneTwice = new Set(), mcpInits = {};
 // Each sbx worker's model and effort (deep-model, Alex 11-11): what it was last started with, and restarts a record asked for.
 const TUNED = join(dirname(DB), 'worker-tuning.json');
-const tuned = (() => { try { return JSON.parse(readFileSync(TUNED, 'utf8')); } catch { return {}; } })();
+const tuned = (() => {
+  try {
+    const agents = failedOver(config, store.state.failover).routing.supervisors;
+    return Object.fromEntries(Object.entries(JSON.parse(readFileSync(TUNED, 'utf8'))).filter(([to, tuning]) => !isCodex(agents, to) || tuning.observed));
+  } catch { return {}; }
+})();
 const retune = new Map();
 const retuning = new Map();
 let dispatchObservation, fleetReadAt = 0;
@@ -170,7 +175,11 @@ function autoDispatchTick() {
   // A stream whose worker isn't running takes no new work either (W-698); only a fresh fleet read says so.
   const hung = hungWorkers(failing, Date.now()).map(h => fleet?.units.find(u => u.id === h.unit)).filter(u => u?.supervisor).map(u => [u.supervisor.label, `${u.worker.label}'s sandbox isn't answering`]);
   const held = new Map([...(fleet ? workersDown(fleet.units, config.routing.supervisors) : []), ...hung, ...drain, ...retuning, ...streamsOff(store.state), ...restartHolds(store.state.restartRequest, Object.keys(config.routing.supervisors), Date.now()), ...store.state.quotaPark ? Object.keys(config.routing.supervisors).map(k => [k, 'Claude and Codex are both at their usage limits']) : []]);
-  const plan = autoDispatchPlan(views, { supervisors: config.routing.supervisors, ...skipCfg, drain: held, prApproval: config.prApproval, reviewAgent: config.reviewAgent, models: config.models, ignoreRepos: config.ignoreRepos, running: tuned, toldRequests, now: now(), agentFallbackMs: config.autoDispatch?.agentFallbackMs, score: featureOn(store.state, config, 'priorityScore') ? { due: new Map(views.map(w => [w.id, taskDue.get(taskIdOf(w))]).filter(([, d]) => d)), nowMs: Date.parse(now()) } : null }, { terminals });
+  const reserveReviews = supervisors.filter(to => config.routing.supervisors[to]?.worker && !held.has(to) && isCodex(config.routing.supervisors, to)
+    && takesReview(config, config.routing.supervisors, to) && !startedOn(s.work, [to, config.routing.supervisors[to].worker]));
+  const sent = Object.fromEntries(Object.values(s.messages).filter(m => m.about?.idleQueue).map(m => [m.about.idleQueue, true]));
+  const reserved = new Map([...held, ...notifiedReviewHeads(reserveReviews.flatMap(to => queuedForStream(s.work, to)), sent).map(d => [d.to, d.work])]);
+  const plan = autoDispatchPlan(views, { supervisors: config.routing.supervisors, ...skipCfg, drain: reserved, prApproval: config.prApproval, reviewAgent: config.reviewAgent, models: config.models, ignoreRepos: config.ignoreRepos, running: tuned, toldRequests, now: now(), agentFallbackMs: config.autoDispatch?.agentFallbackMs, score: featureOn(store.state, config, 'priorityScore') ? { due: new Map(views.map(w => [w.id, taskDue.get(taskIdOf(w))]).filter(([, d]) => d)), nowMs: Date.parse(now()) } : null }, { terminals });
   heldRequests = heldRoundRequests(plan);
   const holds = views.filter(w => trackOf(w, skipCfg) !== 'stream' || w.waitingOn || w.intakeHold || w.openDeps?.length || w.externalDeps?.length || w.projectGate?.ready === false || needsPrApproval(w, config.prApproval));
   const heldWorks = new Set([...holds, ...plan.filter(p => !p.action)].map(w => w.id));
@@ -185,7 +194,7 @@ function autoDispatchTick() {
     catch (e) { log(`route ${p.request} refused: ${e.message}`); }
   }
   lastPlan = plan;
-  lastBusy = [...busyStreams(views, { supervisors: config.routing.supervisors, drain: held, toldRequests })];
+  lastBusy = [...busyStreams(views, { supervisors: config.routing.supervisors, drain: reserved, toldRequests })];
   // Only this tick's plan: a retune planned while the stream was briefly free must not outlive it (W-987).
   retune.clear();
   for (const p of plan.filter(p => p.action === 'retune')) if (!retune.has(p.to)) { retune.set(p.to, p); once(`retune ${p.to} for ${p.id}: ${p.reason}`); }
@@ -232,13 +241,13 @@ function autoDispatchTick() {
   else try { const { id } = store.append({ kind: 'create', payload: scout.create }, by('factory (scout)')); log(`scout ${id} for ${scout.to}`); } catch (e) { log(`scout refused: ${e.message}`); }
 }
 
-function idleReviewCanStart({ to, work, assignment }) {
-  if (!config.routing.supervisors[to]?.worker || !isCodex(config.routing.supervisors, to)) return true;
+function idleReviewCanStart({ to, work, assignment, alreadyNotified }) {
+  if (!config.routing.supervisors[to]?.worker || !isCodex(config.routing.supervisors, to)) return;
   if (retuning.has(to) || heldRequests.has(`${work}/${assignment}`)) return false;
   const want = codexReviewTuning(config, store.state.work[work]);
   const have = tuned[to] || { model: null, effort: null };
   if (want.model === have.model && want.effort === have.effort) return true;
-  if (!lastPlan.some(p => p.to === to && p.action)) retune.set(to, { id: work, want });
+  if (!lastPlan.some(p => p.to === to && p.action)) retune.set(to, { id: work, want, ...(alreadyNotified && { reviewReady: assignment }) });
   return false;
 }
 
@@ -850,7 +859,7 @@ async function restartTunedWorker(to, worker, want) {
     writeFileSync(TUNED, JSON.stringify(tuned, null, 2));
     const canRestart = () => !store.state.quotaPark && !startedOn(store.state.work, [to, worker.label]);
     const result = await host.restart(worker, want, canRestart).catch(e => ({ ok: false, detail: e.message }));
-    if (result.ok) { tuned[to] = want; writeFileSync(TUNED, JSON.stringify(tuned, null, 2)); }
+    if (result.ok) { tuned[to] = { ...want, observed: result.actual || null }; writeFileSync(TUNED, JSON.stringify(tuned, null, 2)); }
     return result;
   } finally { retuning.delete(to); }
 }
@@ -896,7 +905,11 @@ async function recycleTick() {
     if (DRY) { once(`dry run: would restart ${u.worker.label} with ${JSON.stringify(p.want)}`); continue; }
     const r = await restartTunedWorker(to, u.worker, p.want);
     log(`retune ${u.worker.label} for ${p.id}: ${r.ok ? 'done' : 'FAILED'}: ${r.detail}`);
-    if (r.ok) delete health[u.id];
+    if (r.ok) {
+      delete health[u.id];
+      if (p.reviewReady && r.actual) apply([{ kind: 'message', payload: { to, work: p.id, about: { reviewTuned: `${p.id}/${p.reviewReady}/${now()}` },
+        text: `[software factory] ${p.id} ${p.reviewReady} can start if it is still current. The replacement worker's live footer was verified at ${r.actual.model} ${r.actual.effort}. Check the parked review's handoff and checkout before briefing it.` } }], 'factory');
+    }
     else if (!Object.values(store.state.messages).some(m => m.about?.retuneFailed === `${to}/${p.id}`)) apply([{ kind: 'message', payload: { to: LEAD, work: p.id, about: { retuneFailed: `${to}/${p.id}` }, text: `[software factory] Restarting ${u.worker.label} with model ${p.want.model || 'default'}, effort ${p.want.effort || 'default'} for ${p.id} failed: ${r.detail}. ${p.id} waits; file a factory record if it repeats.` } }], 'factory');
   }
   for (const d of plan.due) {

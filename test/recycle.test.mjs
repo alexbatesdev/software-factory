@@ -445,6 +445,16 @@ test('a job parked waiting on a fresh session restarts the idle worker at once a
   assert.deepEqual(run(Date.parse('2026-12-04T23:46:50.000Z')), [], 'a session begun after the renewed wait satisfies it');
 });
 
+test('the factory Codex bridge leaves model selection to the sandbox settings and verifies the running footer', async () => {
+  const { codexBridgeArgs, codexFooter } = await import('../hosts/sbx.mjs');
+  assert.deepEqual(codexBridgeArgs(['--profile', 'factory', '-m', 'gpt-6.2-astra', '-c', 'model_reasoning_effort="high"',
+    '--config=model="gpt-6.2-astra"', '--model=gpt-6.2-astra', '-c', 'check_for_update_on_startup=false']),
+    ['--profile', 'factory', '-c', 'check_for_update_on_startup=false']);
+  assert.deepEqual(codexFooter('  > gpt-6.2-astra high was selected earlier\n  gpt-6.2-sol medium · /worktree'), { model: 'gpt-6.2-sol', effort: 'medium' });
+  assert.equal(codexFooter('gpt-6.2-sol medium'), null);
+  assert.equal(codexFooter('The worker should use gpt-6.2-sol medium'), null);
+});
+
 test("a retype that merged with an unsent quit (\"/quitquit\") is cleared and typed again, not left in the box (W-652, sbx: stream-2 12-07 22:38Z)", async () => {
   const { exitChoice } = await import('../hosts/sbx.mjs');
   assert.equal(exitChoice('• Started.\n\n› /quit/quit\n\n  GPT-6-Sol medium\n', '/quit'), 'retype');

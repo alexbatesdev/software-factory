@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { autoDispatchPlan, heldRoundRequests } from '../core/dispatch.mjs';
 import { inboxCommands } from '../core/inbox.mjs';
 import { derivedCtx, openStore } from '../core/store.mjs';
+import { notifiedReviewHeads, queuedForStream } from '../core/notifier.mjs';
 
 const S1 = 'sup: stream-1 (support+sec)', S2 = 'sup: stream-conf-stack';
 const cfg = { supervisors: { [S1]: { areas: 'PED', match: ['position end date', 'support'] }, [S2]: { areas: 'ATS', match: ['ats', 'ashby'] } }, exclude: ['W-67'], mutationBranch: 'mutation' };
@@ -715,6 +716,18 @@ test('a routine Codex review waits for its worker to retune before the inbox del
   assert.equal(derivedCtx(board, parked.id).parked[0].cleared, false);
   board.messages['M-1'].at = '2026-12-15T00:11:00Z';
   assert.equal(derivedCtx(board, parked.id).parked[0].cleared, true);
+});
+
+test('a notified review reserves the worker even before the supervisor records it started', () => {
+  const active = w('W-1', { owner: S2, phase: 'review', assignments: [{ id: 'R2', kind: 'review', status: 'queued' }] });
+  const next = w('W-2', { owner: S2, phase: 'rereview', head: 'h', requests: [{ id: 'R3', type: 'review', head: 'h' }] });
+  const options = { supervisors: { [S2]: { worker: 'sbx: stream-2', agent: 'codex' } }, reviewAgent: 'codex',
+    models: { worker: { codex: { model: 'gpt-6.2-sol', effort: 'medium' } } }, running: { [S2]: { model: 'gpt-6.2-astra', effort: 'xhigh' } } };
+  assert.equal(autoDispatchPlan([active, next], options)[0].action, 'retune');
+  const waiting = queuedForStream({ [active.id]: active, [next.id]: next }, S2);
+  const drain = new Map(notifiedReviewHeads(waiting, { 'W-1/R2/v1': true }).map(d => [d.to, d.work]));
+  assert.equal(drain.get(S2), 'W-1');
+  assert.equal(autoDispatchPlan([active, next], { ...options, drain })[0].action, null);
 });
 
 test('routing rules read a seat agent only through core/agents.mjs, never a hard-coded comparison (W-891)', async () => {

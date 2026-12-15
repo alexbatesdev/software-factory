@@ -148,6 +148,23 @@ test('an already delivered review remains visible to the stall check until it st
   assert.equal(inboxCommands(s.state, to, session).cmds.some(c => c.payload.about.dispatchStall), false);
 });
 
+test('an already notified review awaiting a retune keeps the next queued review from taking its worker', () => {
+  const assignment = id => [{ id, kind: 'review', status: 'queued', version: 1 }];
+  const s = store({ work: { 'W-1': work({ priority: 1, phase: 'review', assignments: assignment('R1') }),
+    'W-2': work({ id: 'W-2', phase: 'review', assignments: assignment('R2') }) } });
+  s.append({ kind: 'message', payload: { to: S1, work: 'W-1', about: { idleQueue: 'W-1/R1/v1' }, text: 'Start the queued review.' } }, ctx('factory'));
+  const unit = { id: 'u1', supervisor: { label: S1, status: 'idle' }, worker: { label: 'sbx: stream-1', status: 'idle' } };
+  const attempts = [];
+  const plan = inboxCommands(s.state, { ...cfg, reviewCanStart: d => { attempts.push(d.assignment); return false; } },
+    { units: [unit], now: 310000, watches: { idleQueues: { u1: 1 } } });
+  assert.deepEqual(attempts, ['R1']);
+  assert.equal(plan.cmds.some(c => c.payload.about.idleQueue), false);
+  const afterTuning = inboxCommands(s.state, { ...cfg, reviewCanStart: d => { attempts.push(d.assignment); return true; } },
+    { units: [unit], now: 315000, watches: { idleQueues: { u1: 1 } } });
+  assert.deepEqual(attempts, ['R1', 'R1']);
+  assert.equal(afterTuning.cmds.some(c => c.payload.about.idleQueue), false, 'the verified review stays first until it starts');
+});
+
 test('a record that lands in intake after intakeSince messages the triage seat once', () => {
   const s = store({ work: { 'W-1': work({ phase: 'intake', requests: [], createdAt: '2026-11-05T09:00:00.000Z' }), 'W-2': work({ id: 'W-2', phase: 'intake', requests: [], createdAt: '2026-11-01T09:00:00.000Z' }) } });
   const c = { ...cfg, triage: { seat: 'board lead', since: '2026-11-05T00:00:00.000Z' } };

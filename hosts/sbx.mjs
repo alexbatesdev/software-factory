@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { homedir } from 'node:os';
 import { join, relative, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readFileSync, readdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { sandboxToken } from '../core/sandbox-seat.mjs';
 import { STANDARDS, MIRROR, IN_SANDBOX, CODEX_REVIEW, standardsClaudeMd } from './standards.mjs';
 import { QUIT } from '../fleet/factory.mjs';
@@ -125,13 +125,38 @@ export async function preflight(worker) {
 
 const plugin = f => import(join(PLUGIN, 'src', f));
 
+export function codexBridgeArgs(args) {
+  const kept = [];
+  const tuning = /^\s*(model|model_reasoning_effort)\s*=/;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (['-m', '--model'].includes(arg) || (['-c', '--config'].includes(arg) && tuning.test(args[i + 1] || ''))) { i++; continue; }
+    const inline = /^(?:-c|--config)=(.*)$/.exec(arg);
+    if (/^(?:-m|--model)=/.test(arg) || (inline && tuning.test(inline[1]))) continue;
+    kept.push(arg);
+  }
+  return kept;
+}
+
 /** The plugin's own start line for this pane: its HERDR_AGENT env is what lets herdr see the agent's status. */
 export async function bridgeLine(worker, stateDir = STATE) {
   const [{ bridgeCommand }, { loadConfig }, { getPaneEntry }, { agentForEntry }] = await Promise.all(['action-main.mjs', 'config.mjs', 'state.mjs', 'lifecycle.mjs'].map(plugin));
   const config = loadConfig(CONFIG), entry = getPaneEntry(stateDir, worker.ref);
   if (!entry) throw new Error(`the sbx plugin has no mapping for pane ${worker.ref}`);
   const agent = agentForEntry(config, entry);
-  return bridgeCommand({ pluginEnv: { pluginRoot: PLUGIN, stateDir, configDir: CONFIG, herdrBin: '/opt/homebrew/bin/herdr' }, mode: 'start', paneId: worker.ref, detectionKind: agent.herdrDetectionKind, sbxBin: 'sbx' });
+  let configDir = CONFIG;
+  if (agent.sbxAgent === 'codex') {
+    const original = agent.launchArgv.slice(agent.command.length);
+    const args = codexBridgeArgs(original);
+    if (args.length !== original.length) {
+      configDir = join(fileURLToPath(new URL('../data/sbx-bridge/', import.meta.url)), Buffer.from(entry.agentKind).toString('base64url'));
+      mkdirSync(configDir, { recursive: true, mode: 0o700 });
+      const dest = join(configDir, 'config.json'), tmp = `${dest}.${process.pid}.tmp`;
+      writeFileSync(tmp, JSON.stringify({ ...config, agentArgs: { ...config.agentArgs, [entry.agentKind]: args } }), { mode: 0o600 });
+      renameSync(tmp, dest);
+    }
+  }
+  return bridgeCommand({ pluginEnv: { pluginRoot: PLUGIN, stateDir, configDir, herdrBin: '/opt/homebrew/bin/herdr' }, mode: 'start', paneId: worker.ref, detectionKind: agent.herdrDetectionKind, sbxBin: 'sbx' });
 }
 
 /** The sandbox the plugin maps to this pane, or null. */
@@ -398,6 +423,12 @@ async function tune(worker, want) {
   if (next !== cur) await sbxPut(worker.sandbox)(path, next);
 }
 
+export function codexFooter(screen) {
+  const matches = [...String(screen).matchAll(/^[ \t]*(gpt-[\w.-]+)[ \t]+(xhigh|high|medium|low|minimal|none)[ \t]+·[ \t]+[~/]/gim)];
+  const match = matches.at(-1);
+  return match ? { model: match[1].toLowerCase(), effort: match[2].toLowerCase() } : null;
+}
+
 /** A fresh agent session in the same sandbox: its disk, repo and installed board MCP stay; its context doesn't. `want` sets its model and effort. */
 export async function restart(worker, want = null, canRestart = () => true) {
   const line = await bridgeLine(worker);
@@ -412,7 +443,21 @@ export async function restart(worker, want = null, canRestart = () => true) {
     if (await atShell(worker)) continue;
     // Running isn't started: an agent can die at bootstrap seconds in (stream-2's Codex, 11-11), so it must still be up 20 s later.
     await pause(20000);
-    if (!(await atShell(worker))) return { ok: true, detail: `fresh session in ${worker.sandbox}${want ? ` (model ${want.model || 'default'}, effort ${want.effort || 'default'})` : ''}` };
+    if (!(await atShell(worker))) {
+      if (worker.agent === 'codex' && want && (want.model || want.effort)) {
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const screen = await herdr('pane', 'read', worker.ref, '--source', 'visible').then(r => r.stdout, () => '');
+          const actual = codexFooter(screen);
+          if (actual) {
+            if ((!want.model || actual.model === want.model) && (!want.effort || actual.effort === want.effort)) return { ok: true, actual, detail: `fresh session in ${worker.sandbox} (observed ${actual.model} ${actual.effort})` };
+            return { ok: false, detail: `worker shows ${actual.model} ${actual.effort}; expected ${want.model || 'default'} ${want.effort || 'default'}` };
+          }
+          await pause(3000);
+        }
+        return { ok: false, detail: 'the fresh Codex worker has no visible model and effort yet' };
+      }
+      return { ok: true, detail: `fresh session in ${worker.sandbox}${want ? ` (model ${want.model || 'default'}, effort ${want.effort || 'default'})` : ''}` };
+    }
     const screen = (await herdr('pane', 'read', worker.ref, '--source', 'recent-unwrapped', '--lines', '6').catch(() => ({ stdout: '' }))).stdout;
     return { ok: false, detail: `the agent started, then exited: ${screen.split('\n').filter(l => /error|exited/i.test(l)).slice(-2).join(' ').slice(0, 300) || 'no error shown'}` };
   }

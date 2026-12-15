@@ -6,7 +6,7 @@ import { BUILDING, LIVE_ASSIGNMENT, TERMINAL, isFactoryWork, enteredAt } from '.
 import { supportOf } from './store.mjs';
 import { wrongMode } from '../fleet/status.mjs';
 import { HOTFIX_RULE } from './support.mjs';
-import { eligibleRequests, planWorkerStops, planBlockedWorkers, planIdleQueues, planIdleOwners, routeOf, streamHold, workerJob, PREFIX } from './notifier.mjs';
+import { eligibleRequests, planWorkerStops, planBlockedWorkers, planIdleQueues, planIdleOwners, notifiedReviewHeads, routeOf, streamHold, workerJob, PREFIX } from './notifier.mjs';
 import { dispatchPastQuestions, ignoresDispatch, toldRequests } from './dispatch.mjs';
 import { dispatchHealth, leadSlot } from './dispatch-health.mjs';
 const LOCAL_HEAD_NOTES_FROM = '2026-11-11T19:00:00.000Z';
@@ -144,7 +144,9 @@ export function inboxCommands(state, cfg, fleet = null) {
       cmds.push(msg(to, null, { drainLifted: last.id }, `The drain on ${u.worker.label} (${last.id}) is over without a recycle: its disk ${pct == null ? 'has no fresh reading yet' : `reads ${Math.round(pct * 100)}% now`}, under the recycle threshold. Take queued work again.`));
     }
     const idle = planIdleQueues({ units: fleet.units.filter(u => !drain.has(u.supervisor?.label) && !fleet.retuning?.has(u.supervisor?.label)), works: state.work, watch: watches.idleQueues, sent, now: fleet.now, supervisors: cfg.supervisors });
-    for (const d of idle.due.filter(d => d.kind !== 'review' || (cfg.reviewCanStart?.(d) ?? true))) cmds.push(msg(d.to, d.work, { idleQueue: d.key }, d.acked
+    const reviewHeadStreams = new Set(notifiedReviewHeads(idle.waiting, sent)
+      .filter(d => cfg.reviewCanStart?.({ ...d, alreadyNotified: true }) != null).map(d => d.to));
+    for (const d of idle.due.filter(d => !reviewHeadStreams.has(d.to) && (d.kind !== 'review' || (cfg.reviewCanStart?.(d) ?? true)))) cmds.push(msg(d.to, d.work, { idleQueue: d.key }, d.acked
       ? `You acked ${d.work}'s ${d.kind} (${d.assignment}) as received, but no assignment is recorded and your stream is free: brief your worker and record \`assign … --status started\` now.`
       : d.unacked ? `Your stream is free and ${d.work}'s dispatch (${d.assignment}) was never acked: read it, ack it and start it now.`
       : `Your stream is free and ${d.work} ${d.assignment} (${d.kind}) is queued on it: start it.`));
