@@ -816,6 +816,7 @@ export function applyEvent(work, e, ctx) {
       else {
         if (e.stage === 'working' && a.status !== 'started') fail(`${a.id} is ${a.status}; report --stage started before working.`);
         a.history.push({ status: a.status, at: ctx.now, by: ctx.by }); a.status = e.stage === 'blocked' ? 'blocked' : a.status; a.version++;
+        if (e.stage === 'working') markDiscoveryActive(w, a, ctx.now);
         if (e.stage === 'blocked') { a.waitingOn = e.waitingOn?.trim() || null; a.waitingActor = e.actor || null; }
       }
       if (e.text) note(w, ctx, `${a.id} ${e.stage}: ${e.text}`);
@@ -826,6 +827,7 @@ export function applyEvent(work, e, ctx) {
       const a = currentAssignment(w, e.assignmentId, e.expectedVersion);
       if (!e.evidence) fail('Cancelling an assignment needs evidence.');
       a.history.push({ status: a.status, at: ctx.now, by: ctx.by }); a.status = 'cancelled'; a.version++;
+      if (a.discoveryActivated && w.phase === 'implementation' && !prLinked(w)) w.phase = 'queued';
       note(w, ctx, `Assignment ${a.id} cancelled. Evidence: ${e.evidence}.`);
       break;
     }
@@ -1414,8 +1416,18 @@ function startAssignment(w, a, ctx, bump = true) {
   a.status = 'started'; if (bump) a.version++;
   if (a.kind === 'fixes') w.phase = 'fixes';
   if (a.kind === 'implementation') { w.phase = 'implementation'; w.implementer = a.owner || w.owner; }
+  markDiscoveryActive(w, a, ctx.now);
   if (a.owner && takesOwner(a)) w.owner = a.owner;
   note(w, ctx, `Assignment ${a.id} started${a.owner ? ` by ${a.owner}` : ''}.`);
+}
+
+const ACTIVE_DISCOVERY_FROM = '2026-12-15T19:20:00.000Z';
+// Discovery occupies the active work phase without assigning an implementer or moving a linked PR.
+function markDiscoveryActive(w, a, now) {
+  if (now >= ACTIVE_DISCOVERY_FROM && a.kind === 'discovery' && w.phase === 'queued' && !prLinked(w)) {
+    w.phase = 'implementation';
+    a.discoveryActivated = true;
+  }
 }
 
 /** Before work is queued, its phase follows triage: open questions mean clarification, a clean verdict means ready. */

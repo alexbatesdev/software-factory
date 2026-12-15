@@ -3,7 +3,7 @@ import * as W from '../core/work.mjs';
 import { routeOf, streamHold } from '../core/notifier.mjs';
 import { sourceIndex } from '../core/correlate.mjs';
 import { isPrUnit, groupIndex } from '../core/units.mjs';
-import { statusOf, awaitingReview, PHASE_LABEL } from './status.mjs';
+import { statusOf, awaitingReview, phaseLabel } from './status.mjs';
 import { supportOf, prGateView } from '../core/store.mjs';
 import { signedOff } from '../core/support.mjs';
 
@@ -199,7 +199,7 @@ export function boardView(state, { supervisors = [], units = [], prs = new Map()
     if (w.phase === 'ready_for_human' && supportOf(state, w.id) && !signedOff(state, w.id, 'ready', { head: w.head })) st.waiting = { who: 'factory', text: `Waiting on its ready checkpoint (W-677): its supervisor files it, then Alex signs it off` };
     const heldOn = (w.externalDeps || []).map(d => d.question).find(id => state.questions[id]?.status === 'open') || null;
     if (heldOn) st.waiting = { who: 'you', text: `Waiting on you: ${heldOn} (${state.questions[heldOn].title})` };
-    const c = { id: w.id, title: w.title, kind: w.kind, factory: W.isFactoryWork(w), running: started && !W.TERMINAL.includes(w.phase) ? { id: started.id, kind: started.kind, owner: started.owner } : null, queue: q || null, priority: w.priority === 1, phase: w.phase, phaseLabel: w.waitingOn && W.PRE_QUEUE.includes(w.phase) ? 'Waiting' : gated ? 'Gated' : w.phase === 'awaiting_confirmation' && w.production?.on === false ? 'Merged, not on production' : PHASE_LABEL[w.phase], stream: w.stream || null, pr: w.links?.pr || null,
+    const c = { id: w.id, title: w.title, kind: w.kind, factory: W.isFactoryWork(w), running: started && !W.TERMINAL.includes(w.phase) ? { id: started.id, kind: started.kind, owner: started.owner } : null, queue: q || null, priority: w.priority === 1, phase: w.phase, phaseLabel: w.waitingOn && W.PRE_QUEUE.includes(w.phase) ? 'Waiting' : gated ? 'Gated' : w.phase === 'awaiting_confirmation' && w.production?.on === false ? 'Merged, not on production' : phaseLabel(w, started), stream: w.stream || null, pr: w.links?.pr || null,
       label: st.label, heldOn, approval: approvalNote(w, state, prApproval), waiting: st.waiting && { who: st.waiting.who, text: st.waiting.text }, mergeReady: !!st.waiting?.ready && st.category !== 'in-unit', category: st.category, needs: st.needs, unverified: unverifiedOf(w), updatedAt: w.updatedAt, project: w.project?.name || (W.isFactoryWork(w) ? 'Software factory' : null), support: supportOf(state, w.id), tuning: [w.model, w.effort && `effort ${w.effort}`].filter(Boolean).join(' · ') || null };
     return { ...c, section: sectionOf(c) };
   });

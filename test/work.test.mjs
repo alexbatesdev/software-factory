@@ -435,6 +435,23 @@ test('a direct started assign checks its own new dependencies; an unknown depend
   assert.equal(applyEvent(build(), ev, ctx({ depPhase: () => 'ready_for_human' })).work.phase, 'fixes');
 });
 
+test('W-1252: discovery starts from the queue and preserves its historical and PR baselines', () => {
+  const current = { now: '2026-12-15T20:00:00.000Z' };
+  const assign = { type: 'assign', assignmentId: 'R1', kind: 'discovery', status: 'started', owner: 'sbx: stream-2', evidence: 'Read-only brief' };
+  const started = run(build(), { ...assign, ctx: current });
+  assert.deepEqual([started.phase, started.implementer, started.assignments[0].startedFrom.phase], ['implementation', null, 'queued']);
+
+  const historical = run(build(), assign);
+  assert.equal(historical.phase, 'queued');
+  const working = run(historical, { type: 'progress', assignmentId: 'R1', expectedVersion: 1, stage: 'working', ctx: current });
+  assert.equal(working.phase, 'implementation');
+  const cancelled = run(working, { type: 'cancel_assignment', assignmentId: 'R1', expectedVersion: 2, evidence: 'Scout cancelled', ctx: current });
+  assert.equal(cancelled.phase, 'queued');
+
+  const linked = build({ links: { pr: 'https://github.com/example/repo/pull/1' } });
+  assert.equal(run(linked, { ...assign, ctx: current }).phase, 'queued');
+});
+
 test('working needs a started assignment; queued or blocked work restarts through started', () => {
   const q = run(build(), { type: 'assign', assignmentId: 'R4', kind: 'fixes', owner: 'sup: x', status: 'queued', evidence: 'x' });
   assert.throws(() => applyEvent(q, { type: 'progress', assignmentId: 'R4', expectedVersion: 1, stage: 'working' }, ctx()), /queued/);

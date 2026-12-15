@@ -322,11 +322,12 @@ test('the board developer settles a finding by hand with a note (resolved or acc
 });
 
 test('a scout is created ready, its dispatch reaches its stream, it proposes build work linked back, and closes with no change', async () => {
+  const { boardView } = await import('../views/board.mjs');
   const { scoutPlan } = await import('../core/scout.mjs');
   const { commandsFor } = await import('../core/actions.mjs');
   const { eligibleRequests } = await import('../core/notifier.mjs');
   const S = 'sup: stream-1', s = openStore(':memory:', { supervisors: [S] });
-  const act = (action, args) => s.appendAll(commandsFor(action, args), ctx({ by: S }));
+  const act = (action, args) => s.appendAll(commandsFor(action, args), ctx({ by: S, now: '2026-12-15T20:00:00.000Z' }));
   const cfg = { supervisors: { [S]: {} }, scout: { projects: ['app'], maxProposals: 3, maxUntriaged: 5 } };
   const first = scoutPlan([], [], cfg, ctx().now).create;
   const { id } = s.append({ kind: 'create', payload: first }, ctx());
@@ -335,11 +336,18 @@ test('a scout is created ready, its dispatch reaches its stream, it proposes bui
   s.append(ev(id, { type: 'request', request: 'dispatch' }), ctx());
   assert.deepEqual(eligibleRequests(s.state.work, null, [S]).map(e => [e.key, e.to]), [[`${id}/R1`, S]]);
   act('ack', { ref: `${id}/R1`, outcome: 'received', by: S });
-  act('assign', { work: id, assignmentId: 'A1', kind: 'discovery', status: 'started', owner: 'sbx: stream-1', evidence: 'scout brief' });
+  act('assign', { work: id, assignmentId: 'A1', kind: 'discovery', status: 'queued', owner: 'sbx: stream-1', evidence: 'scout brief' });
+  assert.equal(s.state.work[id].phase, 'queued');
+  act('progress', { work: id, assignmentId: 'A1', expectedVersion: 1, stage: 'started' });
+  assert.equal(s.state.work[id].phase, 'implementation');
+  assert.equal(s.state.work[id].implementer, null);
+  act('progress', { work: id, assignmentId: 'A1', expectedVersion: 2, stage: 'working', text: 'Checking the result set' });
+  const card = boardView(s.state, { supervisors: [S] }).find(c => c.id === id);
+  assert.deepEqual([card.phaseLabel, card.category, card.running?.id], ['Discovery in progress', 'progress', 'A1']);
   act('progress', { work: id, discovery: 'NoMethodError in people_controller.rb:88', text: 'Sentry link, reproduced' });
   const proposed = Object.values(s.state.work).find(x => x.proposedFrom === id);
   assert.deepEqual([proposed.kind, proposed.phase], ['build', 'proposed']);
-  act('done', { work: id, assignmentId: 'A1', expectedVersion: 1, noChange: { verifiedOn: 'abc1234', evidence: 'Coverage: complete\n1 filed, 2 skipped' } });
+  act('done', { work: id, assignmentId: 'A1', expectedVersion: 3, noChange: { verifiedOn: 'abc1234', evidence: 'Coverage: complete\n1 filed, 2 skipped' } });
   assert.equal(s.state.work[id].phase, 'done');
   const replay = s.replay();
   assert.deepEqual(replay.work[id].source.scan, first.source.scan);

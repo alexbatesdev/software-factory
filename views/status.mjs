@@ -5,6 +5,7 @@ import { categoryOf } from './category.mjs';
 import { waitingOn, lostAnswer, reachesAlex } from '../core/derive.mjs';
 
 export const PHASE_LABEL = { proposed: 'Proposed', intake: 'Intake', clarification: 'Needs clarification', ready: 'Ready to start', queued: 'Queued', implementation: 'Being built', review: 'In review', fixes: 'Fixing review findings', rereview: 'Re-review', ready_for_human: 'Internal review passed', awaiting_human_approval: 'Waiting for review / approval', awaiting_alex_review: 'Alex to submit his review', awaiting_confirmation: "Merged, waiting on the customer's confirmation", done: 'Done', cancelled: 'Cancelled' };
+export const phaseLabel = (w, assignment) => assignment?.kind === 'discovery' && assignment.status === 'started' && !W.TERMINAL.includes(w.phase) ? 'Discovery in progress' : PHASE_LABEL[w.phase];
 // Until someone acknowledges the review or fixes request, the phase says "requested", not "in review".
 const REQUESTED = { review: ['review', 'Review requested'], rereview: ['review', 'Re-review requested'], fixes: ['fixes', 'Fixes requested'] };
 
@@ -34,7 +35,7 @@ function labelOf(w, view, open = []) {
   if (view === 'next' && w.currentAssignment?.status === 'queued') return `Queued for ${w.currentAssignment.kind} · ${w.currentAssignment.id}`;
   const [type, label] = REQUESTED[w.phase] || [];
   const active = (w.liveAssignments || []).find(a => ['started', 'blocked'].includes(a.status));
-  if (active) return active.status === 'blocked' ? `Blocked · ${active.id}` : active.kind === 'review' ? `Independent review running · ${active.id}` : PHASE_LABEL[w.phase] || w.phase;
+  if (active) return active.status === 'blocked' ? `Blocked · ${active.id}` : active.kind === 'review' ? `Independent review running · ${active.id}` : phaseLabel(w, active) || w.phase;
   // A clean review the ready gate holds back only for open questions (W-225): say which, not "In review".
   if (open.length && W.REVIEWING.includes(w.phase) && W.gate(w, { openQuestions: 0, openDeps: w.openDeps }).ok) return `Waiting on ${open[0].id}`;
   const r = w.phaseRequest;
