@@ -53,6 +53,17 @@ test('the waiting-on line names what blocks the card and who acts', () => {
   assert.equal(waitingOn(w({ phase: 'done' }), { questions: [q] }), null);
 });
 
+test('the waiting line shows the current parked assignment rather than generic phase text', () => {
+  const build = { id: 'R1', owner: 'sbx: stream-1', kind: 'implementation', status: 'blocked', waitingOn: '#9262' };
+  const fix = { id: 'R3', kind: 'fixes', status: 'blocked', waitingOn: 'Factory worker recycle (M-12356)' };
+  const record = w({ phase: 'fixes', assignments: [build, fix] });
+  assert.equal(waitingOn(w({ phase: 'implementation', assignments: [build] })).text, 'R1 is waiting on #9262');
+  assert.equal(waitingOn(record).text, 'R3 is waiting on Factory worker recycle (M-12356)');
+  assert.equal(waitingOn(record, { questions: [q] }).question.id, 'TB-37');
+  assert.match(waitingOn({ ...record, assignments: [fix, { id: 'R4', kind: 'fixes', status: 'started' }] }).text, /fix the review findings/);
+  assert.match(waitingOn({ ...record, assignments: [fix, { id: 'R4', kind: 'fixes', status: 'queued' }] }).text, /fix the review findings/);
+});
+
 import { parentContext } from '../core/derive.mjs';
 test('triage sees the parent task before asking, so it does not ask what the epic already says', () => {
   const parents = new Map([['tw-41073645', { id: 'tw-41073645', ref: '41073645', title: 'Ashby integration', description: 'Integrate the app with Ashby: import and send reqs.' }]]);

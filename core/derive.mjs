@@ -1,4 +1,4 @@
-import { TERMINAL, LIVE_ASSIGNMENT, isFactoryWork } from './work.mjs';
+import { TERMINAL, LIVE_ASSIGNMENT, isFactoryWork, parked } from './work.mjs';
 // What a card shows that the board works out for Alex: verbatim ACs, derived dependencies, and the one-line
 // "waiting on" summary. Pure; display only. None of it feeds the gate (criteria, deps) or auto-dispatch.
 
@@ -47,6 +47,16 @@ export function derivedDeps({ key, tasks, prs, bySource, texts = [] }) {
 
 const prNum = w => (String(w.links?.pr || '').match(/\/pull\/(\d+)/) || [])[1];
 const live = (w, kind) => (w.assignments || []).find(a => LIVE_ASSIGNMENT.includes(a.status) && (!kind || (kind === 'review') === (a.kind === 'review')));
+const assignmentKinds = { implementation: ['implementation', 'discovery'], fixes: ['fixes'], review: ['review'], rereview: ['review'] };
+
+function assignmentWait(w) {
+  const kinds = assignmentKinds[w.phase];
+  if (!kinds && w.phase !== 'queued') return null;
+  const rounds = (w.assignments || []).filter(a => LIVE_ASSIGNMENT.includes(a.status) && (!kinds || kinds.includes(a.kind)));
+  if (rounds.some(a => a.status === 'started')) return null;
+  const current = rounds.at(-1);
+  return current && parked(current) ? { who: current.waitingActor === 'alex' ? 'you' : null, text: `${current.id} is waiting on ${current.waitingOn}` } : null;
+}
 
 /**
  * One plain line: what the card waits on and who acts. `questions` are this record's question objects.
@@ -81,6 +91,8 @@ export function waitingOn(w, { questions = [] } = {}) {
     const t = new Date(w.workerStop.notifiedAt), hh = String(t.getHours()).padStart(2, '0'), mm = String(t.getMinutes()).padStart(2, '0');
     return { who: w.workerStop.to, text: `Worker finished; ${w.workerStop.to} notified ${hh}:${mm} to record the result` };
   }
+  const assignment = assignmentWait(w);
+  if (assignment) return assignment;
   const n = prNum(w), pr = n ? `#${n}` : 'the PR', to = w.route;
   const owner = to || 'an owner';
   const unacked = type => (w.requests || []).some(r => r.type === type && !r.ack);
