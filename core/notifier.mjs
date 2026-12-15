@@ -184,11 +184,12 @@ export function streamHold(u, works) {
   return busy ? `${busy.label} is ${busy.status}` : null;
 }
 
-// W-651, W-791: a round acked `received` that no assignment recorded since: nobody briefed it. Review and fixes rounds count
-// only while still current (phase and head), so a superseded one never revives.
+export const roundMatchesAssignment = (a, id, type) => a.id === id
+  && (!type || a.kind === type || (type === 'dispatch' && ['implementation', 'discovery'].includes(a.kind)));
+// W-651, W-791: review and fixes rounds count only while they still match the current phase and head.
 const ackedUnstarted = (r, q) => ['dispatch', 'review', 'fixes'].includes(q.type) && q.ack?.outcome === 'received'
   && (q.type === 'dispatch' || (REVIEWING.includes(r.phase) && q.type === 'review' && q.head === r.head) || (q.type === 'fixes' && r.phase === 'fixes' && q.head === r.head))
-  && !(r.assignments || []).some(a => (a.at || '') >= (q.at || ''));
+  && !(r.assignments || []).some(a => (a.at || '') >= (q.at || '') || (a.status === 'blocked' && roundMatchesAssignment(a, q.id, q.type)));
 
 /** W-791: the rounds on a stream nobody has started: queued assignments, requests acked but unbriefed, and current unacked requests. */
 export function openRounds(works, to) {

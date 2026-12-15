@@ -15,8 +15,9 @@ import { parked, TERMINAL, workIdOf, timesEntered } from './work.mjs';
 // A worker restarts fresh between jobs (~/Code/CLAUDE.md: recycle at every boundary) once its stream has been quiet this long.
 const QUIET_MS = 180000;
 /** W-824: jobs on the stream its supervisor parked waiting on a fresh worker session, as "W-n R-n" with when they parked. */
+export const freshSessionWait = a => parked(a) && /\bfresh\b.*\bsession\b/i.test(a.waitingOn);
 export const freshWaits = (works, stream) => Object.values(works).filter(r => r.stream === stream).flatMap(r => (r.assignments || [])
-  .filter(a => parked(a) && /\bfresh\b.*\bsession\b/i.test(a.waitingOn)).map(a => ({ job: `${r.id} ${a.id}`, at: Date.parse(a.history?.at(-1)?.at || a.at || 0) })));
+  .filter(freshSessionWait).map(a => ({ job: `${r.id} ${a.id}`, at: Date.parse(a.history?.at(-1)?.at || a.at || 0) })));
 /** A job is started or blocked on the stream and not parked (a parked job's handoff is written; the stream is free). */
 export const streamBusy = (works, stream) => Object.values(works).some(r => r.stream === stream && (r.assignments || []).some(a => ['started', 'blocked'].includes(a.status) && !parked(a)));
 export function planRecycles({ units, health = {}, works, threshold = 0.75, hardStop = 0.9, recycling = {}, supervisors = [], sessions = {}, now = Date.now(), restartStale = false, hold = {}, goneTwice = new Set(), toolless = new Set(), failover = false, quotaHeld = false }) {

@@ -165,6 +165,47 @@ test('an already notified review awaiting a retune keeps the next queued review 
   assert.equal(afterTuning.cmds.some(c => c.payload.about.idleQueue), false, 'the verified review stays first until it starts');
 });
 
+test('the stall timer skips blocked assignments, a review waiting for its model, and later jobs on that stream', () => {
+  const other = 'sup: stream-2';
+  const blocked = (id, stream, waitingOn, kind) => work({ id, stream, phase: 'fixes', assignments: [{ id: 'R1', kind, status: 'blocked', waitingOn }], requests: [] });
+  const queued = (id, stream, kind) => work({ id, stream, phase: 'queued', assignments: [{ id: 'R1', kind, status: 'queued' }], requests: [] });
+  const s = store({ work: { 'W-914': blocked('W-914', S1, '#9262', 'implementation'), 'W-1125': queued('W-1125', S1, 'review'),
+    'W-1007': blocked('W-1007', other, 'fresh worker session tuned to Codex Sol medium', 'review'),
+    ...Object.fromEntries(['W-760', 'W-1039', 'W-1064', 'W-1239'].map(id => [id, queued(id, other, 'review')])) } });
+  s.state.work['W-914'].assignments[0].at = '2026-11-04T10:00:00Z';
+  s.state.work['W-914'].requests = [{ id: 'R1', type: 'dispatch', at: '2026-11-04T11:00:00Z', ack: { outcome: 'received' } }];
+  const seat = (label, id) => ({ id, supervisor: { label, status: 'idle' }, worker: { label: `sbx: ${id}`, status: 'idle' } });
+  const dispatch = { plan: [{ id: 'W-1007', to: other, action: 'resume', assignmentId: 'R1', version: 3 }], holds: new Map(), heldWorks: new Set(),
+    cleared: new Set(['W-1007/R1']), reviewStreams: new Set([S1, other]), needsReviewTune: () => true };
+  let watches;
+  const run = now => {
+    const r = inboxCommands(s.state, { ...cfg, supervisors: [S1, other], checkIn: { seat: 'board lead', now } },
+      { units: [seat(S1, 'one'), seat(other, 'two')], now: Date.parse(now), watches, dispatch });
+    watches = r.watches;
+    return r.cmds;
+  };
+  const before = run('2026-11-05T03:00:00Z');
+  assert.equal(before.some(c => c.payload.about.idleQueue?.startsWith('W-914/')), false);
+  assert.equal(run('2026-11-05T05:00:00Z').some(c => c.payload.about.dispatchStall), false);
+  assert.deepEqual([watches.dispatchHealth.last.eligible, watches.dispatchHealth.last.held], [0, 2]);
+  dispatch.needsReviewTune = to => to === other;
+  run('2026-11-05T05:15:00Z');
+  const [alert] = run('2026-11-05T07:00:00Z').filter(c => c.payload.about.dispatchStall);
+  assert.match(alert.payload.text, /W-1125/);
+  assert.deepEqual(watches.dispatchHealth.last.stalled.map(s => s.work), ['W-1125']);
+  dispatch.needsReviewTune = () => false;
+  run('2026-11-05T07:15:00Z');
+  run('2026-11-05T09:00:00Z');
+  assert.deepEqual(watches.dispatchHealth.last.stalled.map(s => s.work), ['W-1125', 'W-1007'], 'a genuinely cleared resume can itself stall');
+  dispatch.plan = [];
+  delete s.state.work['W-1007'];
+  dispatch.reviewHeads = new Map([[other, { key: 'W-760/R1/v1' }]]);
+  dispatch.heldWorks.add('W-760');
+  run('2026-11-05T09:15:00Z');
+  assert.deepEqual(run('2026-11-05T11:00:00Z').filter(c => c.payload.about.dispatchStall), []);
+  assert.deepEqual(watches.dispatchHealth.last.stalled.map(s => s.work), ['W-1125'], 'a later round does not pass the reserved held review');
+});
+
 test('a record that lands in intake after intakeSince messages the triage seat once', () => {
   const s = store({ work: { 'W-1': work({ phase: 'intake', requests: [], createdAt: '2026-11-05T09:00:00.000Z' }), 'W-2': work({ id: 'W-2', phase: 'intake', requests: [], createdAt: '2026-11-01T09:00:00.000Z' }) } });
   const c = { ...cfg, triage: { seat: 'board lead', since: '2026-11-05T00:00:00.000Z' } };

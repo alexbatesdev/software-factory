@@ -178,14 +178,16 @@ function autoDispatchTick() {
   const reserveReviews = supervisors.filter(to => config.routing.supervisors[to]?.worker && !held.has(to) && isCodex(config.routing.supervisors, to)
     && takesReview(config, config.routing.supervisors, to) && !startedOn(s.work, [to, config.routing.supervisors[to].worker]));
   const sent = Object.fromEntries(Object.values(s.messages).filter(m => m.about?.idleQueue).map(m => [m.about.idleQueue, true]));
-  const reserved = new Map([...held, ...notifiedReviewHeads(reserveReviews.flatMap(to => queuedForStream(s.work, to)), sent).map(d => [d.to, d.work])]);
+  const reviewHeads = new Map(notifiedReviewHeads(reserveReviews.flatMap(to => queuedForStream(s.work, to)), sent).map(d => [d.to, d]));
+  const reserved = new Map([...held, ...[...reviewHeads].map(([to, d]) => [to, d.work])]);
   const plan = autoDispatchPlan(views, { supervisors: config.routing.supervisors, ...skipCfg, drain: reserved, prApproval: config.prApproval, reviewAgent: config.reviewAgent, models: config.models, ignoreRepos: config.ignoreRepos, running: tuned, toldRequests, now: now(), agentFallbackMs: config.autoDispatch?.agentFallbackMs, score: featureOn(store.state, config, 'priorityScore') ? { due: new Map(views.map(w => [w.id, taskDue.get(taskIdOf(w))]).filter(([, d]) => d)), nowMs: Date.parse(now()) } : null }, { terminals });
   heldRequests = heldRoundRequests(plan);
   const holds = views.filter(w => trackOf(w, skipCfg) !== 'stream' || w.waitingOn || w.intakeHold || w.openDeps?.length || w.externalDeps?.length || w.projectGate?.ready === false || needsPrApproval(w, config.prApproval));
   const heldWorks = new Set([...holds, ...plan.filter(p => !p.action)].map(w => w.id));
   const questionWorks = new Set(views.filter(w => w.openQuestions).map(w => w.id));
+  const cleared = new Set(views.flatMap(w => w.parked.filter(a => a.cleared).map(a => `${w.id}/${a.assignmentId}`)));
   const reviewStreams = new Set(supervisors.filter(to => takesReview(config, config.routing.supervisors, to)));
-  dispatchObservation = { plan, holds: held, heldWorks, questionWorks, reviewStreams, ignoreRepos: config.ignoreRepos };
+  dispatchObservation = { plan, holds: held, heldWorks, questionWorks, cleared, reviewHeads, reviewStreams, needsReviewTune, ignoreRepos: config.ignoreRepos };
   // One factory queue (W-505): a waiting round moves to the free stream; its owner follows when it was the old stream's.
   for (const p of plan.filter(p => p.action === 'route')) {
     const w = s.work[p.id], old = config.routing.supervisors[w.stream];
@@ -241,12 +243,18 @@ function autoDispatchTick() {
   else try { const { id } = store.append({ kind: 'create', payload: scout.create }, by('factory (scout)')); log(`scout ${id} for ${scout.to}`); } catch (e) { log(`scout refused: ${e.message}`); }
 }
 
-function idleReviewCanStart({ to, work, assignment, alreadyNotified }) {
+function needsReviewTune(to, work) {
   if (!config.routing.supervisors[to]?.worker || !isCodex(config.routing.supervisors, to)) return;
-  if (retuning.has(to) || heldRequests.has(`${work}/${assignment}`)) return false;
   const want = codexReviewTuning(config, store.state.work[work]);
   const have = tuned[to] || { model: null, effort: null };
-  if (want.model === have.model && want.effort === have.effort) return true;
+  return want.model !== have.model || want.effort !== have.effort ? want : null;
+}
+
+function idleReviewCanStart({ to, work, assignment, alreadyNotified }) {
+  const want = needsReviewTune(to, work);
+  if (want === undefined) return;
+  if (retuning.has(to) || heldRequests.has(`${work}/${assignment}`)) return false;
+  if (!want) return true;
   if (!lastPlan.some(p => p.to === to && p.action)) retune.set(to, { id: work, want, ...(alreadyNotified && { reviewReady: assignment }) });
   return false;
 }

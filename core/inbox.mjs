@@ -7,8 +7,8 @@ import { supportOf } from './store.mjs';
 import { wrongMode } from '../fleet/status.mjs';
 import { HOTFIX_RULE } from './support.mjs';
 import { eligibleRequests, planWorkerStops, planBlockedWorkers, planIdleQueues, planIdleOwners, notifiedReviewHeads, routeOf, streamHold, workerJob, PREFIX } from './notifier.mjs';
-import { dispatchPastQuestions, ignoresDispatch, toldRequests } from './dispatch.mjs';
-import { dispatchHealth, leadSlot } from './dispatch-health.mjs';
+import { toldRequests } from './dispatch.mjs';
+import { dispatchCandidates, dispatchHealth, leadSlot } from './dispatch-health.mjs';
 const LOCAL_HEAD_NOTES_FROM = '2026-11-11T19:00:00.000Z';
 
 /**
@@ -158,15 +158,11 @@ export function inboxCommands(state, cfg, fleet = null) {
     const monitored = fleet.units.filter(u => cfg.supervisors.includes(u.supervisor?.label));
     const ready = dispatch ? new Set(monitored.filter(u => !dispatch.holds.has(u.supervisor?.label) && !streamHold(u, state.work)
       && ![u.supervisor, u.worker].some(a => a?.loginNeeded || a?.jobs > 0)).map(u => u.supervisor.label)) : new Set();
-    const planned = (dispatch?.plan || []).filter(p => p.action && ready.has(p.to)).map(p => ({ key: `${p.to}/${p.request || p.id}/${p.action}`, work: p.id, to: p.to, reason: p.reason }));
     const delivered = eligibleRequests(state.work, cfg.cutoff, cfg.supervisors).filter(r => ['review', 'fixes'].includes(r.type) && told.has(`requests:${r.key}`) && !idle.waiting.some(d => d.work === r.work && d.to === r.to))
       .map(r => ({ ...r, kind: r.type, assignment: r.request }));
-    const canPassQuestion = d => d.kind === 'review' || dispatchPastQuestions(state.work[d.work]?.requests?.find(r => r.id === d.assignment));
-    const queued = [...idle.waiting, ...delivered].filter(d => ready.has(d.to) && !dispatch.heldWorks.has(d.work) && (d.kind !== 'review' || dispatch.reviewStreams.has(d.to))
-      && (!dispatch.questionWorks?.has(d.work) || canPassQuestion(d)) && !ignoresDispatch(dispatch, state.work[d.work], ['review', 'fixes'].includes(d.kind)) && !planned.some(p => p.work === d.work && p.to === d.to))
-      .map(d => ({ key: `${d.to}/${d.key}`, work: d.work, to: d.to, reason: `${d.assignment} is waiting to start` }));
+    const result = dispatch ? dispatchCandidates(state.work, dispatch, ready, [...idle.waiting, ...delivered]) : { candidates: [], held: 0 };
     const slot = leadSlot(cfg.checkIn?.now)?.slice(0, 13);
-    const health = dispatchHealth(watches.dispatchHealth, { now: cfg.checkIn?.now, candidates: [...planned, ...queued], held: monitored.length - ready.size,
+    const health = dispatchHealth(watches.dispatchHealth, { now: cfg.checkIn?.now, candidates: result.candidates, held: monitored.length - ready.size + result.held,
       available: !!dispatch, allowAlert: !told.has(`checkIn:${slot}`) });
     stallAlerts = health.alerts;
     watches = { workerStops: stops.watch, blockedWorkers: blocked.watch, idleQueues: idle.watch, idleOwners: owners.watch, dispatchHealth: health.watch };
