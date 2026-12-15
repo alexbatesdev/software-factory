@@ -6,8 +6,9 @@ import { BUILDING, LIVE_ASSIGNMENT, TERMINAL, isFactoryWork, enteredAt } from '.
 import { supportOf } from './store.mjs';
 import { wrongMode } from '../fleet/status.mjs';
 import { HOTFIX_RULE } from './support.mjs';
-import { eligibleRequests, planWorkerStops, planBlockedWorkers, planIdleQueues, planIdleOwners, routeOf, workerJob, PREFIX } from './notifier.mjs';
-import { toldRequests } from './dispatch.mjs';
+import { eligibleRequests, planWorkerStops, planBlockedWorkers, planIdleQueues, planIdleOwners, routeOf, streamHold, workerJob, PREFIX } from './notifier.mjs';
+import { dispatchPastQuestions, ignoresDispatch, toldRequests } from './dispatch.mjs';
+import { dispatchHealth, leadSlot } from './dispatch-health.mjs';
 const LOCAL_HEAD_NOTES_FROM = '2026-11-11T19:00:00.000Z';
 
 /**
@@ -97,7 +98,7 @@ export function inboxCommands(state, cfg, fleet = null) {
   // The deliverable inbox (Alex 11-18): local-head hears of each new item once, so it can bring it to Alex.
   for (const d of Object.values(state.deliverables || {})) if (!d.archived && !told.has(`deliverable:${d.id}`))
     cmds.push(msg('local-head', d.work, { deliverable: d.id }, `New deliverable ${d.id} "${d.title}" from ${d.from} on ${d.work}: read it with the deliverables tool (id: ${d.id}) and tell Alex what it says; it's on the dashboard's Deliverables panel.`));
-  let watches = fleet?.watches || {};
+  let watches = fleet?.watches || {}, stallAlerts = [];
   if (fleet) {
     // W-569: a seat whose login expired takes no notices and says nothing; local-head hears once a day, for Alex.
     const day = new Date(fleet.now || Date.now()).toISOString().slice(0, 10);
@@ -151,7 +152,22 @@ export function inboxCommands(state, cfg, fleet = null) {
     const unread = new Set(Object.values(state.messages).filter(m => !m.ackedAt).map(m => m.to));
     const owners = planIdleOwners({ seats: (fleet.others || []).filter(a => !unread.has(a.label) && !isTrustedReviewSeat(a.label)), works: state.work, watch: watches.idleOwners, now: fleet.now });
     for (const d of owners.due) cmds.push(msg(d.to, d.work, { idleOwner: `${d.to}/${fleet.now}` }, `You're idle and own ${d.count} open record(s). Next: ${d.work} ${quote(d.title)}. Work it, or park it with progress waitingOn (what blocks it) so it stops counting.`));
-    watches = { workerStops: stops.watch, blockedWorkers: blocked.watch, idleQueues: idle.watch, idleOwners: owners.watch };
+    const dispatch = fleet.dispatch;
+    const monitored = fleet.units.filter(u => cfg.supervisors.includes(u.supervisor?.label));
+    const ready = dispatch ? new Set(monitored.filter(u => !dispatch.holds.has(u.supervisor?.label) && !streamHold(u, state.work)
+      && ![u.supervisor, u.worker].some(a => a?.loginNeeded || a?.jobs > 0)).map(u => u.supervisor.label)) : new Set();
+    const planned = (dispatch?.plan || []).filter(p => p.action && ready.has(p.to)).map(p => ({ key: `${p.to}/${p.request || p.id}/${p.action}`, work: p.id, to: p.to, reason: p.reason }));
+    const delivered = eligibleRequests(state.work, cfg.cutoff, cfg.supervisors).filter(r => ['review', 'fixes'].includes(r.type) && told.has(`requests:${r.key}`) && !idle.waiting.some(d => d.work === r.work && d.to === r.to))
+      .map(r => ({ ...r, kind: r.type, assignment: r.request }));
+    const canPassQuestion = d => d.kind === 'review' || dispatchPastQuestions(state.work[d.work]?.requests?.find(r => r.id === d.assignment));
+    const queued = [...idle.waiting, ...delivered].filter(d => ready.has(d.to) && !dispatch.heldWorks.has(d.work) && (d.kind !== 'review' || dispatch.reviewStreams.has(d.to))
+      && (!dispatch.questionWorks?.has(d.work) || canPassQuestion(d)) && !ignoresDispatch(dispatch, state.work[d.work], ['review', 'fixes'].includes(d.kind)) && !planned.some(p => p.work === d.work && p.to === d.to))
+      .map(d => ({ key: `${d.to}/${d.key}`, work: d.work, to: d.to, reason: `${d.assignment} is waiting to start` }));
+    const slot = leadSlot(cfg.checkIn?.now)?.slice(0, 13);
+    const health = dispatchHealth(watches.dispatchHealth, { now: cfg.checkIn?.now, candidates: [...planned, ...queued], held: monitored.length - ready.size,
+      available: !!dispatch, allowAlert: !told.has(`checkIn:${slot}`) });
+    stallAlerts = health.alerts;
+    watches = { workerStops: stops.watch, blockedWorkers: blocked.watch, idleQueues: idle.watch, idleOwners: owners.watch, dispatchHealth: health.watch };
     const GHOST_GRACE_MS = 5 * 60000;
     // A started assignment whose owner has no pane will never report (W-178). A host worker's pane may carry only its agent name (M-9584). Stream workers have their own stop check.
     // ponytail: "sbx: " prefix stands in for "a stream's worker"; pass the worker labels if another worker naming appears.
@@ -233,13 +249,15 @@ export function inboxCommands(state, cfg, fleet = null) {
     if (['intake', 'proposed'].includes(w.phase) && !w.reconciled && w.createdAt >= cfg.triage.since && !told.has(`intake:${w.id}`) && !(cfg.exclude || []).includes(w.id))
       cmds.push(msg(cfg.triage.seat, w.id, { intake: w.id }, `${w.id} ${quote(w.title)} is in intake: triage it (ready, clarify with a question for Alex, or leave in intake with a note).${dupeNote(w, state.work)}`));
   // The factory lead's check-in: at most one per 2-hour slot starting on odd UTC hours (Alex, 12-09, W-984).
-  const nowMs = cfg.checkIn?.now && Date.parse(cfg.checkIn.now);
-  const hour = nowMs && new Date(nowMs - ((new Date(nowMs).getUTCHours() + 1) % 2) * 3600000).toISOString().slice(0, 13);
+  const hour = leadSlot(cfg.checkIn?.now)?.slice(0, 13);
   // Only when the board changed since the last one, plus a daily one at 09Z (11-09: 53 of 65 weekend check-ins found nothing).
   const last = Object.values(state.messages).filter(m => m.about?.checkIn).map(m => m.at).sort().at(-1);
   const changed = !last || hour?.endsWith('T09') || Object.values(state.work).some(w => (w.updatedAt || '') > last)
     || Object.values(state.questions).some(q => (q.at || '') > last || (q.answer?.at || '') > last);
-  if (hour && changed && !told.has(`checkIn:${hour}`)) cmds.push(msg(cfg.checkIn.seat, null, { checkIn: hour }, `Check-in ${hour}:00Z (every 2 hours): run your role file's check-in, file what you find as factory records, then ack this message.`));
+  const checkIn = hour && changed && !told.has(`checkIn:${hour}`) && !told.has(`dispatchStall:${hour}`);
+  const stall = stallAlerts.length && !told.has(`dispatchStall:${hour}`) ? `Eligible dispatch has stalled: ${stallAlerts.map(c => `${c.work} on ${c.to} (${c.reason})`).join('; ')}. Run your check-in and check the existing owner and worker before acting.` : '';
+  if (checkIn || stall) cmds.push(msg(cfg.checkIn.seat, null, { ...(checkIn && { checkIn: hour }), ...(stall && { dispatchStall: hour }) },
+    [checkIn && `Check-in ${hour}:00Z (every 2 hours): run your role file's check-in, file what you find as factory records, then ack this message.`, stall].filter(Boolean).join(' ')));
   return { cmds, watches };
 }
 

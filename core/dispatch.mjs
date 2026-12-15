@@ -113,6 +113,9 @@ export function streamLoad(works, labels) {
 /** The plan entries that record a dispatch (W-913): a retune only restarts the worker, and the next tick dispatches. */
 export const dispatches = plan => plan.filter(p => ['queue', 'request'].includes(p.action));
 export const heldRoundRequests = plan => new Set(plan.filter(p => p.request && (!p.action || p.action === 'retune')).map(p => p.request));
+export const ignoresDispatch = (cfg, w, round) => (round || !w.alexAsked)
+  && (cfg.ignoreRepos || []).some(repo => repo === w.repo || w.links?.pr?.includes(`/${repo}/pull/`));
+export const dispatchPastQuestions = job => job?.type === 'review' || (job?.type === 'fixes' && job.by === 'github');
 
 /**
  * @param works server work views (openQuestions, openDeps, intakeHold included)
@@ -151,15 +154,14 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
     if (track === 'trusted-review') { wait('a trusted review, not stream work'); return; }
     if (isFactoryWork(w)) { wait('a factory record: the factory developer builds it'); return; }
     // W-926 as Alex narrowed it (12-09 01:20Z): only the job Alex asked for in his own words; reviews and fix rounds there are agent judgment, so they wait for him (W-982).
-    if (((cfg.ignoreRepos || []).includes(w.repo) || (cfg.ignoreRepos || []).some(r => w.links?.pr?.includes(`/${r}/pull/`))) && (job || !w.alexAsked)) { wait(`${w.repo || 'its PR\'s repo'} is a repo the factory ignores except for a job Alex asked for in his own words (W-926)${job ? `: its ${job.type || 'request'} waits for Alex` : ''}`); return; }
+    if (ignoresDispatch(cfg, w, job)) { wait(`${w.repo || 'its PR\'s repo'} is a repo the factory ignores except for a job Alex asked for in his own words (W-926)${job ? `: its ${job.type || 'request'} waits for Alex` : ''}`); return; }
     if (w.intakeHold) { wait(`intake hold by ${w.intakeHold.by}`); return; }
     // A project's task starts only once the project is ready for it (projects phase B, Alex 11-16).
     if (!job && w.projectGate && !w.projectGate.ready) { wait(`project ${w.projectGate.slug} isn't ready for it: ${w.projectGate.reasons.join('; ')}`); return; }
     if (w.owner && terminals.includes(w.owner)) { wait(`owner ${w.owner} runs in Terminals`); return; }
     // GitHub's fixes round (CI red, changes requested) reaches its supervisor anyway; it parks on a question if it needs one (W-544, W-566).
-    const githubRound = job?.type === 'fixes' && job.by === 'github';
     // A review reads the PR as it stands; an open question holds only the findings it names (W-734).
-    const pastQuestions = githubRound || job?.type === 'review';
+    const pastQuestions = dispatchPastQuestions(job);
     // A waiting round's derived wait names its stream picking it up, which is this queue, not a blocker; a question doesn't hold GitHub's round.
     if (w.waitingOn && !(job && (labels.includes(w.waitingOn.who) || workers.has(w.waitingOn.who))) && !(pastQuestions && QUESTION_ID.test(w.waitingOn.who))) { wait(`waiting on ${w.waitingOn.who}: ${w.waitingOn.what}`); return; }
     // A host worker has a per-job label, so it counts as a worker when its stream's supervisor recorded it or handed it the job (W-602, W-911).

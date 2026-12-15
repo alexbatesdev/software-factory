@@ -21,10 +21,11 @@ import { wakePlan, waitsForInput } from '../core/wake.mjs';
 import { loadNotifierCache, saveNotifierCache } from '../core/notifier-cache.mjs';
 import { serverBehindNote, routeOf, openRounds } from '../core/notifier.mjs';
 import { autoDispatchPlan, busyStreams, workersDown, resumeTold, toldRequests as toldNow, dispatches, heldRoundRequests, startedOn } from '../core/dispatch.mjs';
+import { dispatchHealth } from '../core/dispatch-health.mjs';
 import { scoutPlan } from '../core/scout.mjs';
 import { routinePlan } from '../core/routines.mjs';
 import { mergeCloses, mergeCommands, holdReleases, closedPrWithdrawals, closedPrAsks, staleRestartParks, productionChecks, needsBackport, watched, questionHolds, watchedPrs, reviewsDue, contradictions } from '../core/units.mjs';
-import { TERMINAL, PRODUCTION, targetsProduction, trackOf, stranded, heldReviewed, waitsOnQuestion, observeHealth, skipNotes, REVIEW_CAP_FROM, settledRequests, circleCheck } from '../core/work.mjs';
+import { TERMINAL, PRODUCTION, targetsProduction, trackOf, stranded, heldReviewed, waitsOnQuestion, observeHealth, skipNotes, REVIEW_CAP_FROM, settledRequests, circleCheck, needsPrApproval } from '../core/work.mjs';
 import { readPrLines, readPrHealth, readPrs, readMain, readCompare, readGrowth, readOpenPrFiles, readTeamPrs, readOpenPrsInto } from '../sources/github.mjs';
 import { duplicateCommands, unbuiltProposals, repoOf } from '../core/duplicates.mjs';
 import { readTasks, readTopParents, readTaskFeedback, createTask, getTask, findTask, readTree, postTaskComment, taskComments, taskThread } from '../sources/teamwork.mjs';
@@ -69,7 +70,7 @@ import { rerequestPlan } from '../core/rerequest.mjs';
 import { escalationAsk, escalationPlan, openEscalationAsk, currentDev } from '../core/escalation.mjs';
 import { syncStandards, skillSyncNotice } from '../hosts/standards.mjs';
 import { agentOf, seatAgent } from '../fleet/factory.mjs';
-import { refreshAgents, failedOver, quotaDecision, failoverWay, isCodex, codexReviewTuning } from '../core/agents.mjs';
+import { refreshAgents, failedOver, quotaDecision, failoverWay, isCodex, codexReviewTuning, takesReview } from '../core/agents.mjs';
 
 // Dry run (FACTORY_DRY=1, FACTORY_DB=<a copy of data/factory.db>): reads are real, nothing is typed, marked or moved.
 const DRY = process.env.FACTORY_DRY === '1';
@@ -126,6 +127,9 @@ const TUNED = join(dirname(DB), 'worker-tuning.json');
 const tuned = (() => { try { return JSON.parse(readFileSync(TUNED, 'utf8')); } catch { return {}; } })();
 const retune = new Map();
 const retuning = new Map();
+let dispatchObservation, fleetReadAt = 0;
+const dispatchHealthView = () => config.boardLead?.checkIn === false ? null
+  : watches.dispatchHealth?.next ? watches.dispatchHealth : dispatchHealth(undefined, { now: now(), available: false }).watch;
 // Teamwork due dates by task id, from the last poll: the priority score's deadline (Phase 5, toggle priorityScore).
 let taskDue = new Map();
 // A refusal that repeats every tick is logged once.
@@ -153,6 +157,7 @@ function ingestInbox() {
 function autoDispatchTick() {
   if (!config.autoDispatch?.enabled) return;
   const s = store.state;
+  const skipCfg = skipped();
   const prs = { owner: config.githubOwner, prState: u => openPrs.get(u)?.state || null };
   // Projects phase B: a project's task carries whether its project is ready for it.
   const built = buildProjects({ ...projectsRead, works: s.work, prs: ownPrs, me: config.githubLogin, meName: config.teamworkName }).projects;
@@ -165,8 +170,13 @@ function autoDispatchTick() {
   // A stream whose worker isn't running takes no new work either (W-698); only a fresh fleet read says so.
   const hung = hungWorkers(failing, Date.now()).map(h => fleet?.units.find(u => u.id === h.unit)).filter(u => u?.supervisor).map(u => [u.supervisor.label, `${u.worker.label}'s sandbox isn't answering`]);
   const held = new Map([...(fleet ? workersDown(fleet.units, config.routing.supervisors) : []), ...hung, ...drain, ...retuning, ...streamsOff(store.state), ...restartHolds(store.state.restartRequest, Object.keys(config.routing.supervisors), Date.now()), ...store.state.quotaPark ? Object.keys(config.routing.supervisors).map(k => [k, 'Claude and Codex are both at their usage limits']) : []]);
-  const plan = autoDispatchPlan(views, { supervisors: config.routing.supervisors, ...skipped(), drain: held, prApproval: config.prApproval, reviewAgent: config.reviewAgent, models: config.models, ignoreRepos: config.ignoreRepos, running: tuned, toldRequests, now: now(), agentFallbackMs: config.autoDispatch?.agentFallbackMs, score: featureOn(store.state, config, 'priorityScore') ? { due: new Map(views.map(w => [w.id, taskDue.get(taskIdOf(w))]).filter(([, d]) => d)), nowMs: Date.parse(now()) } : null }, { terminals });
+  const plan = autoDispatchPlan(views, { supervisors: config.routing.supervisors, ...skipCfg, drain: held, prApproval: config.prApproval, reviewAgent: config.reviewAgent, models: config.models, ignoreRepos: config.ignoreRepos, running: tuned, toldRequests, now: now(), agentFallbackMs: config.autoDispatch?.agentFallbackMs, score: featureOn(store.state, config, 'priorityScore') ? { due: new Map(views.map(w => [w.id, taskDue.get(taskIdOf(w))]).filter(([, d]) => d)), nowMs: Date.parse(now()) } : null }, { terminals });
   heldRequests = heldRoundRequests(plan);
+  const holds = views.filter(w => trackOf(w, skipCfg) !== 'stream' || w.waitingOn || w.intakeHold || w.openDeps?.length || w.externalDeps?.length || w.projectGate?.ready === false || needsPrApproval(w, config.prApproval));
+  const heldWorks = new Set([...holds, ...plan.filter(p => !p.action)].map(w => w.id));
+  const questionWorks = new Set(views.filter(w => w.openQuestions).map(w => w.id));
+  const reviewStreams = new Set(supervisors.filter(to => takesReview(config, config.routing.supervisors, to)));
+  dispatchObservation = { plan, holds: held, heldWorks, questionWorks, reviewStreams, ignoreRepos: config.ignoreRepos };
   // One factory queue (W-505): a waiting round moves to the free stream; its owner follows when it was the old stream's.
   for (const p of plan.filter(p => p.action === 'route')) {
     const w = s.work[p.id], old = config.routing.supervisors[w.stream];
@@ -258,7 +268,8 @@ async function inboxTick() {
   const developer = Object.entries(config.roles || {}).find(([, r]) => r === DEVELOPER_ROLE)?.[0];
   const hostHowTo = Object.fromEntries(Object.entries(config.routing.supervisors).filter(([, s]) => s.howTo).map(([l, s]) => [l, s.howTo]));
   const plan = inboxCommands(store.state, { ...skipped(), supervisors, seats, workers, hostHowTo, developer, developerSince: '2026-11-05T22:40:00.000Z', now: now(), workerSilentSince: '2026-11-06T17:45:00.000Z', workerSilentMs: config.notify?.workerSilentMs, router: config.routing.questionsRouter, cutoff: since, answersSince: config.notify?.answersSince || since, checkIn, triage, quietMs: config.notify?.quietWorkerMs, heldRequests, reviewCanStart: idleReviewCanStart, projectNotes, drainLiftSince: '2026-11-18T00:10:00.000Z' },
-    fleet && { units: fleet.units, others: fleet.others, now: Date.now(), watches, quiet, drain, retuning, drainRead, health, stop: hardStops });
+    fleet && { units: fleet.units, others: fleet.others, now: Date.now(), watches, quiet, drain, retuning, drainRead, health, stop: hardStops,
+      dispatch: Date.now() - fleetReadAt <= 2 * config.poll.fleetMs ? dispatchObservation : null });
   watches = { ...plan.watches, blockedAlerts: watches.blockedAlerts }; // the blocked-alert episodes are fleetTick's (W-995)
   for (const c of plan.cmds) { store.append(c, by('factory')); log(`message -> ${c.payload.to}: ${JSON.stringify(c.payload.about)}`); }
   const sessions = Object.fromEntries([...(fleet?.others || []), ...(fleet?.units || []).flatMap(u => [u.supervisor, u.worker].filter(Boolean))].map(a => [a.label, a.session]));
@@ -686,6 +697,7 @@ async function teamworkTick() {
 async function fleetTick() {
   try {
     fleet = await readFleet(store.state.legacy.pairs);
+    fleetReadAt = Date.now();
     // A seat started by hand has no herdr agent name, and `herdr agent prompt <seat>` finds agents by name (W-495).
     for (const r of seatRenames(seatsOf(config), [...fleet.others, ...fleet.units.flatMap(u => [u.supervisor, u.worker].filter(Boolean))]))
       await herdrRaw('agent', 'rename', r.ref, r.name).then(() => log(`named ${r.label}'s agent ${r.name}`), e => once(`naming ${r.label}: ${e.message}`));
@@ -750,7 +762,7 @@ http.createServer(createApi({ store, config, artifactRoot: ARTIFACTS, mounts: [m
   const git = await mainGit(repo);
   return !git || git('cat-file', '-e', `origin/main:${path}`).then(() => true, () => false);
 }, awsHost: DRY ? null : (await import('../hosts/sbx.mjs')).obsAccess(config.aws?.profile), readPr: async url => (await readPrs([url]))[0] || null,
-  observed: () => ({ planning: () => ({ planning: projectsRead.planning || [], readAt: projectsRead.readAt }), specs: () => ({ ...specView(store.state, specRead()), readAt: projectsRead.readAt }), projects: () => ({ ...buildProjects({ ...projectsRead, works: store.state.work, prs: ownPrs, me: config.githubLogin, meName: config.teamworkName }), readAt: projectsRead.readAt, me: config.githubLogin }), units: fleet?.units || [], prs: openPrs, prChecks, prsReadAt, idleSince: watches.idleQueues || {}, graceMs: config.notify?.idleQueueGraceMs ?? 300000, queue: lastPlan, busy: lastBusy, drain, health, restartWaiting, usage }) }))
+  observed: () => ({ planning: () => ({ planning: projectsRead.planning || [], readAt: projectsRead.readAt }), specs: () => ({ ...specView(store.state, specRead()), readAt: projectsRead.readAt }), projects: () => ({ ...buildProjects({ ...projectsRead, works: store.state.work, prs: ownPrs, me: config.githubLogin, meName: config.teamworkName }), readAt: projectsRead.readAt, me: config.githubLogin }), units: fleet?.units || [], prs: openPrs, prChecks, prsReadAt, idleSince: watches.idleQueues || {}, graceMs: config.notify?.idleQueueGraceMs ?? 300000, queue: lastPlan, busy: lastBusy, drain, health, restartWaiting, usage, dispatchHealth: dispatchHealthView() }) }))
   .listen(PORT, '127.0.0.1', () => { log(`API and page on http://127.0.0.1:${PORT}`); apply(restartCommands(store.state, { lead: LEAD, bootAt: now() }), 'factory (restart)'); });
 
 // The sandbox port (sbx workers on the board): MCP over HTTP only. The sandbox network policy allows this port and never

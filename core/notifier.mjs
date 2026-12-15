@@ -202,7 +202,7 @@ export function openRounds(works, to) {
 }
 
 export function planIdleQueues({ units, works, watch = {}, sent = {}, now, graceMs = 300000, supervisors }) {
-  const next = {}, due = [];
+  const next = {}, due = [], waiting = [];
   for (const u of units) {
     const to = u.supervisor?.label;
     if (!supervisors.includes(to) || streamHold(u, works)) continue;
@@ -215,12 +215,14 @@ export function planIdleQueues({ units, works, watch = {}, sent = {}, now, grace
       // W-786: a dispatch nobody acked (typed into a pane at a dialog) is sent once more when the stream is idle.
       .concat(Object.values(works).filter(r => r.stream === to && r.phase === 'queued').flatMap(r => (r.requests || [])
         .filter(q => q.type === 'dispatch' && !q.ack).map(q => [r, { to, work: r.id, assignment: q.id, kind: 'dispatch', unacked: true, key: `${r.id}/${q.id}/unacked` }])));
-    const q = [...queued, ...acked].sort(([r1], [r2]) => queueOrder(r1, r2)).map(([, d]) => d).find(d => !sent[d.key]);
+    const candidates = [...queued, ...acked].sort(([r1], [r2]) => queueOrder(r1, r2)).map(([, d]) => d);
+    waiting.push(...candidates);
+    const q = candidates.find(d => !sent[d.key]);
     if (!q) continue;
     next[u.id] = watch[u.id] ?? now;
     if (now - next[u.id] >= graceMs) due.push(q);
   }
-  return { watch: next, due };
+  return { watch: next, due, waiting };
 }
 
 // Phases where a record waits on Alex or on intake, not on the seat that owns it.

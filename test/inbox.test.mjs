@@ -103,6 +103,51 @@ test('the board lead gets a check-in every 2 hours only when the board changed s
   assert.equal(at('2026-11-06T09:00:00.000Z').length, 1, 'the daily check-in');
 });
 
+test('a quiet two-hour slot checks eligible idle work and alerts the lead once per stalled episode', () => {
+  const s = store({ work: { 'W-1': work({ phase: 'queued', updatedAt: '2026-11-05T00:30:00Z', requests: [],
+    assignments: [{ id: 'R1', kind: 'implementation', status: 'queued', version: 1 }] }) } });
+  const unit = { id: 'u1', supervisor: { label: S1, status: 'idle' }, worker: { label: 'sbx: stream-1', status: 'idle' } };
+  const dispatch = { plan: [], holds: new Map(), heldWorks: new Set(), reviewStreams: new Set([S1]) };
+  let watches;
+  const run = now => {
+    const r = inboxCommands(s.state, { ...cfg, checkIn: { seat: 'board lead', now } }, { units: [unit], now: Date.parse(now), watches, dispatch });
+    watches = r.watches;
+    for (const c of r.cmds.filter(c => c.payload.about.checkIn || c.payload.about.dispatchStall)) s.append(c, { now, by: 'factory' });
+    return r.cmds.filter(c => c.payload.about.dispatchStall);
+  };
+  assert.deepEqual(run('2026-11-05T01:00:00Z'), []);
+  const [alert] = run('2026-11-05T03:00:00Z');
+  assert.equal(alert.payload.to, 'board lead');
+  assert.deepEqual(alert.payload.about, { dispatchStall: '2026-11-05T03' });
+  assert.deepEqual(watches.dispatchHealth.last.stalled.map(s => s.work), ['W-1']);
+  assert.equal(watches.dispatchHealth.next, '2026-11-05T05:00:00.000Z');
+  s.state.work['W-1'].updatedAt = '2026-11-05T03:15:00Z';
+  assert.deepEqual(run('2026-11-05T03:30:00Z'), [], 'the stall notice already woke the lead in this slot');
+  assert.deepEqual(run('2026-11-05T05:00:00Z'), [], 'the same idle assignment does not wake the lead again');
+  dispatch.holds.set(S1, 'provider is parked');
+  assert.deepEqual(run('2026-11-05T07:00:00Z'), []);
+  assert.deepEqual([watches.dispatchHealth.last.eligible, watches.dispatchHealth.last.held], [0, 1]);
+  dispatch.holds.clear();
+  delete s.state.work['W-1'];
+  assert.deepEqual(run('2026-11-05T09:00:00Z'), [], 'genuine idle still checks without sending a stall alert');
+  assert.deepEqual([watches.dispatchHealth.last.eligible, watches.dispatchHealth.last.held], [0, 0]);
+});
+
+test('an already delivered review remains visible to the stall check until it starts', () => {
+  const s = store({ work: { 'W-1': work({ phase: 'review', head: 'h1', assignments: [], requests: [{ id: 'R2', type: 'review', head: 'h1' }] }) } });
+  const to = { ...cfg, checkIn: { seat: 'board lead', now: '2026-11-05T01:00:00Z' } };
+  const session = { units: [{ id: 'u1', supervisor: { label: S1, status: 'idle' }, worker: { label: 'sbx: stream-1', status: 'idle' } }],
+    now: Date.parse(to.checkIn.now), dispatch: { plan: [], holds: new Map(), heldWorks: new Set(), questionWorks: new Set(['W-1']), reviewStreams: new Set([S1]) } };
+  s.append({ kind: 'message', payload: { to: S1, work: 'W-1', about: { requests: 'W-1/R2' }, text: 'Review delivered.' } }, { now: to.checkIn.now, by: 'factory' });
+  session.watches = inboxCommands(s.state, to, session).watches;
+  to.checkIn.now = '2026-11-05T03:00:00Z';
+  session.now = Date.parse(to.checkIn.now);
+  const [notice] = inboxCommands(s.state, to, session).cmds.filter(c => c.payload.about.dispatchStall);
+  assert.match(notice.payload.text, /W-1.*R2 is waiting to start/);
+  session.dispatch.heldWorks.add('W-1');
+  assert.equal(inboxCommands(s.state, to, session).cmds.some(c => c.payload.about.dispatchStall), false);
+});
+
 test('a record that lands in intake after intakeSince messages the triage seat once', () => {
   const s = store({ work: { 'W-1': work({ phase: 'intake', requests: [], createdAt: '2026-11-05T09:00:00.000Z' }), 'W-2': work({ id: 'W-2', phase: 'intake', requests: [], createdAt: '2026-11-01T09:00:00.000Z' }) } });
   const c = { ...cfg, triage: { seat: 'board lead', since: '2026-11-05T00:00:00.000Z' } };
