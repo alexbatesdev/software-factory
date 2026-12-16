@@ -117,45 +117,60 @@ export const oversizedHandoffs = (files, now) => files
 
 const QUOTA_STOP = /^(?:API Error: )?(?:You've hit your (?:session |usage |weekly |5-hour )?limit|(?:Claude )?usage limit reached)\b/i;
 const INDIVIDUAL_WEEKLY_STOP = /^You['’]ve hit your individual spend limit · (?:run \/usage-credits to ask your admin for a higher limit · )?your weekly limit resets\s+\S/i;
-/** A Claude session log tail whose last main-thread assistant entry is a subscription quota stop: { at, text }, else null. Pure. */
-export function quotaStop(tail) {
+function lastQuotaEntry(tail, marker, matches) {
   const lines = String(tail).split('\n');
   for (let i = lines.length - 1; i >= 0; i--) {
-    if (!lines[i].includes('"assistant"')) continue;
+    if (!lines[i].includes(marker)) continue;
     let e; try { e = JSON.parse(lines[i]); } catch { continue; }
-    if (e.type !== 'assistant' || e.isSidechain) continue;
-    const text = (e.message?.content || []).map(c => c.text || '').join(' ').trim();
-    const stopped = e.isApiErrorMessage && (QUOTA_STOP.test(text) || (e.error === 'rate_limit' && INDIVIDUAL_WEEKLY_STOP.test(text)));
-    return stopped ? { at: e.timestamp || null, text: text.slice(0, 200) } : null;
+    if (matches(e)) return e;
   }
   return null;
+}
+const lastClaudeAssistant = tail => lastQuotaEntry(tail, '"assistant"', e => e.type === 'assistant' && !e.isSidechain);
+const lastCodexTask = tail => lastQuotaEntry(tail, '"task_complete"', e => e.payload?.type === 'task_complete');
+
+function claudeStop(entry) {
+  if (!entry?.isApiErrorMessage) return null;
+  const text = (entry.message?.content || []).map(c => c.text || '').join(' ').trim();
+  const stopped = QUOTA_STOP.test(text) || (entry.error === 'rate_limit' && INDIVIDUAL_WEEKLY_STOP.test(text));
+  return stopped ? { at: entry.timestamp || null, text: text.slice(0, 200) } : null;
 }
 
 // W-1232: Codex classifies its own errors; only usage_limit_exceeded is a stop (cyber_policy, auth and transport errors aren't).
-/** A Codex session log tail whose last finished turn failed on a usage limit: { at, text }, else null. Pure. */
-export function codexQuotaStop(tail) {
-  const lines = String(tail).split('\n');
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (!lines[i].includes('"task_complete"')) continue;
-    let e; try { e = JSON.parse(lines[i]); } catch { continue; }
-    if (e.payload?.type !== 'task_complete') continue;
-    const err = e.payload.error;
-    return err?.codex_error_info === 'usage_limit_exceeded' ? { at: e.timestamp || null, text: String(err.message || '').slice(0, 200) } : null;
-  }
-  return null;
+function codexStop(entry) {
+  const err = entry?.payload.error;
+  return err?.codex_error_info === 'usage_limit_exceeded' ? { at: entry.timestamp || null, text: String(err.message || '').slice(0, 200) } : null;
 }
 
-/** Each Claude or Codex seat whose session's last turn ended on a usage-limit stop within `withinMs`: [{ label, agent, at, text }]. */
-export function readQuotaStops(agents, { now = Date.now(), withinMs = 1800000, home } = {}) {
-  const out = [];
+export const quotaStop = tail => claudeStop(lastClaudeAssistant(tail));
+export const codexQuotaStop = tail => codexStop(lastCodexTask(tail));
+
+// A real provider response proves it served a turn. Synthetic messages, transport errors, and empty completions do not.
+function providerResponded(agent, entry) {
+  if (agent === 'codex') return !entry.payload.error && !!entry.payload.last_agent_message?.trim();
+  const { model, usage } = entry.message || {};
+  return !entry.isApiErrorMessage && !entry.error && !!model && model !== '<synthetic>' && usage?.output_tokens > 0;
+}
+
+/** Recent usage-limit stops and successful responses from the supplied factory host seats. */
+export function readQuotaEvidence(agents, { now = Date.now(), withinMs = 1800000, home } = {}) {
+  const stops = [], recovered = [];
   for (const a of agents) {
     if (!['claude', 'codex'].includes(a.agent) || !a.session) continue;
     try {
-      const f = sessionFile(a.agent, a.session, home), stop = f && (a.agent === 'codex' ? codexQuotaStop : quotaStop)(tailOf(f, 1 << 16));
-      if (stop && now - Date.parse(stop.at) < withinMs) out.push({ label: a.label, agent: a.agent, ...stop });
+      const f = sessionFile(a.agent, a.session, home);
+      if (!f) continue;
+      const tail = tailOf(f, 1 << 16), codex = a.agent === 'codex';
+      const entry = codex ? lastCodexTask(tail) : lastClaudeAssistant(tail);
+      const age = now - Date.parse(entry?.timestamp);
+      if (!(age >= 0 && age < withinMs)) continue;
+      const proof = { label: a.label, agent: a.agent, at: entry.timestamp };
+      const stop = codex ? codexStop(entry) : claudeStop(entry);
+      if (stop) stops.push({ ...proof, text: stop.text });
+      else if (providerResponded(a.agent, entry)) recovered.push(proof);
     } catch { /* an unreadable log is read again next tick */ }
   }
-  return out;
+  return { stops, recovered };
 }
 
 const iso = t => t == null || t === '' ? null : new Date(typeof t === 'number' || /^\d+$/.test(t) ? Number(t) * 1000 : t).toISOString();

@@ -52,7 +52,7 @@ import { autoReadyTick } from '../effects/pr-ready.mjs';
 import { planRecycles, toollessWorkers, releaseFinished, blockKey, diskNote, hungWorkers, execDetail } from '../core/recycle.mjs';
 import { retainArtifacts, unretainedStreams, storeBytes, looksSecret } from '../core/artifacts.mjs';
 import { readReport, readUsage } from '../hosts/sbx.mjs';
-import { contextNotices, readSeatContext, readQuotaStops, readQuotaUsage } from '../fleet/context.mjs';
+import { contextNotices, readSeatContext, readQuotaEvidence, readQuotaUsage } from '../fleet/context.mjs';
 import { readFile } from 'node:fs/promises';
 import { backup, backupPlan, verifyBackup } from './backup.mjs';
 import { createRuntimeLog } from '../core/runtime-log.mjs';
@@ -174,7 +174,7 @@ function autoDispatchTick() {
   const toldRequests = toldNow(s.work, s.messages);
   // A stream whose worker isn't running takes no new work either (W-698); only a fresh fleet read says so.
   const hung = hungWorkers(failing, Date.now()).map(h => fleet?.units.find(u => u.id === h.unit)).filter(u => u?.supervisor).map(u => [u.supervisor.label, `${u.worker.label}'s sandbox isn't answering`]);
-  const held = new Map([...(fleet ? workersDown(fleet.units, config.routing.supervisors) : []), ...hung, ...drain, ...retuning, ...streamsOff(store.state), ...restartHolds(store.state.restartRequest, Object.keys(config.routing.supervisors), Date.now()), ...store.state.quotaPark ? Object.keys(config.routing.supervisors).map(k => [k, 'Claude and Codex are both at their usage limits']) : []]);
+  const held = new Map([...(fleet ? workersDown(fleet.units, config.routing.supervisors) : []), ...hung, ...drain, ...retuning, ...streamsOff(store.state), ...restartHolds(store.state.restartRequest, Object.keys(config.routing.supervisors), Date.now()), ...store.state.quotaPark ? Object.keys(config.routing.supervisors).map(k => [k, 'Provider quota hold']) : []]);
   const reserveReviews = supervisors.filter(to => config.routing.supervisors[to]?.worker && !held.has(to) && isCodex(config.routing.supervisors, to)
     && takesReview(config, config.routing.supervisors, to) && !startedOn(s.work, [to, config.routing.supervisors[to].worker]));
   const sent = Object.fromEntries(Object.values(s.messages).filter(m => m.about?.idleQueue).map(m => [m.about.idleQueue, true]));
@@ -980,25 +980,27 @@ let usage = null;
 const CLAUDE_USAGE = join(dirname(DB), 'usage-claude.json');
 function quotaFailover(agents) {
   if (!featureOn(store.state, config, 'claudeFailover')) return;
-  const d = quotaDecision({ failover: store.state.failover, quotaPark: store.state.quotaPark, stops: readQuotaStops(agents), usage });
+  const d = quotaDecision({ failover: store.state.failover, quotaPark: store.state.quotaPark, usage, ...readQuotaEvidence(agents) });
   if (!d) return;
   const tell = text => ['local-head', 'factory-developer'].map(to => ({ kind: 'message', payload: { to, about: { quota: d.why.slice(0, 120) }, text: `[software factory, automated, not Alex] ${text}` } }));
   const resets = Object.entries(usage || {}).map(([p, u]) => u.limits.map(l => `${p} ${l.limit} ${l.windows.map(w => `${w.usedPercent}% of ${w.windowMinutes}m, resets ${w.resetsAt}`).join(', ')} (${l.ageMin}m old)`).join('; ') || `${p} unknown`).join('; ');
   if (d.park) {
     log(`quota park: ${d.why}`);
-    return apply([{ kind: 'quota_park', payload: { on: true, why: d.why } }, ...tell(`Claude and Codex are both at their usage limits (${d.why}). The factory holds dispatch on every stream and switches nothing. Usage: ${resets}. Clear it on the dashboard or POST /api/failover {on:false} once a provider resets.`)], 'factory (quota)');
+    return apply([{ kind: 'quota_park', payload: { on: true, why: d.why } }, ...tell(`The factory holds dispatch on every stream (${d.why}). Usage: ${resets}. Clear the hold on the dashboard once a provider's recovery is verified.`)], 'factory (quota)');
   }
   const to = d.from === 'claude' ? 'Codex' : 'Claude', from = d.from === 'claude' ? 'Claude' : 'Codex';
   log(`failover: ${from} quota stop (${d.why}); every ${from} seat, stream and review moves to ${to}`);
-  apply([{ kind: 'failover', payload: { on: true, from: d.from, why: d.why } }, ...tell(`${from} hit its usage limit (${d.why}). The factory failed every ${from} seat, stream, internal review and host launch over to ${to}; seats switch at their next safe gap. Seats marked stays and sandboxes with unpushed work switch by hand. Usage: ${resets}. Switch back on the dashboard or POST /api/failover {on:false} once ${from} resets.`)], 'factory (quota)');
+  apply([{ kind: 'failover', payload: { on: true, from: d.from, why: d.why } }, ...tell(`${from} hit its usage limit (${d.why}). The factory failed every ${from} seat, stream, internal review and host launch over to ${to}; seats switch at their next safe gap. Seats marked stays and sandboxes with unpushed work switch by hand. Usage: ${resets}. You can also switch back on the dashboard once ${from}'s recovery is verified.`)], 'factory (quota)');
+  refreshConfigAgents();
 }
 
 async function seatRestartTick() {
   if (!fleet || !config.seatRecycle?.enabled) return;
   const agents = [...fleet.others, ...fleet.units.flatMap(u => [u.supervisor, u.worker].filter(Boolean))];
-  const seats = seatsOf(config);
   usage = readQuotaUsage(agents, { claudeFile: CLAUDE_USAGE });
-  quotaFailover(agents);
+  const hostSeats = new Set(seatsOf(config).filter(s => ['claude', 'codex'].includes(s.kind)).map(s => s.label));
+  quotaFailover(agents.filter(a => hostSeats.has(a.label)));
+  const seats = seatsOf(config);
   const context = await readSeatContext(seats, agents, config.seatRecycle, async pane => (await herdrRaw('pane', 'process-info', '--pane', pane)).process_info.foreground_processes);
   apply(contextNotices(context, config.seatRecycle.noticeTokens, store.state.messages), 'factory (context notice)');
   const launched = {};

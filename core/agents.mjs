@@ -52,16 +52,22 @@ export function failedOver(cfg, failover) {
 
 /**
  * W-1232: what usage-limit stops do. Not failed over: one provider stopped fails it over to the other, unless the other
- * is stopped too or its own fresh report says its limit is reached, which parks. Failed over: a stop on the provider it
- * moved to parks, never a switch back. Parked: nothing until someone clears it. Pure: { from, why } | { park, why } | null.
+ * is stopped too or its own fresh report says its limit is reached, which parks. A fallback provider's stop reverses
+ * the failover only after a fresh successful response from the original provider since the switch (W-1260).
+ * Parked: nothing until someone clears it. Pure: { from, why } | { park, why } | null.
  */
-export function quotaDecision({ failover, quotaPark, stops = [], usage }) {
+export function quotaDecision({ failover, quotaPark, stops = [], usage, recovered = [] }) {
   if (quotaPark || !stops.length) return null;
   const hit = new Set(stops.map(s => s.agent)), why = stops.map(x => `${x.label} (${x.agent}): "${x.text}" at ${x.at}`).join('; ');
-  if (failover) return hit.has(failoverWay(failover).to) ? { park: true, why } : null;
+  const active = failover && failoverWay(failover).to;
+  if (active && !hit.has(active)) return null;
   if (hit.size > 1) return { park: true, why };
   const { from, to } = failoverWay({ from: [...hit][0] }), full = usage?.[to]?.limits?.find(l => l.reached && !l.stale);
-  return full ? { park: true, why: `${why}; ${to} reports ${full.reached} (${full.source})` } : { from, why };
+  if (full) return { park: true, why: `${why}; ${to} reports ${full.reached} (${full.source})` };
+  if (!failover) return { from, why };
+  const response = recovered.find(r => r.agent === to && Date.parse(r.at) > Date.parse(failover.at));
+  if (!response) return { park: true, why: `${why}; ${AGENT_NAME[to]} recovery is unverified` };
+  return { from, why: `${why}; ${AGENT_NAME[to]} served a turn on ${response.label} at ${response.at}` };
 }
 
 // W-1023 (Alex 12-10): config.models names each agent's model and effort per seat, supervisor and worker: { model, effort, xhigh? }.

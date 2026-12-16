@@ -1,10 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { openStore } from '../core/store.mjs';
 import { createApi } from '../core/api.mjs';
 import { failedOver, refreshAgents, streamAgent, reviewAgent, quotaDecision } from '../core/agents.mjs';
-import { quotaStop, codexQuotaStop, codexUsage, claudeUsage, usageView } from '../fleet/context.mjs';
+import { quotaStop, codexQuotaStop, codexUsage, claudeUsage, usageView, readQuotaEvidence } from '../fleet/context.mjs';
 import { planSeatRestarts } from '../fleet/factory.mjs';
 import { planRecycles } from '../core/recycle.mjs';
 import { pluginKind } from '../hosts/sbx.mjs';
@@ -126,7 +129,7 @@ test('failing Codex over moves every Codex stream, seat and review to Claude, an
   assert.equal(store.state.quotaPark, null);
 });
 
-test('a stop fails its provider over; a stop on the provider it moved to, or both at once, parks instead of bouncing', () => {
+test('a stop fails its provider over and parks when both providers stop or recovery is unverified', () => {
   const stop = agent => ({ label: agent === 'codex' ? 'router' : 'lead', agent, at: T, text: 'limit' });
   assert.equal(quotaDecision({ stops: [] }), null);
   assert.deepEqual(quotaDecision({ stops: [stop('claude')] }), { from: 'claude', why: 'lead (claude): "limit" at ' + T });
@@ -139,6 +142,47 @@ test('a stop fails its provider over; a stop on the provider it moved to, or bot
   const full = reached => ({ codex: { limits: [{ limit: 'premium', reached, stale: false, source: 'router session log' }] } });
   assert.equal(quotaDecision({ stops: [stop('claude')], usage: full('workspace_member_usage_limit_reached') }).park, true, "Codex's own report says it is out too");
   assert.equal(quotaDecision({ stops: [stop('claude')], usage: full(null) }).from, 'claude');
+});
+
+test('W-1260: a fallback stop reverses only with fresh successful responses from the original provider', t => {
+  const home = mkdtempSync(join(tmpdir(), 'factory-quota-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const claudeDir = join(home, '.claude/projects/factory'), codexDir = join(home, '.codex/sessions/2026/12/14');
+  mkdirSync(claudeDir, { recursive: true });
+  mkdirSync(codexDir, { recursive: true });
+  const claude = { label: 'Claude seat', agent: 'claude', session: 'w1260-claude' };
+  const codex = { label: 'Codex seat', agent: 'codex', session: 'w1260-codex' };
+  const claudeFile = join(claudeDir, claude.session + '.jsonl'), codexFile = join(codexDir, codex.session + '.jsonl');
+  const failover = { from: 'claude', at: T }, fresh = '2026-12-14T19:10:00.000Z', stopAt = '2026-12-14T19:11:00.000Z';
+  const now = Date.parse('2026-12-14T19:12:00.000Z');
+  const claudeResponse = (timestamp, model = 'claude-sonnet') => JSON.stringify({ type: 'assistant', timestamp, message: { model, usage: { output_tokens: 4 } } });
+  const codexResponse = JSON.stringify({ timestamp: fresh, type: 'event_msg', payload: { type: 'task_complete', last_agent_message: 'A successful response' } });
+  const decide = (claudeTail, { codexTail = done(capped, stopAt), previous = failover, usage } = {}) => {
+    writeFileSync(claudeFile, claudeTail);
+    writeFileSync(codexFile, codexTail);
+    return quotaDecision({ failover: previous, usage, ...readQuotaEvidence([claude, codex], { home, now }) });
+  };
+  const next = decide(claudeResponse(fresh));
+  assert.equal(next.from, 'codex');
+  assert.match(next.why, /Claude served a turn/);
+  const store = openStore(':memory:');
+  store.append({ kind: 'failover', payload: { on: true, from: failover.from } }, { now: T, by: 'local-head' });
+  store.append({ kind: 'failover', payload: { on: true, ...next } }, { now: stopAt, by: 'factory (quota)' });
+  const routed = failedOver(cfg(), store.replay().failover);
+  assert.equal(streamAgent(routed.routing.supervisors, 'sup: b'), 'claude');
+  assert.equal(reviewAgent(routed), 'claude');
+  store.close();
+  assert.equal(decide(claudeResponse(T)).park, true, 'response predates the switch');
+  assert.equal(decide(claudeResponse(fresh), { previous: { ...failover, at: '2026-12-14T18:00:00.000Z' } }).from, 'codex');
+  assert.equal(decide(claudeResponse('2026-12-14T18:30:00.000Z'), { previous: { ...failover, at: '2026-12-14T18:00:00.000Z' } }).park, true, 'post-switch response is stale');
+  assert.equal(decide(claudeResponse(fresh, '<synthetic>')).park, true, 'synthetic response');
+  const claudeLimit = row(individualWeekly, { timestamp: stopAt });
+  assert.equal(decide([claudeResponse(fresh), claudeLimit].join('\n')).park, true, 'both currently stopped');
+  assert.equal(decide('', { usage: { claude: { limits: [{ stale: false, windows: [{ usedPercent: 0 }] }] } } }).park, true, 'meter alone proves no response');
+  const previous = { from: 'codex', at: T };
+  assert.equal(decide(claudeLimit, { previous, codexTail: codexResponse }).from, 'claude');
+  assert.equal(decide(claudeLimit, { previous, codexTail: done(null, fresh) }).park, true, 'empty completion');
+  assert.equal(decide(claudeLimit, { previous, codexTail: codexResponse, usage: { codex: { limits: [{ reached: 'usage_limit_reached', stale: false }] } } }).park, true, 'fresh provider report conflicts');
 });
 
 test("usage comes from each provider's own report, per pool, freshest per limit, never summed, with age and unknowns", () => {
