@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { planRecycles, toollessWorkers } from '../core/recycle.mjs';
@@ -488,4 +489,9 @@ test('every restored sandbox, Claude or Codex, is allowed sentry.io, and no AWS 
   const aws = obsHosts('x\n        allow:\n          - sts.us-west-2.amazonaws.com\n          - logs.us-east-1.amazonaws.com\n          - sentry.io\n');
   assert.deepEqual(aws.filter(h => h.endsWith('amazonaws.com') && STANDING_HOSTS.includes(h)), [], 'an AWS host is only ever allowed by an approved request');
   assert.ok(STANDING_HOSTS.every(h => !/amazonaws\.com$/.test(h)));
+});
+
+test('a finished recycle lifts its own drain, so the stream is not told it is still recycling (W-1232)', () => {
+  const live = readFileSync(new URL('../bin/live.mjs', import.meta.url), 'utf8');
+  assert.match(live, /drain\.set\(d\.to, `recycling [\s\S]*?if \(r\.ok\) \{ drain\.delete\(d\.to\);/);
 });
