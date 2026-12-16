@@ -492,6 +492,10 @@ const agentUp = async worker => {
 /** Whether `sbx ls --json` shows the sandbox running; the table's status column changes form across sbx versions (W-720: "● running"). */
 export const listsRunning = (json, sandbox) => { try { return JSON.parse(json).some(b => b.name === sandbox && b.status === 'running'); } catch { return false; } };
 
+/** A sandbox's status and creation time from `sbx ls --json`, or null when it isn't listed. */
+export const boxIn = (json, sandbox) => { const b = JSON.parse(json).find(x => x.name === sandbox); return b ? { status: b.status, createdAt: b.created_at } : null; };
+export const boxState = async sandbox => boxIn((await run('sbx', ['ls', '--json'], { timeout: 20000 })).stdout, sandbox);
+
 /** After `factory.mjs up` reconnects a worker (its sandbox reused or created fresh): restore the baseline, then restart the agent so it loads it (W-706). */
 export async function settleReconnected(worker) {
   for (let i = 0; i < 120; i++) {
@@ -514,7 +518,7 @@ export const pluginKind = agent => agent === 'codex' ? 'codex-built' : 'claude-c
 export async function recycle(worker, log = () => {}, stateDir = STATE) {
   // A stream switched between Claude and Codex comes back up as its configured agent.
   const { getPaneEntry, updatePaneEntry } = await plugin('state.mjs'), kind = pluginKind(worker.agent);
-  if (!(await exitAgent(worker))) return { ok: false, detail: `the agent did not exit; nothing removed; its pane shows: ${stuckScreen(lastScreen) || '(nothing read)'}` };
+  if (!(await atShell(worker)) && !(await exitAgent(worker))) return { ok: false, detail: `the agent did not exit; nothing removed; its pane shows: ${stuckScreen(lastScreen) || '(nothing read)'}` };
   // The old sandbox's own Codex sign-in, kept in memory across the rebuild (W-570).
   const codexAuth = worker.agent === 'codex' ? await sbxRead(worker.sandbox)(CODEX_AUTH) : '';
   const codexConfig = worker.agent === 'codex' ? await sbxRead(worker.sandbox)(CODEX_CONFIG) : '';

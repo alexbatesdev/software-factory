@@ -493,7 +493,8 @@ test('every restored sandbox, Claude or Codex, is allowed sentry.io, and no AWS 
 
 test('a finished recycle lifts its own drain, so the stream is not told it is still recycling (W-1232)', () => {
   const live = readFileSync(new URL('../bin/live.mjs', import.meta.url), 'utf8');
-  assert.match(live, /drain\.set\(d\.to, `recycling [\s\S]*?if \(r\.ok\) \{ drain\.delete\(d\.to\);/);
+  assert.match(live, /const replaced = \([^\n]*\) => \{ drain\.delete\(d\.to\);/);
+  assert.match(live, /drain\.set\(d\.to, `recycling [\s\S]*?if \(r\.ok\) replaced\(dropped\);/);
 });
 
 test('a worker whose pane fell back to its shell is restarted after two readings, not skipped (W-652, sbx: stream-2 12-16 20:22Z)', async () => {

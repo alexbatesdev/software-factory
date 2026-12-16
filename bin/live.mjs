@@ -49,6 +49,7 @@ import { reconcile as reconcileBlocked, nextAlert, blockedPollMs, afterRestart, 
 import { syncResolvedThreads } from '../effects/threads.mjs';
 import { syncQuestionPosts } from '../effects/question-posts.mjs';
 import { autoReadyTick } from '../effects/pr-ready.mjs';
+import { RESTART_TRIES, openJobsSince, reviveWorker, reviveNotices } from '../core/revive.mjs';
 import { keepSandboxes, planRecycles, toollessWorkers, releaseFinished, blockKey, diskNote, hungWorkers, execDetail } from '../core/recycle.mjs';
 import { retainArtifacts, unretainedStreams, storeBytes, looksSecret } from '../core/artifacts.mjs';
 import { readReport, readUsage } from '../hosts/sbx.mjs';
@@ -130,6 +131,10 @@ const tuned = (() => {
     return Object.fromEntries(Object.entries(JSON.parse(readFileSync(TUNED, 'utf8'))).filter(([to, tuning]) => !isCodex(agents, to) || tuning.observed));
   } catch { return {}; }
 })();
+// Failed restarts in a row per worker with no agent, kept across server restarts so a given-up worker is told about once (W-1283).
+const REVIVING = join(dirname(DB), 'worker-revivals.json');
+const reviving = (() => { try { return JSON.parse(readFileSync(REVIVING, 'utf8')); } catch { return {}; } })();
+const saveReviving = () => writeFileSync(REVIVING, JSON.stringify(reviving, null, 2));
 const retune = new Map();
 const retuning = new Map();
 let dispatchObservation, fleetReadAt = 0;
@@ -878,7 +883,7 @@ async function restartTunedWorker(to, worker, want) {
 async function recycleTick() {
   if (!host || !fleet) return;
   for (const u of fleet.units.filter(u => supervisors.includes(u.supervisor?.label) && (u.worker?.sandbox || RC.host !== 'sbx'))) {
-    try { const was = health[u.id]; health[u.id] = await host.health(u.worker); delete failing[u.id]; if (health[u.id].agentSince === null && was?.agentSince === null) goneTwice.add(u.id); else goneTwice.delete(u.id); } catch (e) { once(`health ${u.worker?.label}: ${e.message}`); failing[u.id] ??= { since: Date.now(), detail: execDetail(e.message) }; }
+    try { const was = health[u.id]; health[u.id] = await host.health(u.worker); delete failing[u.id]; if (health[u.id].agentSince === null && was?.agentSince === null) goneTwice.add(u.id); else goneTwice.delete(u.id); if (health[u.id].agentSince && reviving[u.worker.label]) { delete reviving[u.worker.label]; saveReviving(); } } catch (e) { once(`health ${u.worker?.label}: ${e.message}`); failing[u.id] ??= { since: Date.now(), detail: execDetail(e.message) }; }
     const note = diskNote(u.worker.label, diskLogged[u.id], health[u.id]?.diskPct, [RC.threshold, RC.hardStop]);
     if (note) { log(note); diskLogged[u.id] = health[u.id].diskPct; }
   }
@@ -903,6 +908,7 @@ async function recycleTick() {
   }
   const plan = planRecycles({ units: fleet.units, health, works: store.state.work, threshold: RC.threshold, hardStop: RC.hardStop, recycling, supervisors, sessions, restartStale: !!RC.restartStale, hold: RC.hold || {}, goneTwice, failover: !!store.state.failover, quotaHeld: !!store.state.quotaPark, toolless: new Set(toolless.map(t => t.unit)) });
   drain = plan.drain; hardStops = plan.stop; drainRead = true;
+  for (const u of fleet.units) if (reviving[u.worker?.label]?.gaveUp && supervisors.includes(u.supervisor?.label)) drain.set(u.supervisor.label, `${u.worker.label} is down: ${reviving[u.worker.label].gaveUp}`);
   // A record's model or effort: restart its stream's free worker with them, then the next dispatch tick sends it.
   for (const [to, p] of retune) {
     const u = fleet.units.find(x => x.supervisor?.label === to);
@@ -925,10 +931,28 @@ async function recycleTick() {
   }
   for (const d of plan.due) {
     const tell = (to, about, text) => apply([{ kind: 'message', payload: { to, about, text: `[software factory] ${text}` } }], 'factory');
+    // A fresh sandbox runs its template's model until retuned, so the next dispatch retunes it (W-1232).
+    const replaced = (dropped = '') => { drain.delete(d.to); delete recycling[d.unit]; delete health[d.unit]; delete tuned[d.to]; writeFileSync(TUNED, JSON.stringify(tuned, null, 2)); tell(d.to, { recycled: `${d.worker.sandbox}/${now()}` }, `${d.worker.label} was recycled (fresh sandbox, clean disk). It has none of its earlier context; brief it cold. If its pane shows Claude's bypass-permissions prompt, that one is Alex's to accept: ask local-head to tell him.${dropped ? ` Discarded with the old sandbox (replaced or stale): ${dropped}.` : ''}`); };
     if (d.restart) {
+      const tries = d.dead && reviving[d.worker.label];
+      if (tries?.gaveUp) continue;
       if (DRY) { once(`dry run: would restart ${d.worker.label}`); continue; }
       // A failed restart waits 10 min before the next try, so a broken agent start doesn't loop (11-11, stream-2).
       if (Date.now() - (restartFailedAt[d.unit] || 0) < 600000) continue;
+      if (tries?.fails >= RESTART_TRIES) {
+        drain.set(d.to, `repairing ${d.worker.label}'s sandbox`);
+        log(`revive ${d.worker.label}: ${tries.fails} restarts failed; trying its sandbox`);
+        const keep = since => {
+          const jobs = openJobsSince(store.state.work, d.to, since);
+          return RC.hold?.[d.to] || (jobs.length ? `it may hold unpushed work from ${jobs.join(', ')}` : unretainedStreams(store.state).has(d.to) ? 'it still holds a review report' : null);
+        };
+        const result = await reviveWorker(d.worker, { host, keep, log });
+        log(`revive ${d.worker.label}: ${result.ok ? result.how : 'GAVE UP'}: ${result.detail}`);
+        if (result.how === 'replaced') replaced();
+        else if (result.ok) { drain.delete(d.to); delete health[d.unit]; tell(d.to, { restarted: `${d.worker.label}/${now()}`, fyi: true }, `${d.worker.label}'s sandbox had stopped; it is running again with a fresh session (repo and disk kept, context gone). Brief it cold.`); }
+        else { reviving[d.worker.label] = { ...tries, gaveUp: result.detail }; saveReviving(); apply(reviveNotices({ worker: d.worker, stream: d.to, lead: LEAD, result, at: now() }), 'factory'); }
+        continue;
+      }
       const reviews = (d.resume || []).filter(ref => {
         const [work, round] = ref.split(' ');
         return store.state.work[work]?.assignments?.some(a => a.id === round && a.kind === 'review');
@@ -940,6 +964,12 @@ async function recycleTick() {
         delete health[d.unit];
         const resume = (d.resume || []).filter(ref => !reviews.includes(ref));
         tell(d.to, { restarted: `${d.worker.label}/${now()}`, fyi: true, ...(reviews.length && { reviewResumes: reviews }) }, `${d.worker.label} was restarted between jobs (a fresh session in the same sandbox: repo and disk kept, context gone). Brief it cold.${resume.length ? ` Resume ${resume.join(', ')}: parked waiting on this fresh session.` : ''}${reviews.length ? ' Wait for the factory Resume notice for each parked review.' : ''} If its pane parks on a startup dialog, send it to local-head.`);
+      }
+      else if (d.dead) {
+        restartFailedAt[d.unit] = Date.now();
+        const fails = (reviving[d.worker.label]?.fails || 0) + 1;
+        reviving[d.worker.label] = { fails, detail: r.detail }; saveReviving();
+        if (fails === 1) tell(LEAD, { restartFailed: `${d.worker.label}/${now()}` }, `${d.worker.label} has no agent, and restarting it failed: ${r.detail}. The factory tries ${RESTART_TRIES} times, then its sandbox, and tells you if that fails too. Nothing to file.`);
       }
       else restartFailedAt[d.unit] = Date.now(), tell(LEAD, { restartFailed: `${d.worker.label}/${now()}` }, `Restarting ${d.worker.label} between jobs failed: ${r.detail}. File it as a factory record if it repeats.`);
       continue;
@@ -962,8 +992,7 @@ async function recycleTick() {
     log(`recycle ${d.worker.label}: starting (${d.why})`);
     const r = await host.recycle(d.worker, log).catch(e => ({ ok: false, detail: e.message }));
     log(`recycle ${d.worker.label}: ${r.ok ? 'done' : 'FAILED'}: ${r.detail}`);
-    // A fresh sandbox runs its template's model until retuned, so the next dispatch retunes it (W-1232).
-    if (r.ok) { drain.delete(d.to); delete recycling[d.unit]; delete health[d.unit]; delete tuned[d.to]; writeFileSync(TUNED, JSON.stringify(tuned, null, 2)); tell(d.to, { recycled: `${d.worker.sandbox}/${now()}` }, `${d.worker.label} was recycled (fresh sandbox, clean disk). It has none of its earlier context; brief it cold. If its pane shows Claude's bypass-permissions prompt, that one is Alex's to accept: ask local-head to tell him.${dropped ? ` Discarded with the old sandbox (replaced or stale): ${dropped}.` : ''}`); }
+    if (r.ok) replaced(dropped);
     else { recycling[d.unit] = { step: 'failed', failed: r.detail }; tell(LEAD, { recycleFailed: `${d.worker.sandbox}/${now()}` }, `Recycling ${d.worker.label} failed: ${r.detail}. Its stream takes no new work until this is fixed; file it as a factory record.`); }
   }
 }

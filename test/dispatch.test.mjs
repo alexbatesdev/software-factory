@@ -571,6 +571,12 @@ test('a stream whose sbx worker is not running is not offered work, priority wor
   const down = workersDown(units, sups);
   assert.deepEqual([...down.keys()], ['sup: a'], 'a pane with no sandbox process is down; a host stream has no sbx worker to check');
   assert.match(workersDown([], sups).get('sup: b'), /no pane/);
+  // W-1283: the sandbox name is filled back in for recovery, which must not make the worker look up.
+  const { keepSandboxes } = await import('../core/recycle.mjs');
+  const fallen = [{ supervisor: { label: 'sup: a' }, worker: { label: 'sbx: a', sandbox: null } }, units[1]];
+  keepSandboxes(fallen, { 'sbx: a': 'box-a' });
+  assert.equal(fallen[0].worker.sandbox, 'box-a');
+  assert.deepEqual([...workersDown(fallen, sups).keys()], ['sup: a']);
   // sup: b carries more load, so without the down check the priority record goes to sup: a.
   const busyOnB = { id: 'W-2', phase: 'queued', stream: 'sup: b', kind: 'task', requests: [], assignments: [], links: {}, openDeps: [], externalDeps: [] };
   const urgent = { id: 'W-1', title: 'Out ASAP', phase: 'ready', priority: 1, openQuestions: 0, openDeps: [], externalDeps: [], requests: [], assignments: [], links: {} };

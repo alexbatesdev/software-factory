@@ -83,7 +83,7 @@ export function workersDown(units, supervisors) {
     if (!s?.worker) continue;
     const w = units.find(u => u.worker?.label === s.worker)?.worker;
     if (!w) down.set(to, `${s.worker} has no pane`);
-    else if (!w.sandbox) down.set(to, `${s.worker} isn't running (its pane is up, its sandbox process is not)`);
+    else if (w.down || !w.sandbox) down.set(to, `${s.worker} isn't running (its pane is up, its sandbox process is not)`);
   }
   return down;
 }

@@ -21,7 +21,7 @@ export const freshWaits = (works, stream) => Object.values(works).filter(r => r.
 /** A job is started or blocked on the stream and not parked (a parked job's handoff is written; the stream is free). */
 export const streamBusy = (works, stream) => Object.values(works).some(r => r.stream === stream && (r.assignments || []).some(a => ['started', 'blocked'].includes(a.status) && !parked(a)));
 /** A worker whose pane fell back to its shell keeps its recorded sandbox, so its health is still read and its agent restarted (W-652). */
-export const keepSandboxes = (units, known) => { for (const { worker } of units) if (worker && !worker.sandbox) worker.sandbox = known[worker.label] || null; };
+export const keepSandboxes = (units, known) => { for (const { worker } of units) if (worker && !worker.sandbox) { worker.down = true; worker.sandbox = known[worker.label] || null; } };
 export function planRecycles({ units, health = {}, works, threshold = 0.75, hardStop = 0.9, recycling = {}, supervisors = [], sessions = {}, now = Date.now(), restartStale = false, hold = {}, goneTwice = new Set(), toolless = new Set(), failover = false, quotaHeld = false }) {
   const drain = new Map(), due = [], stop = new Map();
   for (const u of units) {
@@ -38,7 +38,7 @@ export function planRecycles({ units, health = {}, works, threshold = 0.75, hard
     // No agent in the sandbox (an exit that finished after a restart gave up, W-240): start one, job or not.
     // Mid-job only when two readings in a row found no agent and herdr doesn't show it working: one missed reading isn't an exit (W-718: W-674 R3).
     // With no agent in the pane at all, two readings as well: `factory.mjs up` may be between its quit and its relaunch (W-652).
-    if (restartStale && h && h.agentSince === null && u.worker.status !== 'working' && (goneTwice.has(u.id) || (!streamBusy(works, to) && u.worker.running !== null))) { due.push({ unit: u.id, to, worker: u.worker, restart: true }); continue; }
+    if (restartStale && h && h.agentSince === null && u.worker.status !== 'working' && (goneTwice.has(u.id) || (!streamBusy(works, to) && u.worker.running !== null))) { due.push({ unit: u.id, to, worker: u.worker, restart: true, dead: true }); continue; }
     // A session with no factory tools (W-804) can't report: start a fresh one at the next gap.
     if (restartStale && toolless.has(u.id) && !streamBusy(works, to) && ['idle', 'done'].includes(u.worker.status)) { due.push({ unit: u.id, to, worker: u.worker, restart: true }); continue; }
     // W-824: a job parked on a fresh session gets one now, not after a quiet spell its own parks and new dispatches keep resetting.
