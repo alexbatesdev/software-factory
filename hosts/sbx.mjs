@@ -3,7 +3,7 @@
 //   health(worker) → {diskPct}          the worker's disk use, 0..1
 //   preflight(worker) → [{path, problem, blocking}] work that would die with the host; cycle only with no blocking item
 //   recycle(worker, log) → {ok, detail}  replace the host and start a fresh agent in the worker's pane
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { homedir } from 'node:os';
 import { join, relative, dirname } from 'node:path';
@@ -438,8 +438,17 @@ export function codexFooter(screen) {
 
 /** A fresh agent session in the same sandbox: its disk, repo and installed board MCP stay; its context doesn't. `want` sets its model and effort. */
 export async function restart(worker, want = null, canRestart = () => true) {
+  const shell = await atShell(worker), release = shell ? () => {} : holdAwake(worker.sandbox);
+  try { return await relaunch(worker, want, canRestart, shell); } finally { release(); }
+}
+/** An open session across the quit and relaunch: without one sbx auto-stops the sandbox after 30 s, and it may never start again (W-652). */
+export function holdAwake(sandbox, start = spawn) {
+  const child = start('sbx', ['exec', sandbox, 'sleep', '600'], { stdio: 'ignore' });
+  child.on('error', () => {});
+  return () => child.kill();
+}
+async function relaunch(worker, want, canRestart, shell) {
   const line = await bridgeLine(worker);
-  const shell = await atShell(worker);
   if (!canRestart()) return { ok: false, detail: 'the stream is no longer free for a retune' };
   if (!shell && !(await exitAgent(worker, canRestart))) return { ok: false, detail: canRestart() ? `the agent did not exit; its pane shows: ${stuckScreen(lastScreen) || '(nothing read)'}` : 'the stream is no longer free for a retune' };
   if (worker.agent !== 'codex') await markNudgeSeen(worker.sandbox).catch(() => {}); // the unblocker rule still covers the dialog if this fails

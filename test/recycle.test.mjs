@@ -495,3 +495,27 @@ test('a finished recycle lifts its own drain, so the stream is not told it is st
   const live = readFileSync(new URL('../bin/live.mjs', import.meta.url), 'utf8');
   assert.match(live, /drain\.set\(d\.to, `recycling [\s\S]*?if \(r\.ok\) \{ drain\.delete\(d\.to\);/);
 });
+
+test('a worker whose pane fell back to its shell is restarted after two readings, not skipped (W-652, sbx: stream-2 12-16 20:22Z)', async () => {
+  const { keepSandboxes } = await import('../core/recycle.mjs');
+  const u = { id: 'u', supervisor: { label: S, status: 'idle' }, worker: { label: 'sbx: s', status: 'unknown', running: null, sandbox: null } };
+  const live = { worker: { label: 'sbx: s', sandbox: 'box-2' } }, host = { worker: { label: 'Host / job', sandbox: null } };
+  keepSandboxes([u, live, host, { worker: null }], { 'sbx: s': 'box-1' });
+  assert.equal(u.worker.sandbox, 'box-1');
+  assert.equal(live.worker.sandbox, 'box-2', 'a sandbox read from the pane wins');
+  assert.equal(host.worker.sandbox, null);
+  const plan = goneTwice => planRecycles({ units: [u], health: { u: { diskPct: null, agentSince: null } }, works: free, supervisors: [S], restartStale: true, goneTwice }).due;
+  assert.deepEqual(plan(new Set()), [], 'one reading may fall between a quit and its relaunch');
+  assert.deepEqual(plan(new Set(['u'])).map(d => [d.unit, d.restart]), [['u', true]]);
+  assert.match(readFileSync(new URL('../bin/live.mjs', import.meta.url), 'utf8'), /keepSandboxes\(fleet\.units, workersOf\(\)\)/);
+});
+
+test('a restart holds the sandbox awake until the agent is back, so sbx never auto-stops it in between (W-652)', async () => {
+  const { holdAwake } = await import('../hosts/sbx.mjs');
+  const calls = [];
+  const release = holdAwake('box-1', (cmd, args) => { calls.push([cmd, ...args.slice(0, 3)]); return { on() {}, kill: () => calls.push('killed') }; });
+  assert.deepEqual(calls, [['sbx', 'exec', 'box-1', 'sleep']]);
+  release();
+  assert.equal(calls.at(-1), 'killed');
+  assert.match(readFileSync(new URL('../hosts/sbx.mjs', import.meta.url), 'utf8'), /holdAwake\(worker\.sandbox\);\n  try \{ return await relaunch\([^\n]*finally \{ release\(\); \}/);
+});

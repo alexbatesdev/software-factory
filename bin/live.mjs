@@ -49,7 +49,7 @@ import { reconcile as reconcileBlocked, nextAlert, blockedPollMs, afterRestart, 
 import { syncResolvedThreads } from '../effects/threads.mjs';
 import { syncQuestionPosts } from '../effects/question-posts.mjs';
 import { autoReadyTick } from '../effects/pr-ready.mjs';
-import { planRecycles, toollessWorkers, releaseFinished, blockKey, diskNote, hungWorkers, execDetail } from '../core/recycle.mjs';
+import { keepSandboxes, planRecycles, toollessWorkers, releaseFinished, blockKey, diskNote, hungWorkers, execDetail } from '../core/recycle.mjs';
 import { retainArtifacts, unretainedStreams, storeBytes, looksSecret } from '../core/artifacts.mjs';
 import { readReport, readUsage } from '../hosts/sbx.mjs';
 import { contextNotices, readSeatContext, readQuotaEvidence, readQuotaUsage } from '../fleet/context.mjs';
@@ -714,6 +714,7 @@ async function teamworkTick() {
 async function fleetTick() {
   try {
     fleet = await readFleet(store.state.legacy.pairs);
+    keepSandboxes(fleet.units, workersOf());
     fleetReadAt = Date.now();
     // A seat started by hand has no herdr agent name, and `herdr agent prompt <seat>` finds agents by name (W-495).
     for (const r of seatRenames(seatsOf(config), [...fleet.others, ...fleet.units.flatMap(u => [u.supervisor, u.worker].filter(Boolean))]))
