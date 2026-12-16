@@ -2,6 +2,7 @@
   "githubLogin": "alexbatesdev",
   "teamworkName": "Alex Bates",
   "githubOwner": "builtforteams",
+  "reviewAgent": "codex",
   "routing": {
     "supervisors": {
       "sup: stream-1": {
@@ -17,6 +18,8 @@
       },
       "sup: host": {
         "workspace": "Host",
+        "agent": "codex",
+        "supervisorKind": "codex",
         "howTo": "~/Code/repos/software-factory/docs/host-streams.md",
         "repos": {
           "teamwork-mini-mcp": "~/Code/repos/teamwork mini mcp",
@@ -191,7 +194,7 @@
       },
       {
         "label": "local-head", "stays": true,
-        "kind": "codex",
+        "kind": "claude",
         "role": "local-head",
         "workspace": "Main",
         "tab": "Local head"
