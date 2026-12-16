@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reconcile, nextAlert, afterRestart, alertedPanes, ALERT_PREFIX } from '../core/blocked-alert.mjs';
+import { readFileSync } from 'node:fs';
+import { reconcile, nextAlert, blockedPollMs, afterRestart, alertedPanes, ALERT_PREFIX } from '../core/blocked-alert.mjs';
 import { planBlockedWorkers } from '../core/notifier.mjs';
+import { listBlocked } from '../fleet/herdr.mjs';
 
 const T = '2026-12-09T23:30:00.000Z', ids = () => { let n = 0; return () => `block-${++n}`; };
 const worker = (status, over = {}) => ({ ref: 'p-7', label: 'sbx: stream-1', status, terminal: 't-1', session: 's-1', agent: 'claude', ...over });
@@ -12,10 +14,10 @@ test('one dialog episode gives the unblocker one alert, in the old watcher\'s wo
   const newId = ids();
   let eps = reconcile({}, [worker('blocked'), unblocker()], opts(newId));
   const alert = nextAlert(eps, unblocker());
-  assert.equal(alert.id, 'block-1');
+  assert.deepEqual(alert.ids, ['block-1']);
   assert.ok(alert.text.startsWith(`${ALERT_PREFIX} BLOCKED episode=block-1 pane=p-7 `));
   assert.match(alert.text, /sbx: stream-1/);
-  eps[alert.id].notification = 'notified';
+  eps[alert.ids[0]].notification = 'notified';
   eps = reconcile(eps, [worker('blocked'), unblocker()], opts(newId));
   assert.equal(Object.keys(eps).length, 1, 'still the same dialog');
   assert.equal(nextAlert(eps, unblocker()), null);
@@ -31,7 +33,7 @@ test('a dialog cleared before the unblocker could take it sends nothing; a new d
   assert.equal(eps['block-1'].status, 'superseded');
   assert.equal(nextAlert(eps, unblocker()), null);
   eps = reconcile(eps, [worker('blocked'), unblocker()], opts(newId));
-  assert.equal(nextAlert(eps, unblocker()).id, 'block-2');
+  assert.equal(nextAlert(eps, unblocker()).ids[0], 'block-2');
   assert.equal(reconcile(eps, [worker('blocked', { terminal: 't-2' }), unblocker()], opts(newId))['block-2'].resolution, 'source terminal replaced');
 });
 
@@ -54,11 +56,11 @@ test('the factory\'s 5-minute blocked notice skips a dialog the unblocker was al
 test('approved, then blocked at the next prompt between two polls, is a second episode and a second alert', () => {
   const newId = ids();
   let eps = reconcile({}, [worker('blocked', { screen: 'aaa' }), unblocker()], opts(newId));
-  eps[nextAlert(eps, unblocker()).id].notification = 'notified';
+  eps[nextAlert(eps, unblocker()).ids[0]].notification = 'notified';
   eps = reconcile(eps, [worker('blocked', { screen: 'aaa' }), unblocker()], opts(newId));
   assert.equal(nextAlert(eps, unblocker()), null, 'the same dialog');
   eps = reconcile(eps, [worker('blocked', { screen: 'bbb' }), unblocker()], opts(newId));
-  assert.deepEqual([eps['block-1'].resolution, nextAlert(eps, unblocker()).id], ['a different dialog', 'block-2']);
+  assert.deepEqual([eps['block-1'].resolution, nextAlert(eps, unblocker()).ids[0]], ['a different dialog', 'block-2']);
 });
 
 test('herdr calling a pane blocked with no dialog on screen alerts nobody; the dialog reader knows Claude and Codex prompts (W-1049)', async () => {
@@ -67,7 +69,7 @@ test('herdr calling a pane blocked with no dialog on screen alerts nobody; the d
   let eps = reconcile({}, [worker('blocked', { dialog: false }), unblocker()], opts(newId));
   assert.equal(nextAlert(eps, unblocker()), null);
   eps = reconcile(eps, [worker('blocked', { dialog: true }), unblocker()], opts(newId));
-  assert.equal(nextAlert(eps, unblocker()).id, 'block-1');
+  assert.equal(nextAlert(eps, unblocker()).ids[0], 'block-1');
   eps = reconcile(eps, [worker('blocked', { dialog: false }), unblocker()], opts(newId));
   assert.equal(eps['block-1'].resolution, 'no dialog on screen', 'a dialog gone before the alert sent is no alert');
   assert.equal(nextAlert(eps, unblocker()), null);
@@ -76,4 +78,47 @@ test('herdr calling a pane blocked with no dialog on screen alerts nobody; the d
   assert.ok(!dialogOnScreen('╭─ OpenAI Codex (v0.120.0) ─╮\n│ model: gpt-6.2 │\n╰──────╯\n› Implement {feature}\n  ? for shortcuts'));
   assert.ok(!dialogOnScreen('Claude Code exited with code 1. Use reconnect to start it again or open-shell to inspect the sandbox.\n^ /Users/alex.bates/Code'));
   assert.ok(!dialogOnScreen('────\n❯ \n────\n  ⏵⏵ bypass permissions on (shift+tab to cycle)'));
+});
+
+test('panes blocked together give the unblocker one alert naming each, held while it is busy (W-1281)', () => {
+  const newId = ids(), other = worker('blocked', { ref: 'p-9', label: 'sbx: stream-2', terminal: 't-9', session: 's-9' });
+  let eps = reconcile({}, [worker('blocked'), unblocker('working')], opts(newId));
+  assert.equal(nextAlert(eps, unblocker('working')), null);
+  eps = reconcile(eps, [worker('blocked'), other, unblocker('working')], { ...opts(newId), now: '2026-12-09T23:30:05.000Z' });
+  assert.equal(nextAlert(eps, unblocker('working')), null);
+  assert.deepEqual(Object.values(eps).map(e => e.notification), ['pending', 'pending']);
+  const alert = nextAlert(eps, unblocker());
+  assert.deepEqual(alert.ids, ['block-1', 'block-2']);
+  assert.ok(alert.text.startsWith(`${ALERT_PREFIX} BLOCKED 2 panes: episode=block-1 pane=p-7 label="sbx: stream-1" source_session=s-1 source_run=s-1; episode=block-2 pane=p-9 label="sbx: stream-2" source_session=s-9 source_run=s-9. `));
+  assert.match(alert.text, /in each pane .*This alert is not approval\.$/);
+  assert.ok(!alert.text.includes('\n'), 'typed into a pane as one line');
+  for (const id of alert.ids) eps[id].notification = 'notified';
+  assert.equal(nextAlert(eps, unblocker()), null);
+  assert.deepEqual([...alertedPanes(eps)], ['p-7', 'p-9']);
+});
+
+test('the blocked poll has its own interval from config, apart from the fleet read (W-1281)', () => {
+  assert.equal(blockedPollMs({}), 5000);
+  assert.equal(blockedPollMs({ poll: { blockedMs: 2000 } }), 2000);
+  assert.equal(blockedPollMs({ poll: { blockedMs: 0 } }), 1000);
+  assert.equal(blockedPollMs({ poll: { blockedMs: 'soon' } }), 5000);
+  const live = readFileSync(new URL('../bin/live.mjs', import.meta.url), 'utf8');
+  assert.match(live, /every\(blockedPollMs\(config\), blockedAlertTick\)/);
+  assert.doesNotMatch(live.match(/async function fleetTick\(\) \{[\s\S]*?\n\}/)[0], /blockedAlertTick/);
+});
+
+test('the blocked poll reads screens only for blocked panes, and stops at the agent list when none is (W-1281)', async () => {
+  const agents = status => [{ pane_id: 'p-7', tab_id: 't1', workspace_id: 'w1', terminal_id: 'x7', agent: 'claude', agent_status: status }, { pane_id: 'p-8', tab_id: 't2', workspace_id: 'w1', terminal_id: 'x8', agent: 'codex', agent_status: 'working' }];
+  const poll = async (status, read) => {
+    const calls = [], lists = { agent: { agents: agents(status) }, pane: { panes: agents(status).map((p, i) => ({ ...p, label: i ? null : 'sbx: stream-1' })) }, tab: { tabs: [{ tab_id: 't2', label: 'job-2' }] }, workspace: { workspaces: [{ workspace_id: 'w1', label: 'Host' }] } };
+    const rows = await listBlocked({ herdr: async what => { calls.push(what); return lists[what]; }, read: async ref => { calls.push(ref); return read(); } });
+    return { rows, calls };
+  };
+  const quiet = await poll('working', () => '');
+  assert.deepEqual([quiet.calls, quiet.rows.map(r => [r.ref, r.terminal, r.status])], [['agent'], [['p-7', 'x7', 'working'], ['p-8', 'x8', 'working']]]);
+  const { rows, calls } = await poll('blocked', () => 'Do you want to proceed?\n ❯ 1. Yes');
+  assert.deepEqual(calls, ['agent', 'pane', 'tab', 'workspace', 'p-7']);
+  assert.deepEqual(rows.map(r => [r.label, r.dialog]), [['sbx: stream-1', true], ['Host / job-2', undefined]]);
+  const unread = await poll('blocked', () => { throw new Error('timeout'); });
+  assert.equal(unread.rows[0].dialog, undefined, 'an unread screen stays unknown, so it still alerts');
 });

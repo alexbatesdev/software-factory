@@ -36,7 +36,7 @@ import { compareCheck, compareWarnings, withStaleness } from '../core/ci-compare
 import { runBrakeman, AUDIT_CHECK } from '../sources/audit.mjs';
 import { buildProjects, planBranches, planningMergeWaits, inferRoots, projectNote, projectRoots, resolveSpec, specFollowUps, specView, triageCreates, taskOf } from '../core/projects.mjs';
 import { threadSnapshot, threadNews, backportCreate, hotfixStamp, twoGates } from '../core/support.mjs';
-import { list as readFleet, herdrRaw } from '../fleet/herdr.mjs';
+import { list as readFleet, listBlocked, herdrRaw } from '../fleet/herdr.mjs';
 import { seatsOf, planSeatRestarts, stopSeat, startSeat, seatUp, seatRenames, argvOf, staleLaunch } from '../fleet/factory.mjs';
 import { toolsFor } from '../mcp/server.mjs';
 import { roleOf } from '../core/api.mjs';
@@ -45,7 +45,7 @@ import { execFile, spawn } from 'node:child_process';
 import { restartGate, restartDoneCommands, restartHolds } from '../core/restart.mjs';
 import { promisify } from 'node:util';
 import { createLogWake } from '../wake/log.mjs';
-import { reconcile as reconcileBlocked, nextAlert, afterRestart, prune as pruneBlocked } from '../core/blocked-alert.mjs';
+import { reconcile as reconcileBlocked, nextAlert, blockedPollMs, afterRestart, prune as pruneBlocked } from '../core/blocked-alert.mjs';
 import { syncResolvedThreads } from '../effects/threads.mjs';
 import { syncQuestionPosts } from '../effects/question-posts.mjs';
 import { autoReadyTick } from '../effects/pr-ready.mjs';
@@ -287,7 +287,7 @@ async function inboxTick() {
   const plan = inboxCommands(store.state, { ...skipped(), supervisors, seats, workers, hostHowTo, developer, developerSince: '2026-11-05T22:40:00.000Z', now: now(), workerSilentSince: '2026-11-06T17:45:00.000Z', workerSilentMs: config.notify?.workerSilentMs, router: config.routing.questionsRouter, cutoff: since, answersSince: config.notify?.answersSince || since, checkIn, triage, quietMs: config.notify?.quietWorkerMs, heldRequests, reviewCanStart: idleReviewCanStart, projectNotes, drainLiftSince: '2026-11-18T00:10:00.000Z' },
     fleet && { units: fleet.units, others: fleet.others, now: Date.now(), watches, quiet, drain, retuning, drainRead, health, stop: hardStops,
       dispatch: Date.now() - fleetReadAt <= 2 * config.poll.fleetMs ? dispatchObservation : null });
-  watches = { ...plan.watches, blockedAlerts: watches.blockedAlerts }; // the blocked-alert episodes are fleetTick's (W-995)
+  watches = { ...plan.watches, blockedAlerts: watches.blockedAlerts }; // the blocked-alert episodes are blockedAlertTick's (W-995)
   for (const c of plan.cmds) { store.append(c, by('factory')); log(`message -> ${c.payload.to}: ${JSON.stringify(c.payload.about)}`); }
   const sessions = Object.fromEntries([...(fleet?.others || []), ...(fleet?.units || []).flatMap(u => [u.supervisor, u.worker].filter(Boolean))].map(a => [a.label, a.session]));
   for (const w of wakePlan(store.state, woken, Date.now(), config.notify?.reminderMs, sessions)) {
@@ -720,7 +720,6 @@ async function fleetTick() {
       await herdrRaw('agent', 'rename', r.ref, r.name).then(() => log(`named ${r.label}'s agent ${r.name}`), e => once(`naming ${r.label}: ${e.message}`));
     // The agent herdr sees in the pane, kept beside the configured one so a switched stream is rebuilt (W-1232).
     for (const u of fleet.units) if (u.worker) { u.worker.running = u.worker.agent || null; u.worker.agent = agentOf(config, u.worker.label); }
-    await blockedAlertTick();
     for (const u of fleet.units) {
       if (u.worker?.status !== 'working') { delete quiet[u.id]; delete screens[u.id]; continue; }
       const stdout = await run('herdr', ['pane', 'read', u.worker.ref, '--source', 'visible', '--lines', '40'], { timeout: 5000 }).then(r => r.stdout, () => null);
@@ -736,22 +735,25 @@ const UNBLOCKER = Object.entries(config.roles || {}).find(([, r]) => r === 'agen
 watches.blockedAlerts = afterRestart(watches.blockedAlerts || {});
 async function blockedAlertTick() {
   if (await run('pgrep', ['-f', 'herdr-blocked-alert.py']).then(() => true, () => false)) { once('blocked alerts: ~/Code/scripts/herdr-blocked-alert.py still runs, so the factory leaves the unblocker to it'); return; }
-  const agents = [...fleet.others, ...fleet.units.flatMap(u => [u.supervisor, u.worker].filter(Boolean))];
+  const agents = await listBlocked().catch(e => { once(`blocked alerts: ${e.message}`); return null; });
+  if (!agents) return;
   watches.blockedAlerts = pruneBlocked(reconcileBlocked(watches.blockedAlerts || {}, agents, { unblocker: UNBLOCKER, now: now() }), Date.now());
   const ub = agents.find(a => a.label === UNBLOCKER), alert = nextAlert(watches.blockedAlerts, ub);
   if (!alert) return;
-  const e = watches.blockedAlerts[alert.id];
-  if (DRY) { once(`dry run: would alert ${UNBLOCKER} to ${e.label} (${alert.id})`); return; }
-  e.notification = 'submitting';
+  const told = alert.ids.map(id => watches.blockedAlerts[id]), set = o => told.forEach(e => Object.assign(e, o));
+  const ids = alert.ids.join(', '), labels = told.map(e => e.label).join(', ');
+  if (DRY) { once(`dry run: would alert ${UNBLOCKER} to ${labels} (${ids})`); return; }
+  set({ notification: 'submitting' });
   try { notifierSaved = saveNotifierCache(NOTIFIER_CACHE, { watches, woken }, notifierSaved); } catch (err) { once(`notifier cache: ${err.message}`); }
   try {
     await herdrRaw('agent', 'prompt', ub.ref, alert.text);
-    Object.assign(e, { notification: 'notified', notifiedAt: now() }); log(`alerted ${UNBLOCKER}: ${e.label} blocked (${alert.id})`);
+    set({ notification: 'notified', notifiedAt: now() }); log(`alerted ${UNBLOCKER}: ${labels} blocked (${ids})`);
   } catch (err) {
-    if (err.herdrError?.code === 'agent_blocked') { e.notification = 'pending'; return; }
+    if (err.herdrError?.code === 'agent_blocked') { set({ notification: 'pending' }); return; }
     // The prompt may have landed: never resend blind. The factory lead checks the unblocker's pane.
-    Object.assign(e, { notification: 'uncertain', detail: err.message.slice(0, 300) });
-    apply([{ kind: 'message', payload: { to: LEAD, about: { blockedAlertUncertain: alert.id }, text: `[software factory] The blocked-worker alert for ${e.label} (${alert.id}) may not have reached ${UNBLOCKER}: ${e.detail}. Read ${UNBLOCKER}'s pane; if it never saw the alert, the dialog in ${e.label} is still waiting (W-995).` } }], 'factory');
+    const detail = err.message.slice(0, 300);
+    set({ notification: 'uncertain', detail });
+    apply([{ kind: 'message', payload: { to: LEAD, about: { blockedAlertUncertain: ids }, text: `[software factory] The blocked-worker alert for ${labels} (${ids}) may not have reached ${UNBLOCKER}: ${detail}. Read ${UNBLOCKER}'s pane; if it never saw the alert, any dialog still showing in ${labels} is waiting (W-995).` } }], 'factory');
   }
 }
 
@@ -1068,6 +1070,7 @@ const every = (ms, fn) => { let running = false; const run = async () => { if (r
 setInterval(runtime.flush, 3600000);
 await fleetTick();
 every(config.poll.fleetMs, fleetTick);
+every(blockedPollMs(config), blockedAlertTick);
 every(config.notify?.intervalMs ?? 15000, inboxTick);
 every(config.notify?.intervalMs ?? 15000, readyTick);
 every(config.notify?.intervalMs ?? 15000, questionHoldTick);

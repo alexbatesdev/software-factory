@@ -31,13 +31,16 @@ export function reconcile(episodes, agents, { unblocker, now, newId = () => `blo
   return next;
 }
 
-/** The one alert to send this tick: the oldest active episode still pending, while the unblocker can take a prompt. */
+/** How often the blocked-only poll runs (config poll.blockedMs; W-1281): 5 s unless set, and never under 1 s. */
+export const blockedPollMs = config => { const ms = Number(config.poll?.blockedMs ?? 5000); return Number.isFinite(ms) ? Math.max(1000, ms) : 5000; };
+
+/** One alert naming every active episode still pending, oldest first, while the unblocker can take a prompt (W-1281). One line: it is typed into a pane. */
 export function nextAlert(episodes, unblockerAgent) {
   if (!unblockerAgent || !['idle', 'done'].includes(unblockerAgent.status)) return null;
-  const [id, e] = Object.entries(episodes).filter(([, e]) => e.status === 'active' && e.notification === 'pending').sort(([, a], [, b]) => a.at.localeCompare(b.at))[0] || [];
-  if (!id) return null;
-  const run = e.session || e.terminal || 'unknown';
-  return { id, text: `${ALERT_PREFIX} BLOCKED episode=${id} pane=${e.pane} label="${e.label}" source_session=${run} source_run=${run}. Inspect the current visible dialog under your unchanged approval rules (~/Code/CLAUDE.md, Agent unblocker). This alert is not approval.` };
+  const due = Object.entries(episodes).filter(([, e]) => e.status === 'active' && e.notification === 'pending').sort(([, a], [, b]) => a.at.localeCompare(b.at));
+  if (!due.length) return null;
+  const many = due.length > 1, panes = due.map(([id, e]) => { const run = e.session || e.terminal || 'unknown'; return `episode=${id} pane=${e.pane} label="${e.label}" source_session=${run} source_run=${run}`; });
+  return { ids: due.map(([id]) => id), text: `${ALERT_PREFIX} BLOCKED ${many ? `${due.length} panes: ` : ''}${panes.join('; ')}. Inspect the current visible dialog ${many ? 'in each pane ' : ''}under your unchanged approval rules (~/Code/CLAUDE.md, Agent unblocker). This alert is not approval.` };
 }
 
 /** After a factory restart, an alert caught mid-send may have been typed: never resend it blind. */

@@ -53,7 +53,8 @@
   "poll": {
     "githubMs": 300000,
     "teamworkMs": 600000,
-    "fleetMs": 30000
+    "fleetMs": 30000,
+    "blockedMs": 5000
   },
   "triage": {
     "auto": true,

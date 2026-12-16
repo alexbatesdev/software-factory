@@ -48,19 +48,41 @@ async function sandboxOf(paneId) {
 /** Panes that are seats: any running an agent, plus a stream worker's pane whose agent died, so it can be restarted. */
 export const seatPanes = (panes, agents) => { const has = new Set(agents.map(a => a.pane_id)); return panes.filter(p => has.has(p.pane_id) || WORKER.test(p.label || '')); };
 
-/** @param {Record<string, ManualPair>} pairs @returns {Promise<Fleet>} */
-export async function list(pairs = {}) {
-  const [{ panes }, { agents }, { tabs }, { workspaces }] = await Promise.all([herdr('pane', 'list'), herdr('agent', 'list'), herdr('tab', 'list'), herdr('workspace', 'list')]);
+/** herdr's four lists joined into one row per seat pane. */
+function agentRows({ panes, agents, tabs, workspaces }) {
   const byPane = new Map(agents.map(a => [a.pane_id, a]));
   const tabById = new Map(tabs.map(t => [t.tab_id, t]));
   const wsById = new Map(workspaces.map(w => [w.workspace_id, w]));
-  const all = seatPanes(panes, agents).map(p => {
+  return seatPanes(panes, agents).map(p => {
     const a = byPane.get(p.pane_id) || {};
     return { ref: p.pane_id, label: p.label || `${wsById.get(p.workspace_id)?.label || p.workspace_id} / ${tabById.get(p.tab_id)?.label || p.tab_id}`,
       status: ['working', 'idle', 'blocked', 'done'].includes(a.agent_status) ? a.agent_status : 'unknown',
       now: (a.terminal_title_stripped || p.terminal_title || '').replace(/^[^\w#]+/, ''), sandbox: null, session: a.agent_session?.value || null, terminal: p.terminal_id || null, name: a.name || null, agent: a.agent || null,
       workspace: wsById.get(p.workspace_id)?.label || '', tab: tabById.get(p.tab_id)?.label || '' };
   });
+}
+
+/**
+ * The blocked-only read (W-1281): herdr's agent list, then labels and the visible screen only when a pane is blocked.
+ * With none blocked, the rows carry ids for labels. A screen that can't be read leaves `dialog` unset (unknown).
+ */
+export async function listBlocked({ herdr = herdrRaw, read = ref => run('herdr', ['pane', 'read', ref, '--source', 'visible', '--lines', '40'], { timeout: 5000 }).then(r => r.stdout) } = {}) {
+  const { agents } = await herdr('agent', 'list');
+  if (!agents.some(a => a.agent_status === 'blocked')) return agentRows({ panes: agents, agents, tabs: [], workspaces: [] });
+  const [{ panes }, { tabs }, { workspaces }] = await Promise.all([herdr('pane', 'list'), herdr('tab', 'list'), herdr('workspace', 'list')]);
+  const rows = agentRows({ panes, agents, tabs, workspaces });
+  await Promise.all(rows.filter(a => a.status === 'blocked').map(async a => {
+    const screen = await read(a.ref).catch(() => null);
+    // W-995: the dialog, letters only, so the next dialog after an approval is a new episode.
+    if (screen != null) Object.assign(a, { screen: createHash('sha1').update(screen.replace(/[^A-Za-z]+/g, '')).digest('hex').slice(0, 12), dialog: dialogOnScreen(screen) });
+  }));
+  return rows;
+}
+
+/** @param {Record<string, ManualPair>} pairs @returns {Promise<Fleet>} */
+export async function list(pairs = {}) {
+  const [{ panes }, { agents }, { tabs }, { workspaces }] = await Promise.all([herdr('pane', 'list'), herdr('agent', 'list'), herdr('tab', 'list'), herdr('workspace', 'list')]);
+  const all = agentRows({ panes, agents, tabs, workspaces });
   await Promise.all(all.map(async a => { a.sandbox = await sandboxOf(a.ref).catch(() => null); }));
   // W-1050: a host Claude session's own record of its permission mode; a sandbox's log isn't on the host.
   for (const a of all.filter(a => a.agent === 'claude' && a.session && !a.sandbox)) { try { a.permissionMode = permissionMode(a.session); } catch { a.permissionMode = null; } }
@@ -69,8 +91,7 @@ export async function list(pairs = {}) {
   await Promise.all(all.filter(a => ['done', 'idle', 'blocked'].includes(a.status)).map(async a => {
     try {
       const { stdout } = await run('herdr', ['pane', 'read', a.ref, '--source', 'visible', '--lines', a.status === 'blocked' ? '40' : '8'], { timeout: 5000 });
-      // W-995: a blocked pane's dialog, letters only, so the next dialog after an approval is a new episode.
-      Object.assign(a, a.status === 'blocked' ? { screen: createHash('sha1').update(stdout.replace(/[^A-Za-z]+/g, '')).digest('hex').slice(0, 12), dialog: dialogOnScreen(stdout) } : { ...parseFooter(stdout), jobsSource: 'herdr pane read (visible footer)' }, { loginNeeded: loginPrompt(stdout.split('\n').slice(-8).join('\n')) });
+      Object.assign(a, a.status === 'blocked' ? {} : { ...parseFooter(stdout), jobsSource: 'herdr pane read (visible footer)' }, { loginNeeded: loginPrompt(stdout.split('\n').slice(-8).join('\n')) });
     } catch { a.jobs = null; }
   }));
   const byLabel = new Map(all.map(a => [a.label, a]));
