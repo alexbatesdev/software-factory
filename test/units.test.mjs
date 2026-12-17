@@ -172,6 +172,27 @@ test('the audit names each contradiction once per record and kind, with evidence
   assert.deepEqual(contradictions(state, { now }).map(c => c.kind).includes('merged-awaiting'), false, 'no fresh PR read: no merge claim');
 });
 
+test('a job blocked on a record that finished, with no resume sent, reaches the lead once it has waited past the limit (W-1294: W-708 R50 on W-652)', async () => {
+  const { derivedCtx } = await import('../core/store.mjs');
+  const blockedAt = '2026-12-16T22:14:51.539Z', doneAt = '2026-12-17T16:59:00.000Z';
+  const job = (id, extra = {}) => ({ id, phase: 'fixes', stream: 'sup: stream-2', updatedAt: blockedAt, updates: [], findings: [],
+    assignments: [{ id: 'R50', kind: 'fixes', status: 'blocked', version: 2, waitingOn: 'W-652', at: blockedAt, history: [{ status: 'queued', at: blockedAt }] }], ...extra });
+  const state = {
+    work: { 'W-652': { id: 'W-652', kind: 'factory', phase: 'done', updatedAt: doneAt, updates: [] }, 'W-708': job('W-708', { requests: [{ id: 'R50', type: 'fixes', findings: ['F99'] }], findings: [{ id: 'F99', status: 'open' }, { id: 'F100', status: 'open', text: 'The spec changed after R49 was briefed' }] }), 'W-9': job('W-9') },
+    questions: {}, messages: { 'M-1': { about: { resume: 'W-9/R50/v2' }, at: doneAt } },
+  };
+  const audit = now => contradictions(state, { now, parkedOf: id => derivedCtx(state, id).parked }).filter(c => c.kind === 'cleared-not-resumed');
+  assert.deepEqual(audit('2026-12-17T18:00:00.000Z'), [], 'cleared an hour ago: still within the limit');
+  const [c, ...rest] = audit('2026-12-17T19:00:00.000Z');
+  assert.deepEqual(rest, [], 'a job told to resume is the other check');
+  assert.equal(c.id, 'W-708');
+  assert.match(c.evidence, /R50 \(fixes\) has been blocked on W-652 since 2026-12-16T22:14:51.539Z; that cleared by 2026-12-17T16:59:00.000Z/);
+  assert.match(c.evidence, /Open findings its brief predates: F100$/);
+  assert.match(c.next, /sup: stream-2 resume it now, or cancel it/);
+  state.work['W-652'].phase = 'implementation';
+  assert.deepEqual(audit('2026-12-17T19:00:00.000Z'), [], 'a blocker still open is no contradiction');
+});
+
 test('the contradiction audit names a record once per kind, and leaves held factory records alone (review of 8fb142f)', () => {
   const now = '2026-11-10T12:00:00.000Z', old = '2026-11-09T00:00:00.000Z';
   const state = { questions: {}, messages: {}, work: {

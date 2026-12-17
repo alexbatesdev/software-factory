@@ -530,7 +530,7 @@ async function githubTick() {
     if (contradictionsDue) {
       contradictionsDue = false;
       const lead = LEAD, told = new Set(Object.values(store.state.messages).map(m => m.about?.contradiction).filter(Boolean));
-      const found = contradictions(store.state, { prState: u => openPrs.get(u)?.state || null, now: now() }).filter(c => !told.has(`${c.kind}/${c.id}`));
+      const found = contradictions(store.state, { prState: u => openPrs.get(u)?.state || null, now: now(), parkedOf: id => derivedCtx(store.state, id, { prState: u => openPrs.get(u)?.state || null, owner: config.githubOwner }).parked }).filter(c => !told.has(`${c.kind}/${c.id}`));
       log(`audit: ${found.length} contradictions`);
       for (const c of found) apply([{ kind: 'message', payload: { to: lead, work: c.id, about: { contradiction: `${c.kind}/${c.id}` }, text: `[software factory, automated, not Alex] Contradiction on ${c.id} (${c.kind}): ${c.evidence}. Next: ${c.next}.` } }], 'factory (audit)');
     }

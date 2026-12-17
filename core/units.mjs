@@ -145,7 +145,7 @@ export function closedPrAsks(works, prs, questions = {}) {
 
 const HOUR = 3600000, ago = (now, t) => Date.parse(now) - Date.parse(t || 0);
 /** Contradictions the hourly audit routes to the factory lead (W-317): {id, kind, evidence, next}. Detects only; mergeTick repairs merges. */
-export function contradictions(state, { prState = () => null, now }) {
+export function contradictions(state, { prState = () => null, now, parkedOf = () => [] }) {
   const out = [], add = (id, kind, evidence, next) => out.some(c => c.id === id && c.kind === kind) || out.push({ id, kind, evidence, next });
   const resumedAt = Object.fromEntries(Object.values(state.messages || {}).filter(m => m.about?.resume).map(m => [m.about.resume, m.at]));
   for (const w of Object.values(state.work).filter(w => TERMINAL.includes(w.phase)))
@@ -158,6 +158,15 @@ export function contradictions(state, { prState = () => null, now }) {
       const sent = resumedAt[`${w.id}/${a.id}/v${a.version}`];
       if (a.status === 'blocked' && sent && ago(now, sent) > 2 * HOUR)
         add(w.id, 'answered-still-blocked', `${a.id} was told to resume at ${sent} (${a.waitingOn} cleared) and is still blocked`, `ask its supervisor to brief it or re-block it on what it really waits on`);
+      const p = a.status === 'blocked' && !sent && parkedOf(w.id).find(x => x.assignmentId === a.id && x.cleared);
+      const clearedAt = p && [(a.history || []).at(-1)?.at, state.work[a.waitingOn]?.updatedAt, state.questions?.[a.waitingOn]?.answer?.at].filter(Boolean).sort().at(-1);
+      // W-1294: a cleared job waits behind its busy stream with no limit; past one, the lead hears.
+      if (p && ago(now, clearedAt) > 2 * HOUR) {
+        const listed = (w.requests || []).find(r => r.id === a.id)?.findings;
+        const since = listed ? (w.findings || []).filter(f => f.status === 'open' && !listed.includes(f.id)).map(f => f.id) : [];
+        add(w.id, 'cleared-not-resumed', `${a.id} (${a.kind || 'job'}) has been blocked on ${a.waitingOn} since ${(a.history || []).at(-1)?.at}; that cleared by ${clearedAt} and no resume was sent${since.length ? `. Open findings its brief predates: ${since.join(', ')}` : ''}`,
+          `have ${w.stream || 'its supervisor'} resume it now, or cancel it if what it was for is settled`);
+      }
       const last = [a.at, ...(w.updates || []).map(u => u.at)].sort().at(-1);
       if (a.status === 'started' && ago(now, last) > 6 * HOUR)
         add(w.id, 'started-silent', `${a.id} started with no note since ${last}`, 'check the worker pane; record progress, block it, or cancel it');
