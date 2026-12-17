@@ -144,9 +144,9 @@ export function closedPrAsks(works, prs, questions = {}) {
 }
 
 const HOUR = 3600000, ago = (now, t) => Date.parse(now) - Date.parse(t || 0);
-/** Contradictions the hourly audit routes to the factory lead (W-317): {id, kind, evidence, next}. Detects only; mergeTick repairs merges. */
+/** Contradictions the hourly audit routes to the factory lead (W-317): {id, kind, evidence, next, key (told once per key)}. Detects only; mergeTick repairs merges. */
 export function contradictions(state, { prState = () => null, now, parkedOf = () => [] }) {
-  const out = [], add = (id, kind, evidence, next) => out.some(c => c.id === id && c.kind === kind) || out.push({ id, kind, evidence, next });
+  const out = [], add = (id, kind, evidence, next, key = `${kind}/${id}`) => out.some(c => c.id === id && c.kind === kind) || out.push({ id, kind, evidence, next, key });
   const resumedAt = Object.fromEntries(Object.values(state.messages || {}).filter(m => m.about?.resume).map(m => [m.about.resume, m.at]));
   for (const w of Object.values(state.work).filter(w => TERMINAL.includes(w.phase)))
     for (const a of (w.assignments || []).filter(a => ['queued', 'started', 'blocked'].includes(a.status)))
@@ -171,6 +171,11 @@ export function contradictions(state, { prState = () => null, now, parkedOf = ()
       if (a.status === 'started' && ago(now, last) > 6 * HOUR)
         add(w.id, 'started-silent', `${a.id} started with no note since ${last}`, 'check the worker pane; record progress, block it, or cancel it');
     }
+    // A record parked on a recorded wait (a project hold, a capacity stop) is already visible as waiting; its conflict waits with it.
+    const conflict = !w.waitingOn && (w.findings || []).find(f => f.status === 'open' && f.source?.type === 'conflict' && f.source.at);
+    if (conflict && ago(now, conflict.source.at) > 2 * HOUR && !(w.assignments || []).some(a => a.status === 'started'))
+      add(w.id, 'conflict-open', `${conflict.id} (${w.links?.pr || 'its PR'} conflicts with ${conflict.source.base || 'main'}) has been open since ${conflict.source.at} with no round running`,
+        `get its fixes round onto a free stream now (it is a merge of ${conflict.source.base || 'main'}), or say what holds it`, `conflict-open/${w.id}/${conflict.id}`);
     const fix = isFactoryWork(w) && !(w.externalDeps || []).length && !w.waitingOn && (w.updates || []).find(u => /\b[0-9a-f]{7,40}\b/.test(u.text || ''));
     if (fix && ago(now, w.updatedAt) > 24 * HOUR)
       add(w.id, 'factory-fix-open', `a note names a commit ("${fix.text.slice(0, 80)}") and nothing has moved since ${w.updatedAt}`, 'resolve it with that commit, or say what is left');

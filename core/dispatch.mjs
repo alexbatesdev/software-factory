@@ -63,6 +63,12 @@ const roundDone = w => {
 const running = (workers, told) => w => (BUILDING.includes(w.phase) && !waitingRequest(w, told) && !roundDone(w)) || (w.assignments || []).some(a => (a.kind !== 'review' || workers.has(a.owner)) && ['started', 'blocked'].includes(a.status));
 const workersOf = cfg => new Set(Object.values(cfg.supervisors || {}).map(s => s?.worker).filter(Boolean));
 
+const prRepo = w => prKey(w.links?.pr)?.replace(/-\d+$/, '');
+const openConflict = w => (w.findings || []).find(f => f.status === 'open' && f.source?.type === 'conflict');
+const stackParent = (w, job, works) => {
+  const mine = openConflict(w), base = job?.type === 'fixes' && job.findings?.includes(mine?.id) && mine.source.base;
+  return base ? works.find(o => o.id !== w.id && !TERMINAL.includes(o.phase) && o.links?.branch === base && prRepo(o) && prRepo(o) === prRepo(w) && openConflict(o) && !o.waitingOn) || null : null;
+};
 /** Busy streams and what holds each: running work first, then queued assignments and unacked dispatches, then draining. */
 export function busyStreams(works, cfg) {
   const labels = Object.keys(cfg.supervisors || {}), busy = new Map();
@@ -174,6 +180,9 @@ export function autoDispatchPlan(works, cfg, { terminals = [] } = {}) {
       const by = reviewing.get(onPr(w));
       if (by && by !== w.id) { wait(`${by}'s review covers this PR: one internal review per PR head (W-628)`); return; }
     }
+    // W-1300: a stacked PR merges its base after the base PR has merged main in, or it is fixed against a stale parent.
+    const parent = stackParent(w, job, works);
+    if (parent) { wait(`its base ${parent.links.branch} (${parent.id}) conflicts too; its round goes first`); return; }
     if (w.openQuestions > 0 && !pastQuestions) { wait(`${w.openQuestions} open question(s)`); return; }
     if (w.openDeps?.length) { wait(`waiting on ${w.openDeps.join(', ')}`); return; }
     if (w.externalDeps?.length) { wait(`external dependency: ${w.externalDeps.map(d => d.text || d.ref).join('; ')}`); return; }

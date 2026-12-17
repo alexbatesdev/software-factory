@@ -193,6 +193,20 @@ test('a job blocked on a record that finished, with no resume sent, reaches the 
   assert.deepEqual(audit('2026-12-17T19:00:00.000Z'), [], 'a blocker still open is no contradiction');
 });
 
+test('a conflict open past two hours with no round running reaches the lead, once per finding (W-1300: #9485 on W-1003)', () => {
+  const opened = '2026-12-17T22:37:09.608Z';
+  const rec = (extra = {}) => ({ id: 'W-1003', phase: 'fixes', stream: 'sup: stream-2', updatedAt: opened, updates: [], links: { pr: 'https://github.com/acme/app/pull/9485' },
+    findings: [{ id: 'F10', status: 'open', source: { type: 'conflict', head: '2c1e72b', at: opened } }], assignments: [], ...extra });
+  const audit = (w, now = '2026-12-18T00:40:00.000Z') => contradictions({ questions: {}, messages: {}, work: { [w.id]: w } }, { now }).filter(c => c.kind === 'conflict-open');
+  assert.deepEqual(audit(rec(), '2026-12-17T23:40:00.000Z'), [], 'an hour old: within the limit');
+  const [c] = audit(rec());
+  assert.match(c.evidence, /F10 \(https:\/\/github.com\/acme\/app\/pull\/9485 conflicts with main\) has been open since 2026-12-17T22:37:09.608Z with no round running/);
+  assert.equal(c.key, 'conflict-open/W-1003/F10', 'the next conflict on the same record is news again');
+  assert.deepEqual(audit(rec({ assignments: [{ id: 'R8', kind: 'fixes', status: 'started', at: opened }] })), [], 'a running round is on it');
+  assert.deepEqual(audit(rec({ waitingOn: { who: 'project code-complete', what: 'the planning PR merges last' } })), [], 'a record parked on a recorded wait is already visible');
+  assert.deepEqual(audit(rec({ findings: [{ id: 'F10', status: 'resolved', source: { type: 'conflict', head: '2c1e72b', at: opened } }] })), []);
+});
+
 test('the contradiction audit names a record once per kind, and leaves held factory records alone (review of 8fb142f)', () => {
   const now = '2026-11-10T12:00:00.000Z', old = '2026-11-09T00:00:00.000Z';
   const state = { questions: {}, messages: {}, work: {

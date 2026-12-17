@@ -530,9 +530,9 @@ async function githubTick() {
     if (contradictionsDue) {
       contradictionsDue = false;
       const lead = LEAD, told = new Set(Object.values(store.state.messages).map(m => m.about?.contradiction).filter(Boolean));
-      const found = contradictions(store.state, { prState: u => openPrs.get(u)?.state || null, now: now(), parkedOf: id => derivedCtx(store.state, id, { prState: u => openPrs.get(u)?.state || null, owner: config.githubOwner }).parked }).filter(c => !told.has(`${c.kind}/${c.id}`));
+      const found = contradictions(store.state, { prState: u => openPrs.get(u)?.state || null, now: now(), parkedOf: id => derivedCtx(store.state, id, { prState: u => openPrs.get(u)?.state || null, owner: config.githubOwner }).parked }).filter(c => !told.has(c.key));
       log(`audit: ${found.length} contradictions`);
-      for (const c of found) apply([{ kind: 'message', payload: { to: lead, work: c.id, about: { contradiction: `${c.kind}/${c.id}` }, text: `[software factory, automated, not Alex] Contradiction on ${c.id} (${c.kind}): ${c.evidence}. Next: ${c.next}.` } }], 'factory (audit)');
+      for (const c of found) apply([{ kind: 'message', payload: { to: lead, work: c.id, about: { contradiction: c.key }, text: `[software factory, automated, not Alex] Contradiction on ${c.id} (${c.kind}): ${c.evidence}. Next: ${c.next}.` } }], 'factory (audit)');
     }
     await syncResolvedThreads(store, gh, now, { me: config.githubLogin, prState: u => openPrs.get(u)?.state || null });
     // Read fresh each tick, so a dashboard flip or a config.json edit applies with no restart (W-639, W-640, W-885).

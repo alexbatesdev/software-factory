@@ -400,6 +400,26 @@ test('a fixes round whose own stream is free stays there, and one Alex pinned wa
   assert.equal(pinned['W-71'].action, null); assert.match(pinned['W-71'].reason, /busy with W-235.*pinned/);
 });
 
+// W-1300 (Alex 12-17: "does the factory actively check for and fix PRs with merge conflicts?"): W-1002's #9482 conflicted with its
+// base branch and W-1003's #9485 with main minutes after #9440 merged, and each round queued behind larger work.
+const conflicted = (id, base, over = {}) => fixesWaiting(id, { links: { pr: `https://github.com/acme-org/app/pull/${id.slice(2)}`, branch: `b/${id}` },
+  findings: [{ id: 'F1', status: 'open', source: { type: 'conflict', head: 'h1', at: '2026-12-17T22:32:00Z', ...(base && { base }) } }],
+  requests: [{ id: 'R5', type: 'fixes', by: 'github', ack: null, head: 'h1', delivery: 'pending', findings: ['F1'] }], ...over });
+
+test('a stacked PR\'s conflict round waits while its base PR has its own conflict open, then goes (W-1300)', () => {
+  const parent = conflicted('W-1001', null, { links: { pr: 'https://github.com/acme-org/app/pull/9440', branch: 'alex/global-search/41718055-ranking' } });
+  const child = conflicted('W-1002', 'alex/global-search/41718055-ranking');
+  const p = plan([parent, child]);
+  assert.equal(p['W-1002'].action, null);
+  assert.match(p['W-1002'].reason, /its base alex\/global-search\/41718055-ranking \(W-1001\) conflicts too/);
+  assert.ok(p['W-1001'].action, 'the parent goes');
+  const merged = { ...parent, findings: [{ ...parent.findings[0], status: 'resolved' }], requests: [] };
+  assert.ok(plan([merged, child])['W-1002'].action, 'the parent merged main in, so the child goes');
+  assert.ok(plan([{ ...parent, waitingOn: { who: 'project code-complete', what: 'hold' } }, child])['W-1002'].action, 'a parent held on a recorded wait does not hold the child');
+  const otherRepo = { ...parent, links: { ...parent.links, pr: 'https://github.com/acme-org/other/pull/1' } };
+  assert.ok(plan([otherRepo, child])['W-1002'].action, 'a branch of the same name in another repo is not its base');
+});
+
 test('a fixes round already told to its stream stays with it, so no supervisor holds a stale notice (W-505)', () => {
   const running = loose('W-235', { phase: 'implementation', stream: S1, owner: S1, assignments: [{ id: 'R9', kind: 'implementation', status: 'started' }] });
   const p = Object.fromEntries(autoDispatchPlan([running, fixesWaiting('W-71')], { ...cfg, toldRequests: new Set(['W-71/R5']) }).map(x => [x.id, x]));

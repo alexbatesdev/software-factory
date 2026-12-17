@@ -601,6 +601,8 @@ test('a red build or a conflict at the head reopens reviewed work as fixes, once
   const red = observeHealth(w, { head: H, conflict: true, failing: ['ci/circleci: test'] }, ctx());
   assert.equal(red.phase, 'fixes');
   assert.deepEqual(red.findings.map(f => f.source.type), ['conflict', 'ci']);
+  assert.ok(red.findings[0].source.at, 'a conflict records when it opened, so the audit can age it (W-1300)');
+  assert.equal(observeHealth(w, { head: H, conflict: true, base: 'alex/stack/parent' }, ctx()).findings[0].source.base, 'alex/stack/parent', 'and which base it conflicts with');
   assert.equal(red.requests.at(-1).type, 'fixes');
   assert.equal(observeHealth(red, { head: H, conflict: true, failing: ['ci/circleci: test'] }, ctx()), red, 'the same commit is never assessed twice');
   assert.equal(observeHealth(w, { head: 'bbbbbbb2', failing: ['x'] }, ctx()), w, 'a read of another commit says nothing about this head');
