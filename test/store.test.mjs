@@ -451,6 +451,23 @@ test("a record on a shared PR isn't reviewed while another record's fixes round 
   assert.equal(held().reasons.some(r => /W-77/.test(r)), false, 'clear once the sibling is settled');
 });
 
+test("a ready record drops back when a same-PR sibling's fixes round starts, and a record on another PR stays ready (W-1289)", () => {
+  const s = openStore();
+  const pr = 'https://github.com/acme-org/app/pull/8245';
+  const at = ctx({ now: '2026-11-21T05:00:00.000Z', by: 'sup: stream-1' });
+  for (const id of ['W-77', 'W-144', 'W-9']) {
+    s.append({ kind: 'import', target: `work/${id}`, payload: { id, title: id, phase: 'intake', kind: 'build', links: { pr: id === 'W-9' ? 'https://github.com/acme-org/app/pull/1' : pr }, assignments: [], requests: [], updates: [], aliases: [], reviews: [], findings: [], checks: [], criteria: [], related: [] } }, at);
+    for (const to of ['ready', 'queued', 'implementation']) s.append(ev(id, { type: 'transition', to, owner: 'sup: stream-1' }), at);
+    s.append(ev(id, { type: 'implementation_done', head: 'e803438' }), at);
+  }
+  for (const id of ['W-144', 'W-9']) s.append(ev(id, { type: 'review', head: 'e803438', by: 'R1', result: 'clean' }), at);
+  for (const id of ['W-144', 'W-9']) s.state.work[id].phase = 'ready_for_human';
+  s.append(ev('W-77', { type: 'assign', assignmentId: 'A9', kind: 'fixes', owner: 'sbx: stream-1', status: 'started', evidence: 'R30' }), at);
+  assert.equal(s.state.work['W-144'].phase, 'rereview');
+  assert.match(s.state.work['W-144'].updates.at(-1).text, /W-77's fixes round \(A9\) is changing this PR/);
+  assert.equal(s.state.work['W-9'].phase, 'ready_for_human');
+});
+
 test('W-840: the replay check names the first logged event this code refuses, and writes nothing', () => {
   const path = join(mkdtempSync(join(tmpdir(), 'sf-store-')), 'factory.db');
   const s = openStore(path);

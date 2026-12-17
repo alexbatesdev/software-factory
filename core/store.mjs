@@ -38,7 +38,7 @@ export function supportChain(state, id, seen = new Set(), now = SAME_WORK_BOTH_F
   seen.add(id);
   // W-719: a support mark Alex cleared (triage support: false) also stops what the record would inherit.
   if (w.support === false) return [w];
-  const partners = now >= SAME_WORK_BOTH_FROM ? sameWorkPartners(state.work, id) : (w.related || []).filter(r => r.kind === 'same-work').map(r => r.to);
+  const partners = now >= SAME_WORK_BOTH_FROM ? (scan ? scan.partners.get(id) || [] : sameWorkPartners(state.work, id)) : (w.related || []).filter(r => r.kind === 'same-work').map(r => r.to);
   return [w, ...[w.proposedFrom, w.parent, ...partners].flatMap(r => r ? supportChain(state, r, seen, now) : [])];
 }
 /** W-685: the Teamwork thread a support record's intake covers (its own, or the nearest along its chain), and whether any task exists to read. */
@@ -87,11 +87,23 @@ export function derivedCtx(state, id, { prState = () => null, owner, now } = {})
   };
 }
 
+// Only set inside finish's ready loop, where normalize changes neither links nor related, so the index stays true.
+let scan = null;
+function scanIndex(works) {
+  const byPr = new Map(), partners = new Map(), add = (m, k, v) => m.set(k, [...(m.get(k) || []), v]);
+  for (const o of Object.values(works)) {
+    const k = prKey(o.links?.pr); if (k) add(byPr, k, o.id);
+    for (const r of o.related || []) if (r.kind === 'same-work') { add(partners, o.id, r.to); add(partners, r.to, o.id); }
+  }
+  for (const [k, v] of partners) partners.set(k, [...new Set(v)]);
+  return { byPr, partners };
+}
+
 // W-646: a PR is reviewed as a whole, so another live record's fixes round or open review findings on it hold this one.
 function samePrHolds(state, w) {
   const key = prKey(w?.links?.pr);
   if (!key) return [];
-  return Object.values(state.work).filter(o => o.id !== w.id && !W.TERMINAL.includes(o.phase) && prKey(o.links?.pr) === key).flatMap(o => {
+  return (scan ? (scan.byPr.get(key) || []).map(i => state.work[i]) : Object.values(state.work)).filter(o => o.id !== w.id && !W.TERMINAL.includes(o.phase) && prKey(o.links?.pr) === key).flatMap(o => {
     const run = [...(o.assignments || [])].reverse().find(a => W.BUILDING.includes(a.kind) && W.LIVE_ASSIGNMENT.includes(a.status));
     const open = (o.findings || []).filter(f => f.status === 'open' && f.reviewHead);
     return [...(run ? [`${o.id}'s ${run.kind} round (${run.id}) is changing this PR`] : []), ...(open.length ? [`${o.id} has ${open.length} open review finding(s) on this PR`] : [])];
@@ -268,8 +280,10 @@ function finish(state, row, observed, touched, supervisors) {
     for (const r of Object.values(state.work)) if (r.waitingOn?.who === t.id)
       state.work[r.id] = { ...r, waitingOn: null, updates: [...r.updates, { at: observed.now, by: observed.by, text: `No longer waiting on ${t.id}: it is ${t.phase}.` }] };
   // Ready labels drop as soon as a dependency regresses, not only on the item's own events. Never pass on this row's observations.
-  for (const [wid, w] of Object.entries(state.work)) {
-    if (['ready_for_human', 'awaiting_human_approval'].includes(w.phase)) state.work[wid] = W.normalize(w, { now: observed.now, by: 'board', ...derivedCtx(state, wid, { now: observed.now }) });
+  const ready = Object.keys(state.work).filter(wid => ['ready_for_human', 'awaiting_human_approval'].includes(state.work[wid].phase));
+  if (ready.length) {
+    scan = scanIndex(state.work);
+    try { for (const wid of ready) state.work[wid] = W.normalize(state.work[wid], { now: observed.now, by: 'board', ...derivedCtx(state, wid, { now: observed.now }) }); } finally { scan = null; }
   }
   state.seq = row.seq;
 }
