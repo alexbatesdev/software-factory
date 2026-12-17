@@ -86,4 +86,6 @@ export function workerTuning(cfg, agent, w = {}) {
 export const codexReviewTuning = (cfg, work) => workerTuning(cfg, 'codex', work.effort === 'xhigh' ? work : {});
 
 /** W-1048: each `gh pr edit` waits at a managed permission prompt, so a worker batches PR title and body edits. */
+// W-1288 (Alex 12-17): nobody sits at a worker's pane, so a native question stalls the job unseen.
+export const QUESTION_RULE = 'Never ask an interactive question (Codex\'s question prompt, Claude\'s AskUserQuestion): nobody is at your pane. A decision you can\'t default from the brief goes on the factory as a progress note on your W-n that starts with Decision needed:, with the question, the options and your recommendation; then carry on with what it doesn\'t block, or stop. Your supervisor raises it as a factory question.';
 export const PR_EDIT_RULE = 'PR title and description: put the attribution line in the body at gh pr create, and make at most one gh pr edit per round, at its end, with every title and body change in it. Never use gh api to edit a PR instead.';

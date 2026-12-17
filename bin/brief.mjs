@@ -5,11 +5,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { list, copyIn } from '../fleet/herdr.mjs';
-import { PR_EDIT_RULE } from '../core/agents.mjs';
+import { PR_EDIT_RULE, QUESTION_RULE } from '../core/agents.mjs';
 
 // W-1018: every brief brings the job-worktree script, so a worker never improvises setup in its clone.
 const SETUP = fileURLToPath(new URL('./job-worktree.sh', import.meta.url));
-export const promptText = (brief, setup) => `Supervisor brief: read ${brief} and execute it now. Make any job worktree with sh ${setup} <name> <sha> [branch], and push with git push origin HEAD:<branch>; never change a branch or upstream in the clone. ${PR_EDIT_RULE}`;
+export const promptText = (brief, setup) => `Supervisor brief: read ${brief} and execute it now. Make any job worktree with sh ${setup} <name> <sha> [branch], and push with git push origin HEAD:<branch>; never change a branch or upstream in the clone. ${QUESTION_RULE} ${PR_EDIT_RULE}`;
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [label, ...files] = process.argv.slice(2);
