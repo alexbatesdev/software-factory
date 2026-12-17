@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { permissionMode } from './context.mjs';
-import { parseFooter, loginPrompt, dialogOnScreen, layoutIssues, RESERVED, REVIEWS } from './status.mjs';
+import { parseFooter, loginPrompt, dialogOnScreen, dialogText, layoutIssues, RESERVED, REVIEWS } from './status.mjs';
 import { ORCHESTRATOR_TAB, WORKER_TAB as WORKER_TAB_LABEL } from './factory.mjs';
 
 /**
@@ -74,7 +74,7 @@ export async function listBlocked({ herdr = herdrRaw, read = ref => run('herdr',
   await Promise.all(rows.filter(a => a.status === 'blocked').map(async a => {
     const screen = await read(a.ref).catch(() => null);
     // W-995: the dialog, letters only, so the next dialog after an approval is a new episode.
-    if (screen != null) Object.assign(a, { screen: createHash('sha1').update(screen.replace(/[^A-Za-z]+/g, '')).digest('hex').slice(0, 12), dialog: dialogOnScreen(screen) });
+    if (screen != null) Object.assign(a, { screen: createHash('sha1').update(dialogText(screen).replace(/[^A-Za-z]+/g, '')).digest('hex').slice(0, 12), dialog: dialogOnScreen(screen) });
   }));
   return rows;
 }

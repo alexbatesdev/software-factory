@@ -55,7 +55,7 @@ import { retainArtifacts, unretainedStreams, storeBytes, looksSecret } from '../
 import { readReport, readUsage } from '../hosts/sbx.mjs';
 import { contextNotices, readSeatContext, readQuotaEvidence, readQuotaUsage } from '../fleet/context.mjs';
 import { readFile } from 'node:fs/promises';
-import { backup, backupPlan, verifyBackup } from './backup.mjs';
+import { backup, backupPlan, verifyApart } from './backup.mjs';
 import { createRuntimeLog } from '../core/runtime-log.mjs';
 import { captureManifests, manifestsDue } from '../core/manifest.mjs';
 import { outcomes, outcomesMarkdown, codexSinceOf, scorecard, scorecardEnabled, scorecardMarkdown } from '../core/outcomes.mjs';
@@ -863,7 +863,7 @@ const BACKUP = backupPlan(config);
 async function backupTick() {
   if (DRY) return;
   const { root, keep } = BACKUP, day = now().slice(0, 10);
-  const r = verifyBackup(backup({ db: DB, root: ARTIFACTS, to: join(root, day) }));
+  const r = await verifyApart(backup({ db: DB, root: ARTIFACTS, to: join(root, day) }));
   log(`backup ${day}: ${r.events} events, ${r.artifacts} artifacts${r.problems.length ? `, PROBLEMS: ${r.problems.join('; ')}` : ', verified'}`);
   for (const d of readdirSync(root).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().slice(0, -keep)) rmSync(join(root, d), { recursive: true, force: true });
 }

@@ -3,6 +3,7 @@
 //   node bin/backup.mjs --verify <dir>  → replay the copy and check every retained file's hash
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -37,6 +38,10 @@ export function verifyBackup(dir) {
   }
   return { events: store.rows().length, artifacts: retained.length, problems };
 }
+
+/** verifyBackup in a child process: the replay takes minutes, and the server's loops must keep running meanwhile (W-1287). */
+export const verifyApart = dir => new Promise((resolve, reject) => execFile(process.execPath, [fileURLToPath(import.meta.url), '--verify', dir], { maxBuffer: 1 << 20 },
+  (e, out) => { try { const { dir: _, ...r } = JSON.parse(out); resolve(r); } catch { reject(e || new Error(`backup verify printed nothing for ${dir}`)); } }));
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');

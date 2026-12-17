@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openStore } from '../core/store.mjs';
 import { parseLink, retainArtifacts, ARTIFACTS_FROM } from '../core/artifacts.mjs';
-import { backup, verifyBackup } from '../bin/backup.mjs';
+import { backup, verifyBackup, verifyApart } from '../bin/backup.mjs';
 
 // Evolution phase 1 step 2: review evidence outlives the worker and its sandbox.
 const SUP = 'sup: stream-1', T = '2026-11-13T12:00:00.000Z', HEAD = 'a'.repeat(40);
@@ -88,8 +88,17 @@ test('a backup restores to an isolated folder: the db replays and every retained
   backup({ db, root, to });
   assert.ok(existsSync(join(to, 'factory.db')));
   assert.deepEqual(verifyBackup(to), { events: 1, artifacts: 1, problems: [] });
+  assert.deepEqual(await verifyApart(to), { events: 1, artifacts: 1, problems: [] }, 'the server verifies in a child process with the same result');
   writeFileSync(join(to, 'artifacts', sha('hi').slice(0, 2), sha('hi')), 'tampered');
   assert.equal(verifyBackup(to).problems.length, 1);
+  assert.equal((await verifyApart(to)).problems.length, 1, 'a failed verify still reports its problems');
+  await assert.rejects(verifyApart(join(dir, 'spamton-none')));
+});
+
+test('the server never replays a backup on its own event loop, which froze every watcher for minutes (W-1287)', () => {
+  const live = readFileSync(new URL('../bin/live.mjs', import.meta.url), 'utf8');
+  assert.match(live.match(/async function backupTick\(\) \{[\s\S]*?\n\}/)[0], /await verifyApart\(/);
+  assert.doesNotMatch(live, /verifyBackup/);
 });
 
 test('a cold reader gets the retained report from the factory by its hash, and the record lists its artifacts', async () => {

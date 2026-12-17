@@ -122,3 +122,19 @@ test('the blocked poll reads screens only for blocked panes, and stops at the ag
   const unread = await poll('blocked', () => { throw new Error('timeout'); });
   assert.equal(unread.rows[0].dialog, undefined, 'an unread screen stays unknown, so it still alerts');
 });
+
+test('a Codex question queued under a working turn is a dialog, and the output scrolling above it is still the same episode (W-1287)', async () => {
+  const codex = output => `• Explored\n  └ ${output}\n\n• Working (10m 59s • esc to interrupt) · 2 background terminals running · /ps to view\n\n• Queued follow-up inputs\n  ? 1 question\n    shift+← to answer\n\n› Ask Codex to do anything\n\n  GPT-6.2-Sol medium · /Users/alex.bates/Code/repos/built-rails-a\n  ← for agents · ? for shortcuts`;
+  const agents = [{ pane_id: 'p-9', tab_id: 't1', workspace_id: 'w1', terminal_id: 'x9', agent: 'codex', agent_status: 'blocked' }];
+  const lists = { agent: { agents }, pane: { panes: agents.map(p => ({ ...p, label: 'sbx: stream-2' })) }, tab: { tabs: [] }, workspace: { workspaces: [] } };
+  const read = async text => (await listBlocked({ herdr: async what => lists[what], read: async () => text }))[0];
+  const first = await read(codex('Read w1005-r16-f18-explain.sql')), later = await read(codex('List brakeman\n    + Show details'));
+  assert.deepEqual([first.dialog, later.dialog], [true, true]);
+  assert.equal(later.screen, first.screen, 'new output above the question is not a new dialog');
+  const newId = ids(), w = row => worker('blocked', { ref: 'p-9', label: 'sbx: stream-2', agent: 'codex', dialog: row.dialog, screen: row.screen });
+  let eps = reconcile({}, [w(first), unblocker()], opts(newId));
+  eps[nextAlert(eps, unblocker()).ids[0]].notification = 'notified';
+  eps = reconcile(eps, [w(later), unblocker()], opts(newId));
+  assert.deepEqual([Object.keys(eps), nextAlert(eps, unblocker())], [['block-1'], null], 'told once');
+  assert.ok(!(await read(codex('x').replace(/• Queued[\s\S]*?to answer\n/, ''))).dialog, 'the same screen with no queued question is no dialog');
+});

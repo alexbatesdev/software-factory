@@ -16,8 +16,12 @@ export function parseFooter(text) {
 
 // W-1049: herdr can call a pane blocked with no dialog showing (a banner, a relaunch); only a visible choice is one.
 const DIALOG = /^\s*[❯›>]\s*1\.\s|Do you want to |Would you like to |esc to cancel/im;
+// W-1287: Codex keeps working while a question waits under its output, behind "shift+← to answer".
+const QUEUED_QUESTION = /^[^\n]*Queued follow-up inputs[\s\S]*\?\s*\d+\s+questions?\b[\s\S]*shift\+(?:←|left) to answer/im;
 /** Whether the visible screen shows a dialog waiting on an answer. */
-export const dialogOnScreen = text => DIALOG.test(String(text || ''));
+export const dialogOnScreen = text => DIALOG.test(String(text || '')) || QUEUED_QUESTION.test(String(text || ''));
+/** The part of the screen that names the dialog: a queued question's block, not the output still scrolling above it. */
+export const dialogText = text => String(text || '').match(QUEUED_QUESTION)?.[0] ?? String(text || '');
 
 /**
  * W-1050: a Claude pane not in its expected permission mode (auto on the host, bypass in a sandbox), or null.
