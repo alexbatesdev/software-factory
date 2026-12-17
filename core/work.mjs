@@ -673,7 +673,9 @@ export function applyEvent(work, e, ctx) {
         // A red-CI finding settles only with its verdict (flake, red on main) or a fix, never by a decline (W-810: W-708 F71).
         const assessed = f => !(f.source?.type === 'ci' && ctx.now >= DECLINE_SPARES_CI_FROM);
         const later = w.requests.filter(x => x.type === 'fixes' && x.at > r.at);
-        const own = f => !r.findings || ctx.now < DECLINE_OWN_FINDINGS_FROM || r.findings.includes(f.id) || !later.some(x => x.findings?.includes(f.id));
+        const carried = f => later.some(x => x.findings?.includes(f.id));
+        // W-1290: a finding a later fixes request still carries stays open for that round, even when this one listed it too.
+        const own = f => ctx.now >= DECLINE_SPARES_CARRIED_FROM ? !carried(f) : !r.findings || ctx.now < DECLINE_OWN_FINDINGS_FROM || r.findings.includes(f.id) || !carried(f);
         const open = w.findings.filter(f => f.status === 'open' && own(f)), ci = open.filter(f => !assessed(f));
         for (const f of open.filter(assessed)) Object.assign(f, { status: 'accepted', note: `Declined with ${r.id} by ${e.by}${e.note ? `: ${e.note}` : ''}`, at: ctx.now });
         if (ci.length) note(w, ctx, `${ci.map(f => f.id).join(', ')} (red CI) stay${ci.length > 1 ? '' : 's'} open: a decline doesn't assess CI. Settle with settle_finding: "flake: <test>", "red on main: <test>", or the fixing commit (W-810).`);
@@ -1330,6 +1332,7 @@ function settleStaleFixes(w, ctx) {
 const pendingFixes = (w, ctx) => { settleStaleFixes(w, ctx); return w.requests.some(r => r.type === 'fixes' && !r.ack); };
 const fixesRequest = (w, ctx, by) => (settleStaleFixes(w, ctx), { id: nextId(w.requests, 'R'), type: 'fixes', at: ctx.now, by, delivery: 'pending', ack: null, head: w.head, findings: w.findings.filter(f => f.status === 'open').map(f => f.id) });
 const DECLINE_OWN_FINDINGS_FROM = '2026-12-10T12:00:00.000Z';
+const DECLINE_SPARES_CARRIED_FROM = '2026-12-17T17:00:00.000Z';
 const GH_FLAKE_FROM = '2026-12-14T23:30:00.000Z';
 /** W-991: fixes requests a supervisor took (received) whose findings all settled since, with no round of its own stream done after it took them. */
 export function settledRequests(works, workerOf = () => null) {

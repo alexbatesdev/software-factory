@@ -1156,6 +1156,22 @@ test('a fixes request a later round settled tells its supervisor, and its declin
   assert.deepEqual(settledRequests({ 'W-1': ran }, l => l === S1 ? 'sbx: stream-1' : null), [], 'its own stream took a round after the ack');
 });
 
+test('declining a fixes request leaves open a finding a later fixes request still carries (W-1290: W-1006 R10 accepted F17 that R11 carries)', () => {
+  const H1 = 'a71c77f6', at = now => ctx({ now }), S1 = 'sup: stream-2';
+  let w = run(updateWork(build(), { links: { pr: PR } }, ctx()), { type: 'transition', to: 'ready' }, { type: 'transition', to: 'queued' },
+    { type: 'transition', to: 'implementation', owner: 'sbx: s' }, { type: 'implementation_done', head: H1 });
+  w = observeHealth(w, { head: H1, conflict: true }, at('2026-12-17T16:00:00.000Z'));
+  const r10 = w.requests.at(-1), [f17] = r10.findings;
+  w = applyEvent(w, { type: 'ack', requestId: r10.id, outcome: 'received', by: S1 }, at('2026-12-17T16:01:00.000Z')).work;
+  w = observeHealth(w, { head: H1, conflict: true, failing: ['Run JS/TS tests'] }, at('2026-12-17T16:10:00.000Z'));
+  const r11 = w.requests.at(-1);
+  assert.notEqual(r11.id, r10.id);
+  assert.ok(r11.findings.includes(f17), 'the later round carries it');
+  const decline = { type: 'ack', requestId: r10.id, outcome: 'declined', by: S1, note: 'Duplicate scope: R11 covers it' };
+  assert.equal(applyEvent(w, decline, at('2026-12-17T16:30:00.000Z')).work.findings.find(f => f.id === f17).status, 'accepted', 'replayed as recorded before the rule');
+  assert.equal(applyEvent(w, decline, at('2026-12-17T17:29:03.446Z')).work.findings.find(f => f.id === f17).status, 'open');
+});
+
 test('a declined fixes request still settles a finding that joined it with no request of its own, and settling without a new head sends no notice (W-991)', () => {
   const H1 = 'a71c77f6', at = now => ctx({ now }), S1 = 'sup: stream-1';
   let w = run(updateWork(build(), { links: { pr: PR } }, ctx()), { type: 'transition', to: 'ready' }, { type: 'transition', to: 'queued' },
