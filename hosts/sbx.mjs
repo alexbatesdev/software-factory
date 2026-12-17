@@ -350,13 +350,15 @@ export async function installBoardMcp(sandbox, { port = 4849 } = {}) {
 
 const herdr = (...a) => run('herdr', a, { timeout: 30000 });
 const atShell = async worker => !(await herdr('pane', 'process-info', '--pane', worker.ref)).stdout.includes('bridge.mjs');
-/** The key that moves a quit along: Exit in Claude's "Background work is running" dialog, Enter when the quit command sits unsent in the input box (W-326), else null. */
+/** The key that moves a quit along: Esc out of Codex's Agent command center, Exit in Claude's "Background work is running" dialog, Enter when the quit command sits unsent in the input box (W-326), else null. */
 export function exitChoice(screen, quit) {
   const m = /Background work is running[\s\S]*?(\d)\.\s*Exit and stop tasks/.exec(String(screen));
   if (m) return m[1];
   // W-652: Codex's rate-limit nudge sits over the prompt and swallows the quit; keep the model, and say nothing permanent.
   const k = /Approaching rate limits[\s\S]*?(\d)\.\s*Keep current model\s*$/m.exec(String(screen));
   if (k) return k[1];
+  // Codex's Agent command center covers the prompt; its footer offers "esc back" (W-652, 12-16).
+  if (/Agent command center[\s\S]*esc back\s.*enter open/i.test(String(screen))) return 'esc';
   const typed = quit ? String(screen).split('\n').map(l => /^\s*[›❯>]\s*(\S.*)$/.exec(l)?.[1].trim()).filter(Boolean) : [];
   if (typed.includes(quit)) return 'enter';
   // A dropped Enter plus a retype leaves "/quitquit" or "/quit/quit" in the box (W-652, 12-07 22:38Z): clear it and type the quit again.

@@ -371,6 +371,14 @@ test("a quit swallowed by Codex's rate-limit nudge keeps the current model, neve
   assert.match(stuckScreen(screen), /Keep current model \(never show again\).*enter select/);
 });
 
+test("a quit typed into Codex's Agent command center backs out of it first; the same words in a transcript don't (W-652)", async () => {
+  const { exitChoice, idlePrompt } = await import('../hosts/sbx.mjs');
+  const screen = '  Agent command center\n\n  › /quit\n\n  No tasks yet\n\n  esc back   enter open\n';
+  assert.equal(exitChoice(screen, '/quit'), 'esc', 'Esc, not an Enter into its search box');
+  assert.equal(exitChoice('• I closed the Agent command center.\n\n› /quit\n', '/quit'), 'enter');
+  assert.equal(idlePrompt('› Ask Codex to do anything\n'), true, 'back at the prompt, the exit loop types the quit again');
+});
+
 test('generated annotate_models schema comments in a checkout are reported but never block its recycle; a real change still does (W-688)', async () => {
   const { PREFLIGHT, parsePreflight } = await import('../hosts/sbx.mjs');
   const { execFileSync } = await import('node:child_process');
