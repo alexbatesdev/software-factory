@@ -193,6 +193,25 @@ test('a job blocked on a record that finished, with no resume sent, reaches the 
   assert.deepEqual(audit('2026-12-17T19:00:00.000Z'), [], 'a blocker still open is no contradiction');
 });
 
+test('a job blocked on a wait nothing in the factory clears reaches the lead after twelve hours, with the CI rerun path when it waits on CI (W-1294: W-1000 R6)', async () => {
+  const { derivedCtx } = await import('../core/store.mjs');
+  const blockedAt = '2026-12-17T22:34:54.297Z';
+  const rec = (waitingOn, extra = {}) => ({ id: 'W-1000', phase: 'fixes', stream: 'sup: stream-2', updatedAt: blockedAt, updates: [],
+    findings: [{ id: 'F7', status: 'open', source: { type: 'ci', head: '2f5d447' } }],
+    assignments: [{ id: 'R6', kind: 'fixes', status: 'blocked', version: 2, waitingOn, at: '2026-12-17T22:31:26.874Z', history: [{ status: 'started', at: blockedAt }] }], ...extra });
+  const audit = (w, now = '2026-12-18T11:00:00.000Z') => { const state = { questions: { 'DQ-9': { status: 'open' } }, messages: {}, work: { [w.id]: w } };
+    return contradictions(state, { now, parkedOf: id => derivedCtx(state, id).parked }).filter(c => c.kind === 'blocked-unwatched'); };
+  const wait = 'Same-head CircleCI result for F7 at 2f5d447';
+  assert.deepEqual(audit(rec(wait), '2026-12-18T10:00:00.000Z'), [], 'blocked under twelve hours: within the limit');
+  const [c] = audit(rec(wait));
+  assert.match(c.evidence, /R6 \(fixes\) has been blocked since 2026-12-17T22:34:54.297Z on "Same-head CircleCI result for F7 at 2f5d447", which nothing the factory watches will clear/);
+  assert.match(c.next, /nothing reruns CI at this head on its own: have sup: stream-2 fix F7, or settle it naming one CircleCI rerun \(DQ-332\); if trigger_run is denied to it, that is a blocker for local-head/);
+  assert.equal(c.key, 'blocked-unwatched/W-1000/R6/v2');
+  assert.match(audit(rec('the designer to reply'))[0].next, /re-block it on what clears it \(a DQ, a W-n or a PR\), resume it, or cancel it/);
+  for (const watched of ['DQ-9', 'W-652', '#9318', 'its stream recycle', 'a vendor safety stop'])
+    assert.deepEqual(audit(rec(watched)), [], `${watched} is cleared by the factory, so it is not stuck`);
+});
+
 test('a conflict open past two hours with no round running reaches the lead, once per finding (W-1300: #9485 on W-1003)', () => {
   const opened = '2026-12-17T22:37:09.608Z';
   const rec = (extra = {}) => ({ id: 'W-1003', phase: 'fixes', stream: 'sup: stream-2', updatedAt: opened, updates: [], links: { pr: 'https://github.com/acme/app/pull/9485' },

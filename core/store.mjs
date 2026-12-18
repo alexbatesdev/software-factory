@@ -82,6 +82,7 @@ export function derivedCtx(state, id, { prState = () => null, owner, now } = {})
       const safety = SAFETY_STOP.test(a.waitingOn);
       return { assignmentId: a.id, version: a.version, waitingOn: a.waitingOn, owner: a.owner || null, ...(merged && { why: `${a.waitingOn} merged on GitHub` }), ...(recycle && { recycle: true, why: 'its stream was recycled' }),
         ...(safety && { safety: true, why: 'a vendor safety stop, so it moves to a Claude stream' }),
+        watched: QUESTION_ID.test(a.waitingOn) || /^W-\d+$/.test(a.waitingOn) || PR_REF.test(a.waitingOn) || /recycle/i.test(a.waitingOn) || safety || a.kind === 'review',
         cleared: QUESTION_ID.test(a.waitingOn) ? state.questions[a.waitingOn]?.status !== 'open' : /^W-\d+$/.test(a.waitingOn) ? W.SATISFIES_DEPS.includes(rec(a.waitingOn)?.phase) : merged || recycle || safety || freshReview };
     }),
   };

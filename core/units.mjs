@@ -167,6 +167,13 @@ export function contradictions(state, { prState = () => null, now, parkedOf = ()
         add(w.id, 'cleared-not-resumed', `${a.id} (${a.kind || 'job'}) has been blocked on ${a.waitingOn} since ${(a.history || []).at(-1)?.at}; that cleared by ${clearedAt} and no resume was sent${since.length ? `. Open findings its brief predates: ${since.join(', ')}` : ''}`,
           `have ${w.stream || 'its supervisor'} resume it now, or cancel it if what it was for is settled`);
       }
+      const unwatched = a.status === 'blocked' && parkedOf(w.id).find(x => x.assignmentId === a.id && !x.watched), blockedAt = (a.history || []).at(-1)?.at || a.at;
+      if (unwatched && ago(now, blockedAt) > 12 * HOUR) {
+        const ci = /\bCI\b|circleci|rerun/i.test(a.waitingOn) && (w.findings || []).find(f => f.status === 'open' && f.source?.type === 'ci');
+        add(w.id, 'blocked-unwatched', `${a.id} (${a.kind || 'job'}) has been blocked since ${blockedAt} on "${a.waitingOn}", which nothing the factory watches will clear`,
+          ci ? `nothing reruns CI at this head on its own: have ${w.stream || 'its supervisor'} fix ${ci.id}, or settle it naming one CircleCI rerun (DQ-332); if trigger_run is denied to it, that is a blocker for local-head, not a wait`
+            : `have ${w.stream || 'its supervisor'} re-block it on what clears it (a DQ, a W-n or a PR), resume it, or cancel it`, `blocked-unwatched/${w.id}/${a.id}/v${a.version}`);
+      }
       const last = [a.at, ...(w.updates || []).map(u => u.at)].sort().at(-1);
       if (a.status === 'started' && ago(now, last) > 6 * HOUR)
         add(w.id, 'started-silent', `${a.id} started with no note since ${last}`, 'check the worker pane; record progress, block it, or cancel it');
