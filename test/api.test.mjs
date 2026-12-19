@@ -292,6 +292,17 @@ test('a ready triage settles the record\'s own review-by hold, so the record dis
   } finally { f.close(); }
 });
 
+test('a ready triage settles a deferral to product, since the call it waited on is made (W-1368: W-1031 held its review a week after Alex chose b)', async () => {
+  const f = await serve();
+  try {
+    await f.act('local-head', 'create', { title: 'Product call' });
+    assert.equal((await f.act('board lead', 'triage', { work: 'W-1', bucket: 'intake', note: 'n', deferredTo: 'product', untilMerged: '#5' }))[0], 200);
+    const [code, body] = await f.act('board lead', 'triage', { work: 'W-1', bucket: 'ready', model: 'default', effort: 'default', note: 'Alex: b', support: true });
+    assert.equal(code, 200, JSON.stringify(body));
+    assert.deepEqual(f.store.state.work['W-1'].externalDeps.map(d => d.text), ['#5 merges'], 'the deferral goes; a hold with its own release stays');
+  } finally { f.close(); }
+});
+
 test("a record-level wait on Alex is refused while the record has an open question: block on the TB-n, which clears when he answers (W-365: W-271, TB-214)", async () => {
   const f = await serve();
   try {

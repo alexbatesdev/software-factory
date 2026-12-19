@@ -214,8 +214,8 @@ export function createApi({ store, config, gh = null, tw = null, awsHost = null,
       const into = c.payload?.type === 'absorb' ? c.payload.into : c.payload?.type === 'withdraw' ? c.payload.duplicateOf : null;
       if (into && TERMINAL.includes(s.work[into]?.phase)) return [409, { error: `${into} is ${s.work[into].phase}, so ${c.target} can't be closed as its duplicate. If ${c.target} carries the work, keep it open (and close ${into}'s duplicate the other way if needed).` }];
     }
-    // A ready triage is the review a "review by" hold asked for, so it settles it (W-539); a new reviewBy keeps one.
-    if (tw && !args.reviewBy) cmds = [...cmds, ...(tw.externalDeps || []).filter(d => d.review && d.text !== args.releaseHold).map(d => ({ kind: 'event', target: args.work, payload: { type: 'hold_released', text: d.text } }))];
+    // A ready triage is the review a "review by" hold asked for, or the call a deferral waited on, so it settles both (W-539, W-1368).
+    if (tw && !args.reviewBy && !args.deferredTo) cmds = [...cmds, ...(tw.externalDeps || []).filter(d => (d.review || d.deferred) && d.text !== args.releaseHold).map(d => ({ kind: 'event', target: args.work, payload: { type: 'hold_released', text: d.text } }))];
     // Acking a request also closes the seat's inbox message about it.
     if (action === 'ack' && /^W-\d+\/R\d+$/.test(args.ref)) cmds = [...cmds, ...Object.values(s.messages).filter(m => m.to === seat && !m.ackedAt && [m.about?.requests].flat().includes(args.ref)).map(m => ({ kind: 'ack_message', target: m.id, payload: { outcome: args.outcome } }))];
     // W-800: a support record builds on a hotfix/ branch, so no brief can put it on main.
