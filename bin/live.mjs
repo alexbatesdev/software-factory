@@ -120,7 +120,7 @@ let projectsRead = (() => { try { return JSON.parse(readFileSync(PROJECTS_CACHE,
 // Worker hosts (Alex, 11-04): disk readings, cycles under way or failed, and the streams draining for one.
 const RC = { enabled: false, threshold: 0.75, hardStop: 0.9, host: 'sbx', healthMs: 300000, ...config.recycle };
 const diskLogged = {};
-let hardStops = new Map();
+let hardStops = new Map(), recycleBlocked = new Set();
 const host = RC.enabled ? await import(`../hosts/${RC.host}.mjs`) : null;
 let health = {}, recycling = {}, drain = new Map(), drainRead = false, restartFailedAt = {}, failing = {}, goneTwice = new Set(), mcpInits = {};
 // Each sbx worker's model and effort (deep-model, Alex 11-11): what it was last started with, and restarts a record asked for.
@@ -906,7 +906,7 @@ async function recycleTick() {
     apply([{ kind: 'message', payload: { to: u.supervisor.label, about, text: `${text} Until then, relay its reports on the record yourself.` } },
       { kind: 'message', payload: { to: LEAD, about, text } }], 'factory');
   }
-  const plan = planRecycles({ units: fleet.units, health, works: store.state.work, threshold: RC.threshold, hardStop: RC.hardStop, recycling, supervisors, sessions, restartStale: !!RC.restartStale, hold: RC.hold || {}, goneTwice, failover: !!store.state.failover, quotaHeld: !!store.state.quotaPark, toolless: new Set(toolless.map(t => t.unit)) });
+  const plan = planRecycles({ units: fleet.units, health, works: store.state.work, threshold: RC.threshold, hardStop: RC.hardStop, recycling, supervisors, sessions, restartStale: !!RC.restartStale, hold: RC.hold || {}, goneTwice, failover: !!store.state.failover, quotaHeld: !!store.state.quotaPark, toolless: new Set(toolless.map(t => t.unit)), blocked: recycleBlocked });
   drain = plan.drain; hardStops = plan.stop; drainRead = true;
   for (const u of fleet.units) if (reviving[u.worker?.label]?.gaveUp && supervisors.includes(u.supervisor?.label)) drain.set(u.supervisor.label, `${u.worker.label} is down: ${reviving[u.worker.label].gaveUp}`);
   // A record's model or effort: restart its stream's free worker with them, then the next dispatch tick sends it.
@@ -981,11 +981,13 @@ async function recycleTick() {
     const problems = found.filter(p => p.blocking), dropped = found.filter(p => !p.blocking).map(p => `${p.path}: ${p.problem}`).join('; ');
     if (problems.some(p => p.unknown)) { once(`recycle ${d.worker.label}: GitHub unreachable, push state unknown; retrying at the next health check`); continue; }
     if (problems.length) {
+      recycleBlocked.add(d.to);
       const key = blockKey(d.worker.sandbox, problems), list = problems.map(p => `${p.path}: ${p.problem}`).join('; ');
       if (!Object.values(store.state.messages).some(m => m.about?.recycleBlocked === key))
-        for (const to of [d.to, LEAD]) tell(to, { recycleBlocked: key }, `${d.worker.label} is due a recycle (${d.why}), but this work would be lost with it: ${list}. Push or discard it; the factory retries on its next health check.`);
+        for (const to of [d.to, LEAD]) tell(to, { recycleBlocked: key }, `${d.worker.label} is due a recycle (${d.why}), but this work would be lost with it: ${list}. Push or discard it; the factory retries between jobs. Until then the stream keeps taking work, up to ${Math.round(RC.hardStop * 100)}% disk.`);
       continue;
     }
+    recycleBlocked.delete(d.to);
     if (DRY) { once(`dry run: would recycle ${d.worker.label} (${d.worker.sandbox})`); continue; }
     recycling[d.unit] = { step: 'replacing the sandbox' };
     drain.set(d.to, `recycling ${d.worker.label}`);

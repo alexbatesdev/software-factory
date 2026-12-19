@@ -23,6 +23,16 @@ test('a disk-full stream whose only job is parked is between tasks, so its worke
   assert.deepEqual(planRecycles({ units: [unit('idle')], health: { u: { diskPct: 0.92 } }, works: stuck, supervisors: [S] }).due, [], 'a block with no handoff still holds it');
 });
 
+test('a recycle blocked by work that must be kept stops draining its stream below the hard stop, and still retries between jobs (W-1366: stream-2 at 79%)', () => {
+  const plan = (diskPct, extra = {}) => planRecycles({ units: [unit('idle')], health: { u: { diskPct, ...extra } }, works: free, supervisors: [S], blocked: new Set([S]) });
+  const p = plan(0.79);
+  assert.equal(p.drain.has(S), false, 'the stream takes work while the kept work waits');
+  assert.deepEqual(p.due.map(d => d.unit), ['u'], 'the preflight runs again at the next gap');
+  assert.match(plan(0.91).drain.get(S), /91%/, 'past the hard stop it drains again');
+  assert.equal(plan(0.79, { depsStale: ['/w/a'] }).drain.has(S), true, 'stale node_modules still drains: specs cannot run');
+  assert.equal(planRecycles({ units: [unit('idle')], health: { u: { diskPct: 0.79 } }, works: free, supervisors: [S] }).drain.has(S), true, 'unblocked, it drains as before');
+});
+
 test('a cycle under way, or one that failed, keeps the stream drained', () => {
   const p = planRecycles({ units: [unit('idle')], health: {}, works: free, recycling: { u: { step: 'removing', failed: 'sbx rm exited 1' } }, supervisors: [S] });
   assert.match(p.drain.get(S), /recycle failed: sbx rm exited 1/);

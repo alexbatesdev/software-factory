@@ -9,6 +9,7 @@ import { parked, TERMINAL, workIdOf, timesEntered } from './work.mjs';
  * @param supervisors configured stream labels: nothing else is touched (Mutation is Alex's own)
  * @param goneTwice unit ids whose last two health readings found no agent in the sandbox
  * @param hold {stream label: reason} streams whose sandbox is never replaced; a same-sandbox restart still runs
+ * @param blocked stream labels whose last recycle preflight found work that would be lost
  * @param hardStop past this a running job is named for parking, so a long job can't fill the disk (W-550)
  * @returns {{drain: Map(stream label → reason), due: [{unit, to, worker, diskPct}], stop: Map(stream label → {work, assignment, diskPct})}}
  */
@@ -22,7 +23,7 @@ export const freshWaits = (works, stream) => Object.values(works).filter(r => r.
 export const streamBusy = (works, stream) => Object.values(works).some(r => r.stream === stream && (r.assignments || []).some(a => ['started', 'blocked'].includes(a.status) && !parked(a)));
 /** A worker whose pane fell back to its shell keeps its recorded sandbox, so its health is still read and its agent restarted (W-652). */
 export const keepSandboxes = (units, known) => { for (const { worker } of units) if (worker && !worker.sandbox) { worker.down = true; worker.sandbox = known[worker.label] || null; } };
-export function planRecycles({ units, health = {}, works, threshold = 0.75, hardStop = 0.9, recycling = {}, supervisors = [], sessions = {}, now = Date.now(), restartStale = false, hold = {}, goneTwice = new Set(), toolless = new Set(), failover = false, quotaHeld = false }) {
+export function planRecycles({ units, health = {}, works, threshold = 0.75, hardStop = 0.9, recycling = {}, supervisors = [], sessions = {}, now = Date.now(), restartStale = false, hold = {}, goneTwice = new Set(), toolless = new Set(), failover = false, quotaHeld = false, blocked = new Set() }) {
   const drain = new Map(), due = [], stop = new Map();
   for (const u of units) {
     const to = u.supervisor?.label, h = health[u.id];
@@ -61,7 +62,8 @@ export function planRecycles({ units, health = {}, works, threshold = 0.75, hard
     if (hold[to]) continue;
     // W-834: a shared node_modules behind a worktree's lockfile can't run specs; a fresh sandbox installs per worktree.
     const why = h.diskPct >= threshold ? `disk at ${Math.round(h.diskPct * 100)}%` : `shared node_modules is behind the lockfile of ${stale.join(', ')}`;
-    drain.set(to, `${u.worker.label} ${why}: recycled after its running job`);
+    // W-1366: a recycle blocked by work that must be kept has no end point, so below the hard stop the stream keeps working.
+    if (!(blocked.has(to) && !stale && h.diskPct < hardStop)) drain.set(to, `${u.worker.label} ${why}: recycled after its running job`);
     if (h.diskPct >= hardStop) for (const r of Object.values(works).filter(r => r.stream === to))
       for (const a of (r.assignments || []).filter(a => ['started', 'blocked'].includes(a.status) && !parked(a))) stop.set(to, { work: r.id, assignment: a.id, diskPct: h.diskPct });
     // Between tasks: nothing running on the stream (a parked job's handoff is written, W-538), and the worker's agent has stopped.
