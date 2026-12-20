@@ -255,7 +255,7 @@ export function inboxCommands(state, cfg, fleet = null) {
   const checkIn = hour && changed && !told.has(`checkIn:${hour}`) && !told.has(`dispatchStall:${hour}`);
   const stall = stallAlerts.length && !told.has(`dispatchStall:${hour}`) ? `Eligible dispatch has stalled: ${stallAlerts.map(c => `${c.work} on ${c.to} (${c.reason})`).join('; ')}. Run your check-in and check the existing owner and worker before acting.` : '';
   if (checkIn || stall) cmds.push(msg(cfg.checkIn.seat, null, { ...(checkIn && { checkIn: hour }), ...(stall && { dispatchStall: hour }) },
-    [checkIn && `Check-in ${hour}:00Z (every 2 hours): run your role file's check-in, file what you find as factory records, then ack this message.`, stall].filter(Boolean).join(' ')));
+    [checkIn && `Check-in ${hour}:00Z (every 2 hours): run your role file's check-in, file what you find as factory records, then ack this message. A slot with no record or question changed since the last check-in is skipped on purpose, apart from the daily 09Z one.`, stall].filter(Boolean).join(' ')));
   return { cmds, watches };
 }
 

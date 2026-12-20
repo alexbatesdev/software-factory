@@ -91,6 +91,7 @@ test('the board lead gets a check-in every 2 hours only when the board changed s
   const at = iso => inboxCommands(s.state, { ...cfg, checkIn: { seat: 'board lead', now: iso } }).cmds.filter(c => c.payload.about.checkIn);
   const [c] = at('2026-11-05T08:10:00.000Z');
   assert.deepEqual([c.payload.to, c.payload.about], ['board lead', { checkIn: '2026-11-05T07' }], 'the first one always goes, keyed by its odd-hour slot');
+  assert.match(c.payload.text, /no record or question changed since the last check-in is skipped on purpose/, 'it says a quiet slot is skipped, so a missing one is not filed as lost (W-1374)');
   s.append(c, { now: '2026-11-05T08:10:00.000Z', by: 'board' });
   s.state.work['W-1'] = work({ updatedAt: '2026-11-05T08:30:00.000Z' });
   assert.deepEqual(at('2026-11-05T08:50:00.000Z'), [], 'one per 2-hour slot, even when a record changed');
