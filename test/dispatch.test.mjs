@@ -591,6 +591,10 @@ test('a stream whose sbx worker is not running is not offered work, priority wor
   const down = workersDown(units, sups);
   assert.deepEqual([...down.keys()], ['sup: a'], 'a pane with no sandbox process is down; a host stream has no sbx worker to check');
   assert.match(workersDown([], sups).get('sup: b'), /no pane/);
+  const loggedOut = [{ supervisor: { label: 'sup: a' }, worker: { label: 'sbx: a', sandbox: 'box-a', loginNeeded: '⚠ Not logged in · run /login' } }, { supervisor: { label: 'sup: host', loginNeeded: 'Please run /login' } }, units[1]];
+  const out = workersDown(loggedOut, sups);
+  assert.deepEqual([...out.keys()], ['sup: a', 'sup: host'], 'a logged-out worker or supervisor takes no new work: it would sit blocked until Alex logs it in (W-1376: W-1031 R3)');
+  assert.match(out.get('sup: a'), /sbx: a needs a login/);
   // W-1283: the sandbox name is filled back in for recovery, which must not make the worker look up.
   const { keepSandboxes } = await import('../core/recycle.mjs');
   const fallen = [{ supervisor: { label: 'sup: a' }, worker: { label: 'sbx: a', sandbox: null } }, units[1]];

@@ -82,14 +82,17 @@ export function busyStreams(works, cfg) {
 /** The started job a stream's worker holds, if any: a retune restarting that worker would kill it (W-987). */
 export const startedOn = (works, labels) => Object.values(works).flatMap(w => (w.assignments || []).filter(a => a.status === 'started' && labels.includes(a.owner)).map(a => `${w.id}/${a.id}`))[0] || null;
 
-/** Streams whose sbx worker can't start a job (W-698): no pane, or a pane with no `sbx exec` in it (fleet/herdr.mjs sandboxOf). */
+/** Streams that can't start a job: an sbx worker with no pane or no `sbx exec` in it (W-698, fleet/herdr.mjs sandboxOf), or a worker or supervisor waiting on a login (W-1376). */
 export function workersDown(units, supervisors) {
   const down = new Map();
   for (const [to, s] of Object.entries(supervisors || {})) {
+    const sup = units.find(u => u.supervisor?.label === to)?.supervisor;
+    if (sup?.loginNeeded) down.set(to, `${to} needs a login ("${sup.loginNeeded}")`);
     if (!s?.worker) continue;
     const w = units.find(u => u.worker?.label === s.worker)?.worker;
     if (!w) down.set(to, `${s.worker} has no pane`);
     else if (w.down || !w.sandbox) down.set(to, `${s.worker} isn't running (its pane is up, its sandbox process is not)`);
+    else if (w.loginNeeded) down.set(to, `${s.worker} needs a login ("${w.loginNeeded}")`);
   }
   return down;
 }
