@@ -290,7 +290,7 @@ async function inboxTick() {
   const developer = Object.entries(config.roles || {}).find(([, r]) => r === DEVELOPER_ROLE)?.[0];
   const hostHowTo = Object.fromEntries(Object.entries(config.routing.supervisors).filter(([, s]) => s.howTo).map(([l, s]) => [l, s.howTo]));
   const plan = inboxCommands(store.state, { ...skipped(), supervisors, seats, workers, hostHowTo, developer, developerSince: '2026-11-05T22:40:00.000Z', now: now(), workerSilentSince: '2026-11-06T17:45:00.000Z', workerSilentMs: config.notify?.workerSilentMs, router: config.routing.questionsRouter, cutoff: since, answersSince: config.notify?.answersSince || since, checkIn, triage, quietMs: config.notify?.quietWorkerMs, heldRequests, reviewCanStart: idleReviewCanStart, projectNotes, drainLiftSince: '2026-11-18T00:10:00.000Z' },
-    fleet && { units: fleet.units, others: fleet.others, now: Date.now(), watches, quiet, drain, retuning, drainRead, health, stop: hardStops,
+    fleet && { units: fleet.units, others: fleet.others, now: Date.now(), watches, quiet, drain, retuning, drainRead, health, stop: hardStops, recycleBlocked, hardStop: RC.hardStop,
       dispatch: Date.now() - fleetReadAt <= 2 * config.poll.fleetMs ? dispatchObservation : null });
   watches = { ...plan.watches, blockedAlerts: watches.blockedAlerts }; // the blocked-alert episodes are blockedAlertTick's (W-995)
   for (const c of plan.cmds) { store.append(c, by('factory')); log(`message -> ${c.payload.to}: ${JSON.stringify(c.payload.about)}`); }

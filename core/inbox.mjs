@@ -141,7 +141,9 @@ export function inboxCommands(state, cfg, fleet = null) {
       const last = mine.filter(m => m.about?.recycle === key).at(-1);
       if (!last || told.has(`drainLifted:${last.id}`) || mine.some(m => m.about?.recycled && m.at >= last.at)) continue;
       const pct = fleet.health?.[u.id]?.diskPct;
-      cmds.push(msg(to, null, { drainLifted: last.id }, `The drain on ${u.worker.label} (${last.id}) is over without a recycle: its disk ${pct == null ? 'has no fresh reading yet' : `reads ${Math.round(pct * 100)}% now`}, under the recycle threshold. Take queued work again.`));
+      const disk = pct == null ? 'has no fresh reading yet' : `reads ${Math.round(pct * 100)}% now`;
+      const reason = fleet.recycleBlocked?.has(to) ? `its recycle is blocked by work that must be kept, and its disk ${disk}, under the ${Math.round((fleet.hardStop ?? 0.9) * 100)}% hard stop, so it works on until that is pushed or discarded` : `its disk ${disk}, under the recycle threshold`;
+      cmds.push(msg(to, null, { drainLifted: last.id }, `The drain on ${u.worker.label} (${last.id}) is over without a recycle: ${reason}. Take queued work again.`));
     }
     const idle = planIdleQueues({ units: fleet.units.filter(u => !drain.has(u.supervisor?.label) && !fleet.retuning?.has(u.supervisor?.label)), works: state.work, watch: watches.idleQueues, sent, now: fleet.now, supervisors: cfg.supervisors });
     const reviewHeadStreams = new Set(notifiedReviewHeads(idle.waiting, sent)

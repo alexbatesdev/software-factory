@@ -247,6 +247,15 @@ test('a drain lifted without a recycle is withdrawn to its supervisor once, with
   assert.deepEqual(inboxCommands(s.state, cfg, { ...lifted(0), drainRead: false }).cmds.filter(c => c.payload.about.drainLifted).length, 0);
 });
 
+test('a drain lifted because its recycle is blocked by kept work says so, not that the disk is under the threshold (W-1235: stream-2 at 90%)', () => {
+  const s = store({});
+  const unit = { id: 'u1', supervisor: { label: S1, status: 'idle' }, worker: { label: 'sbx: stream-1', status: 'idle', sandbox: 'box-1' } };
+  s.append(inboxCommands(s.state, cfg, { units: [unit], now: 0, watches: {}, drainRead: true, drain: new Map([[S1, 'sbx: stream-1 disk at 90%: recycled after its running job']]) }).cmds[0], ctx('board'));
+  const [lift] = inboxCommands(s.state, cfg, { units: [unit], now: 0, watches: {}, drainRead: true, drain: new Map(), health: { u1: { diskPct: 0.896 } }, recycleBlocked: new Set([S1]), hardStop: 0.9 }).cmds.filter(c => c.payload.about.drainLifted);
+  assert.match(lift.payload.text, /recycle is blocked by work that must be kept.*90% now, under the 90% hard stop/);
+  assert.doesNotMatch(lift.payload.text, /recycle threshold/);
+});
+
 test('a worker whose supervisor pane is missing mid-restart does not stop the inbox tick', () => {
   const s = store({ work: {} });
   const unit = { id: 'u1', supervisor: null, worker: { label: 'sbx: stream-1', status: 'idle', sandbox: 'box-1' } };
