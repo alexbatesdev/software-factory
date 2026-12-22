@@ -538,3 +538,13 @@ test('a restart holds the sandbox awake until the agent is back, so sbx never au
   assert.equal(calls.at(-1), 'killed');
   assert.match(readFileSync(new URL('../hosts/sbx.mjs', import.meta.url), 'utf8'), /holdAwake\(worker\.sandbox\);\n  try \{ return await relaunch\([^\n]*finally \{ release\(\); \}/);
 });
+
+test('a recycle preflight that cannot run reports the push state as unknown, not as work to push or discard (W-1235: M-14692, stream-2 at 90%)', async () => {
+  const { preflight } = await import('../hosts/sbx.mjs');
+  const fail = e => async () => { throw Object.assign(new Error('Command failed: sbx exec box bash -lc <script>'), e); };
+  const [timedOut] = await preflight({ sandbox: 'box' }, fail({ killed: true, signal: 'SIGTERM', stderr: '' }));
+  assert.deepEqual([timedOut.blocking, timedOut.unknown], [true, true], 'the recycle waits and retries; nobody is told to push');
+  assert.match(timedOut.problem, /couldn't run \(it timed out after 120s\)/);
+  assert.match((await preflight({ sandbox: 'box' }, fail({ stderr: 'warn\nsandbox box is not running\n' })))[0].problem, /\(sandbox box is not running\)/);
+  assert.deepEqual(await preflight({ sandbox: 'box' }, async () => ({ stdout: '' })), [], 'a clean sandbox still has nothing to keep');
+});

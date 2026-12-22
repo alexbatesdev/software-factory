@@ -977,9 +977,10 @@ async function recycleTick() {
     // Its reviews' reports are copied out first; a sandbox that still holds one isn't removed.
     await artifactTick(w => w.stream === d.to);
     if (unretainedStreams(store.state).has(d.to)) { once(`recycle ${d.worker.label}: waiting to copy its review reports`); continue; }
-    const found = releaseFinished(await host.preflight(d.worker).catch(e => [{ path: '(preflight)', problem: e.message, blocking: true }]), store.state.work);
+    const found = releaseFinished(await host.preflight(d.worker), store.state.work);
     const problems = found.filter(p => p.blocking), dropped = found.filter(p => !p.blocking).map(p => `${p.path}: ${p.problem}`).join('; ');
-    if (problems.some(p => p.unknown)) { once(`recycle ${d.worker.label}: GitHub unreachable, push state unknown; retrying at the next health check`); continue; }
+    const unknown = problems.find(p => p.unknown);
+    if (unknown) { once(`recycle ${d.worker.label}: ${unknown.problem}; retrying at the next health check`); continue; }
     if (problems.length) {
       recycleBlocked.add(d.to);
       const key = blockKey(d.worker.sandbox, problems), list = problems.map(p => `${p.path}: ${p.problem}`).join('; ');

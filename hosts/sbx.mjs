@@ -125,9 +125,11 @@ async function hasCommit(url, sha) {
   });
 }
 
-export async function preflight(worker) {
-  const { stdout } = await run('sbx', ['exec', worker.sandbox, 'bash', '-lc', PREFLIGHT], { timeout: 120000, maxBuffer: 1 << 22 });
-  return settleOnGitHub(parsePreflight(stdout));
+export async function preflight(worker, exec = run) {
+  const out = await exec('sbx', ['exec', worker.sandbox, 'bash', '-lc', PREFLIGHT], { timeout: 120000, maxBuffer: 1 << 22 })
+    .catch(e => ({ error: e.killed ? 'it timed out after 120s' : String(e.stderr || '').trim().split('\n').at(-1) || e.message.split('\n')[0] }));
+  if (out.error) return [{ path: '(preflight)', problem: `the check couldn't run (${out.error}), so whether work would be lost is unknown`, blocking: true, unknown: true }];
+  return settleOnGitHub(parsePreflight(out.stdout));
 }
 
 const plugin = f => import(join(PLUGIN, 'src', f));
