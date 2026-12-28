@@ -4,13 +4,12 @@ import { createHash } from 'node:crypto';
 import { BUILDING, REVIEWING, CODE_COMPLETE, ownTasks } from './work.mjs';
 
 /**
- * Whether a leaf may start (Alex 11-16, decision 5): the spec has REQ IDs, the leaf has a test plan, and no open decision
- * names its task or a REQ its plan covers. A decision tied to no task or REQ shows on the project but holds no leaf.
+ * Whether a leaf may start (Alex 11-16, decision 5): the spec has REQ IDs and no open decision names its task or a REQ
+ * its plan covers. A missing test plan never holds a leaf (Alex 12-28): it is written after the fact. A decision tied to no task or REQ shows on the project but holds no leaf.
  */
 export function leafGate(pl, taskId) {
   const reasons = [], reqs = pl.testPlanReqs?.[taskId] || [];
   if (!pl.reqs) reasons.push(`the project's spec.md has no requirements (REQ IDs)`);
-  if (!(pl.testPlans || []).includes(taskId)) reasons.push(`no test plan for task ${taskId} in projects/${pl.slug}/test-plans/`);
   // Phase C: the factory's own plan, merged by Alex, comes before any task starts; its open questions hold like the team's.
   if (!pl.factoryPlan) reasons.push(`no factory implementation plan on project-planning main or the project's open planning PR (projects/${pl.slug}/factory/implementation-plan.md)`);
   for (const d of [...(pl.decisions || []), ...(pl.factoryDecisions || [])]) {
@@ -259,7 +258,7 @@ export function specFollowUps(state, read, { slugs = [] } = {}) {
 export function projectNote(p, leaf, r) {
   const where = p.planBranch ? `project-planning branch ${p.planBranch}, the open planning PR` : 'project-planning origin/main';
   const log = p.planBranch ? ` Have the worker append each decision it makes and why, and any other audit artifact, to projects/${p.slug}/factory/ on ${p.planBranch} (commit and push there, never main).` : '';
-  const base = `Project ${p.slug}: build to projects/${p.slug}/factory/implementation-plan.md${leaf.testPlanPath ? ` and test against ${leaf.testPlanPath}` : ''} (${where}); put both paths in the brief.${log}`;
+  const base = `Project ${p.slug}: build to projects/${p.slug}/factory/implementation-plan.md${leaf.testPlanPath ? ` and test against ${leaf.testPlanPath}` : ''} (${where}); put both paths in the brief.${log}${leaf.testPlanPath ? '' : ` Task ${leaf.task} has no test plan yet: once the job is underway, file a follow-up record to write projects/${p.slug}/test-plans/ for it (it holds nothing, Alex 12-28).`}`;
   if (r?.status !== 'resolved') return `${base} Spec: ${r?.status || 'unknown'}${r?.reason ? ` (${r.reason})` : ''}: build from the task and ask your supervisor before guessing at requirements.`;
   const ids = Object.entries(r.reqs || {}), live = ids.filter(([, x]) => !x.removed).map(([id]) => id), gone = ids.filter(([, x]) => x.removed).map(([id]) => id);
   return `${base} Requirements: ${live.join(', ') || 'none named by the test plan'} (projects/${p.slug}/spec.md at ${String(r.commit).slice(0, 7)}).${gone.length ? ` ${gone.join(', ')} ${gone.length > 1 ? 'were' : 'was'} removed from the spec: don't build ${gone.length > 1 ? 'them' : 'it'}.` : ''}`;

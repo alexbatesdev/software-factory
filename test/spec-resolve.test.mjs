@@ -169,6 +169,8 @@ test("a project task's dispatch note names the plan, its test plan and the requi
   assert.match(n, /projects\/p\/factory\/implementation-plan\.md.*projects\/p\/test-plans\/111-x\.md/);
   assert.match(n, /Requirements: REQ-001 \(projects\/p\/spec\.md at abcdef1\)\. REQ-003 was removed from the spec: don't build it\./);
   assert.match(projectNote({ slug: 'p' }, {}, { status: 'ambiguous', reason: 'two projects' }), /Spec: ambiguous \(two projects\): build from the task and ask your supervisor/);
+  assert.doesNotMatch(n, /no test plan yet/);
+  assert.match(projectNote({ slug: 'p' }, { task: '112' }, r), /Task 112 has no test plan yet: once the job is underway, file a follow-up record to write projects\/p\/test-plans\//);
 });
 
 test('a record with no Teamwork task of its own is placed by the tasks its PR body links (W-815)', () => {

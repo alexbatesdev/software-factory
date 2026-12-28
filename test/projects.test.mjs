@@ -71,9 +71,9 @@ test('a project leaf is ready to start once the spec has REQs, it has a test pla
   assert.deepEqual(leaf(gated(), '112').gate, { ready: true, reasons: [] });
 });
 
-test("a leaf waits for the project's spec, its own test plan, and any open decision that names its task or a REQ its plan covers", () => {
+test("a leaf waits for the project's spec and any open decision that names its task or a REQ its plan covers", () => {
   assert.match(leaf(gated({ reqs: 0 }), '112').gate.reasons.join(), /spec\.md has no requirements \(REQ IDs\)/);
-  assert.match(leaf(gated(), '102').gate.reasons.join(), /no test plan for task 102/);
+  assert.doesNotMatch(leaf(gated(), '102').gate.reasons.join(), /test plan/);
   const d = (id, text) => ({ id, title: `t ${id}`, text });
   const p = gated({ decisions: [d('D-033', 'question: ... configured only for one customer (REQ-019).'), d('D-032', 'question: Is it in the public API?'), d('D-040', 'refs: tasks/111')] });
   assert.deepEqual(leaf(p, '112').gate, { ready: false, reasons: ['open decision D-033 (t D-033) covers REQ-019'] });
