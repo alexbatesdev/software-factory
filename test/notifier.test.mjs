@@ -125,6 +125,14 @@ test('a review or fixes round acked received with no assignment since wakes its 
   assert.deepEqual(plan(rec({ assignments: [{ id: 'R9', kind: 'review', status: 'started', at: '2026-12-04T03:06:00Z' }] })).due, [], 'started since');
 });
 
+test('a fixes request whose round was cancelled is acked work nobody started: its idle stream is told once it is logged in (W-1382: W-1003 R9, 4.8 days)', () => {
+  const req = { id: 'R9', type: 'fixes', at: '2026-12-22T23:46:52Z', head: 'abc', ack: { outcome: 'received', at: '2026-12-23T10:03:57Z' } };
+  const works = { 'W-1003': { id: 'W-1003', phase: 'fixes', head: 'abc', stream: SUP, requests: [req], assignments: [{ id: 'R8', kind: 'fixes', status: 'done', at: '2026-12-17T23:00:00Z' }, { id: 'R9', kind: 'fixes', status: 'cancelled', at: '2026-12-23T10:19:31Z' }] } };
+  const plan = worker => planIdleQueues({ units: [{ id: 'u1', supervisor: { label: SUP, status: 'idle' }, worker: { label: 'sbx: stream-1', status: 'idle', ...worker } }], works, watch: { u1: 0 }, sent: {}, now: 600000, supervisors: [SUP] });
+  assert.deepEqual(plan({ loginNeeded: 'Login reached its time limit' }).due, [], 'a logged-out stream is not told to brief its worker');
+  assert.deepEqual(plan().due.map(d => [d.work, d.assignment, d.kind, d.acked]), [['W-1003', 'R9', 'fixes', true]]);
+});
+
 test("a supervisor restarted fresh is told every round on its stream nobody started: queued, acked but unbriefed, and unacked (W-791: sup: stream-1, 12-04 02:57Z)", async () => {
   const { openRounds } = await import('../core/notifier.mjs');
   const works = {

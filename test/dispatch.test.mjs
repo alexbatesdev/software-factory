@@ -843,3 +843,12 @@ test('Phase 5 priority score: an overdue due date keeps the full 2x for 30 days 
   const nowMs = Date.parse('2026-12-09T12:00:00.000Z'), w = { priority: 3, findings: [] }, at = d => priorityScore(w, { due: new Date(nowMs + d * 86400000).toISOString(), nowMs });
   assert.deepEqual([at(-1), at(-30), at(-31), at(-130), priorityScore(w, { nowMs })], [6, 6, 3, 3, 3]);
 });
+
+test('a ready record with no owner is any stream\'s: the factory queues it on a free stream with no lead step, and keeps every hold (W-1382: W-1377 to W-1381)', () => {
+  const free = loose('W-1', { owner: null });
+  const p = plan([free])['W-1'];
+  assert.equal(p.action, 'queue', 'ownerless means anyone can take it');
+  assert.ok([S1, S2].includes(p.to));
+  for (const [why, over] of [['an open question', { openQuestions: 1 }], ['a deferral', { externalDeps: [{ ref: 'deferred product', deferred: 'product', text: 'deferred to product' }] }], ['an open dependency', { openDeps: ['W-9'] }]])
+    assert.equal(plan([loose('W-2', { owner: null, ...over })])['W-2'].action, null, `held by ${why}`);
+});

@@ -180,6 +180,8 @@ export function streamHold(u, works) {
   // Work blocked on a person doesn't hold the stream (Alex: keep workers on unblocked work while a part waits); nor does a scout.
   const started = Object.values(works).flatMap(r => r.stream === to && r.kind !== 'scout' ? (r.assignments || []).filter(a => a.status === 'started').map(a => `${r.id} ${a.id}`) : [])[0];
   if (started) return `behind ${started} (started)`;
+  const login = [u.supervisor, u.worker].find(a => a?.loginNeeded);
+  if (login) return `${login.label} needs a login`;
   const busy = [u.supervisor, u.worker].find(a => !stopped(a));
   return busy ? `${busy.label} is ${busy.status}` : null;
 }
@@ -189,7 +191,7 @@ export const roundMatchesAssignment = (a, id, type) => a.id === id
 // W-651, W-791: review and fixes rounds count only while they still match the current phase and head.
 const ackedUnstarted = (r, q) => ['dispatch', 'review', 'fixes'].includes(q.type) && q.ack?.outcome === 'received'
   && (q.type === 'dispatch' || (REVIEWING.includes(r.phase) && q.type === 'review' && q.head === r.head) || (q.type === 'fixes' && r.phase === 'fixes' && q.head === r.head))
-  && !(r.assignments || []).some(a => (a.at || '') >= (q.at || '') || (a.status === 'blocked' && roundMatchesAssignment(a, q.id, q.type)));
+  && !(r.assignments || []).some(a => a.status !== 'cancelled' && ((a.at || '') >= (q.at || '') || (a.status === 'blocked' && roundMatchesAssignment(a, q.id, q.type))));
 
 /** W-791: the rounds on a stream nobody has started: queued assignments, requests acked but unbriefed, and current unacked requests. */
 export function openRounds(works, to) {
