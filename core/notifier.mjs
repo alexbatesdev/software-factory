@@ -152,6 +152,19 @@ export function planWorkerStops({ units, works, watch = {}, now, graceMs = 60000
   return { watch: next, due };
 }
 
+// W-1384: a worker pane whose every job is over is closed by the supervisor that opened it, once its handoff is recorded.
+export function finishedPanes({ works, supervisors, others = [] }) {
+  const due = [];
+  for (const a of others) {
+    if (!['idle', 'done'].includes(a.status) || a.workspace === 'Terminals') continue;
+    const jobs = Object.values(works).flatMap(r => (r.assignments || []).filter(x => x.owner === a.label).map(x => [r, x]));
+    if (!jobs.length || jobs.some(([, x]) => !['done', 'cancelled', 'superseded'].includes(x.status))) continue;
+    const [r, x] = jobs.sort(([, p], [, q]) => (p.at || '').localeCompare(q.at || '')).at(-1);
+    if (supervisors.includes(r.stream)) due.push({ to: r.stream, work: r.id, assignment: x.id, status: x.status, worker: a.label, key: `${a.label}/${a.session || a.ref}` });
+  }
+  return due;
+}
+
 /**
  * A worker blocked (parked at a dialog) for graceMs while its stream has a started job: due once per blocked episode.
  * @param watch {unit id: {since, told}}; a status other than blocked ends the episode.

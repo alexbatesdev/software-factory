@@ -6,7 +6,7 @@ import { BUILDING, LIVE_ASSIGNMENT, TERMINAL, isFactoryWork, enteredAt } from '.
 import { supportOf } from './store.mjs';
 import { wrongMode } from '../fleet/status.mjs';
 import { HOTFIX_RULE } from './support.mjs';
-import { eligibleRequests, planWorkerStops, planBlockedWorkers, planIdleQueues, planIdleOwners, notifiedReviewHeads, routeOf, streamHold, workerJob, PREFIX } from './notifier.mjs';
+import { eligibleRequests, planWorkerStops, planBlockedWorkers, planIdleQueues, planIdleOwners, finishedPanes, notifiedReviewHeads, routeOf, streamHold, workerJob, PREFIX } from './notifier.mjs';
 import { toldRequests } from './dispatch.mjs';
 import { dispatchCandidates, dispatchHealth, leadSlot } from './dispatch-health.mjs';
 const LOCAL_HEAD_NOTES_FROM = '2026-11-11T19:00:00.000Z';
@@ -120,6 +120,8 @@ export function inboxCommands(state, cfg, fleet = null) {
     const blocked = planBlockedWorkers({ units: fleet.units, works: state.work, watch: watches.blockedWorkers, now: fleet.now, supervisors: cfg.supervisors, alerted: alertedPanes(watches.blockedAlerts) });
     for (const d of blocked.due)
       cmds.push(msg(d.to, d.work, { workerBlocked: `${d.work}/${d.since}` }, `${d.worker} has been blocked at a dialog for 5+ min while ${d.work} is started: read its pane. A permission prompt is the agent unblocker's; a question is yours to answer.`));
+    for (const d of finishedPanes({ works: state.work, supervisors: cfg.supervisors, others: fleet.others || [] }).filter(d => !told.has(`finishedPane:${d.key}`)))
+      cmds.push(msg(d.to, d.work, { finishedPane: d.key }, `${d.worker} has no job left (its last, ${d.work} ${d.assignment}, is ${d.status}). Once its handoff is recorded and any uncommitted edits are saved as a patch or a pushed branch, close its pane (\`herdr pane close\` on the pane \`herdr agent list\` shows for it). Keep its worktree on disk.`));
     const sent = Object.fromEntries([...told].filter(k => k.startsWith('idleQueue:')).map(k => [k.slice(10), true]));
     const drain = fleet.drain || new Map();
     // A draining stream takes no new work: its supervisor hears once per crossing, and gets no "your stream is free" wake.

@@ -583,3 +583,24 @@ test("an answer is delivered with its option's words, and an ack that doubts it 
   const plain = { ...acked, answer: { ...acked.answer, ack: { ...acked.answer.ack, note: 'Dropping docs/global-search-review.md now.' } } };
   assert.equal(doubts(state(plain)).length, 0, 'a plain ack is not a doubt');
 });
+
+test("a worker pane whose every job is over tells its supervisor once to close it after the handoff; a started or blocked one never (W-1384)", () => {
+  const H = 'sup: host', hcfg = { supervisors: [H], seats: [H] };
+  const job = (id, status, owner = 'w599-r21-review') => ({ id, kind: 'review', owner, status, at: `2026-12-2${id.slice(1, 2)}T00:00:00Z`, version: 1 });
+  const state = { work: { 'W-599': { id: 'W-599', title: 'x', phase: 'review', stream: H, requests: [], assignments: [job('R1', 'superseded'), job('R2', 'done')] } }, questions: {}, messages: {}, notifications: {} };
+  const pane = (status = 'idle', label = 'w599-r21-review') => ({ units: [], others: [{ label, status, session: 's1', workspace: 'Host' }], now: 0, watches: {} });
+  const told = f => inboxCommands(state, hcfg, f).cmds.filter(c => c.payload.about?.finishedPane);
+  const [m] = told(pane());
+  assert.deepEqual([m.payload.to, m.payload.work, m.payload.about.finishedPane], [H, 'W-599', 'w599-r21-review/s1']);
+  assert.match(m.payload.text, /W-599 R2, is done.*handoff is recorded.*patch or a pushed branch.*close its pane.*Keep its worktree/);
+  state.messages['M-1'] = { id: 'M-1', to: H, about: { finishedPane: 'w599-r21-review/s1' } };
+  assert.equal(told(pane()).length, 0, 'once per pane');
+  delete state.messages['M-1'];
+  assert.equal(told(pane('working')).length, 0, 'not while the pane works');
+  assert.equal(told(pane('idle', 'w600-other')).length, 0, 'not a pane that owns no job');
+  assert.equal(told({ ...pane(), others: [{ label: 'w599-r21-review', status: 'idle', workspace: 'Terminals' }] }).length, 0, "never in Alex's Terminals");
+  for (const s of ['started', 'blocked', 'queued']) {
+    state.work['W-599'].assignments[1].status = s;
+    assert.equal(told(pane()).length, 0, `not while a job is ${s}`);
+  }
+});
