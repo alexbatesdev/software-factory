@@ -132,6 +132,22 @@ export async function preflight(worker, exec = run) {
   return settleOnGitHub(parsePreflight(out.stdout));
 }
 
+export const SALVAGE_DIR = join(homedir(), 'Code/plans/sbx-salvage');
+/** W-1388: work a recycle would lose, saved to the host as patches; a saved problem stops blocking, anything unsaved still blocks. */
+export async function salvage(worker, problems, { dir = join(SALVAGE_DIR, `${worker.sandbox}-${new Date().toISOString().replace(/[:.]/g, '-')}`), exec = run } = {}) {
+  return Promise.all(problems.map(async p => {
+    const kind = /uncommitted/.test(p.problem) ? 'uncommitted' : /GitHub|replaced/.test(p.problem) ? 'commits' : null;
+    if (!p.blocking || p.unknown || !kind || !p.path.startsWith('/') || p.path.includes("'")) return p;
+    const git = kind === 'uncommitted' ? 'git diff --binary HEAD' : 'git format-patch --stdout refs/factory/main..HEAD';
+    const out = await exec('sbx', ['exec', worker.sandbox, 'bash', '-lc', `cd '${p.path}' && ${git}`], { timeout: 120000, maxBuffer: 1 << 26 }).catch(() => null);
+    if (!out?.stdout?.trim()) return p;
+    const file = join(dir, `${p.path.split('/').at(-1)}.${kind}.patch`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(file, out.stdout);
+    return { ...p, problem: `${p.problem}, saved to ${file}`, blocking: false, saved: file };
+  }));
+}
+
 const plugin = f => import(join(PLUGIN, 'src', f));
 
 export function codexBridgeArgs(args) {

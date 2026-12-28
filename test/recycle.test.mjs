@@ -548,3 +548,31 @@ test('a recycle preflight that cannot run reports the push state as unknown, not
   assert.match((await preflight({ sandbox: 'box' }, fail({ stderr: 'warn\nsandbox box is not running\n' })))[0].problem, /\(sandbox box is not running\)/);
   assert.deepEqual(await preflight({ sandbox: 'box' }, async () => ({ stdout: '' })), [], 'a clean sandbox still has nothing to keep');
 });
+
+test("a recycle saves the sandbox's uncommitted edits and unpushed commits to the host as patches, and what it can't save still blocks (W-1388)", async () => {
+  const { salvage } = await import('../hosts/sbx.mjs');
+  const { mkdtempSync, readFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { execFileSync } = await import('node:child_process');
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const dir = mkdtempSync(`${tmpdir()}/spamton-salvage-`), sh = c => execFileSync('bash', ['-c', c], { cwd: dir, encoding: 'utf8', env });
+  sh(`git init -q -b main repo && cd repo && echo a > a.rb && git add . && git commit -q -m base && git update-ref refs/factory/main HEAD
+    echo b > b.rb && git add . && git commit -q -m 'unpushed work' && echo edit >> a.rb`);
+  const exec = async (bin, args) => ({ stdout: execFileSync('bash', ['-c', args.at(-1)], { encoding: 'utf8', env }) });
+  const repo = `${dir}/repo`, out = `${dir}/saved`;
+  const problems = [
+    { path: repo, problem: '1 uncommitted change(s)', blocking: true },
+    { path: repo, problem: "commits GitHub doesn't have (0 day(s) old)", blocking: true },
+    { path: '(preflight)', problem: "the check couldn't run", blocking: true, unknown: true },
+    { path: repo, problem: '2 untracked file(s)', blocking: false },
+  ];
+  const r = await salvage({ sandbox: 'sb' }, problems, { dir: out, exec });
+  assert.deepEqual(r.map(p => p.blocking), [false, false, true, false], 'saved ones stop blocking; an unknown check never does');
+  assert.match(readFileSync(`${out}/repo.uncommitted.patch`, 'utf8'), /\+edit/);
+  assert.match(readFileSync(`${out}/repo.commits.patch`, 'utf8'), /Subject: \[PATCH\] unpushed work/);
+  assert.match(r[0].problem, /saved to .*repo\.uncommitted\.patch/);
+  const failed = await salvage({ sandbox: 'sb' }, problems.slice(0, 1), { dir: out, exec: async () => { throw new Error('sbx exec failed'); } });
+  assert.equal(failed[0].blocking, true, 'a patch that could not be read keeps the recycle blocked');
+  const empty = await salvage({ sandbox: 'sb' }, problems.slice(0, 1), { dir: out, exec: async () => ({ stdout: '' }) });
+  assert.equal(empty[0].blocking, true, 'nor does an empty one count as saved');
+});

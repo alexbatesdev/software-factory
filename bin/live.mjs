@@ -977,7 +977,10 @@ async function recycleTick() {
     // Its reviews' reports are copied out first; a sandbox that still holds one isn't removed.
     await artifactTick(w => w.stream === d.to);
     if (unretainedStreams(store.state).has(d.to)) { once(`recycle ${d.worker.label}: waiting to copy its review reports`); continue; }
-    const found = releaseFinished(await host.preflight(d.worker), store.state.work);
+    const checked = releaseFinished(await host.preflight(d.worker), store.state.work);
+    const found = host.salvage && !DRY && checked.some(p => p.blocking && !p.unknown) ? await host.salvage(d.worker, checked) : checked;
+    const saved = found.filter(p => p.saved);
+    if (saved.length) for (const to of [d.to, LEAD]) tell(to, { salvaged: `${d.worker.sandbox}/${now()}` }, `${d.worker.label} is due a recycle (${d.why}). Before it, the factory saved work only its sandbox held: ${saved.map(p => p.problem).join('; ')}. Apply a patch with \`git apply\` (uncommitted) or \`git am\` (commits) in a fresh worktree when that job resumes.`);
     const problems = found.filter(p => p.blocking), dropped = found.filter(p => !p.blocking).map(p => `${p.path}: ${p.problem}`).join('; ');
     const unknown = problems.find(p => p.unknown);
     if (unknown) { once(`recycle ${d.worker.label}: ${unknown.problem}; retrying at the next health check`); continue; }
