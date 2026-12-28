@@ -538,6 +538,7 @@ test('a server start tells the factory lead to bring every seat up, once per sta
   const { openStore } = await import('../core/store.mjs');
   const store = openStore(':memory:', { supervisors: [] }), bootAt = '2026-11-21T00:32:24.000Z';
   const [cmd] = restartCommands(store.state, { lead: 'factory lead', bootAt });
+  assert.match(cmd.payload.text, /factory\.mjs up` now, with the Bash sandbox off/, 'herdr is unreachable from the sandbox (W-1385)');
   assert.equal(cmd.payload.to, 'factory lead');
   assert.match(cmd.payload.text, /factory\.mjs up/);
   store.append(cmd, { now: bootAt, by: 'factory (restart)' });

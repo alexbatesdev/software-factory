@@ -271,5 +271,5 @@ export function expiredMessages(state, { known, running, nowMs, days = 7 }) {
 /** W-638: a server start tells the factory lead at once to bring every seat back, instead of waiting for its check-in. */
 export function restartCommands(state, { lead, bootAt }) {
   if (Object.values(state.messages).some(m => m.about?.restart === bootAt)) return [];
-  return [msg(lead, null, { restart: bootAt }, `The factory server started at ${bootAt}. Run \`node ~/Code/repos/software-factory/bin/factory.mjs up\` now so every seat is running (it never restarts a running pane), then ack this message. Notices sent while a seat was down are waiting in its inbox.`)];
+  return [msg(lead, null, { restart: bootAt }, `The factory server started at ${bootAt}. Run \`node ~/Code/repos/software-factory/bin/factory.mjs up\` now, with the Bash sandbox off (herdr's socket is outside it, W-1385), so every seat is running (it never restarts a running pane), then ack this message. Notices sent while a seat was down are waiting in its inbox.`)];
 }
