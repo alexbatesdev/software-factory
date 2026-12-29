@@ -770,7 +770,7 @@ export function applyEvent(work, e, ctx) {
       if (!e.assignmentId || !['implementation', 'fixes', 'review', 'discovery'].includes(e.kind)) fail('assign needs an assignment id and a kind (implementation, fixes, review, discovery).');
       if (!['queued', 'started', 'done'].includes(e.status)) fail('An assignment is recorded as queued, started or done.');
       if (!e.evidence) fail('assign needs evidence (the brief or dispatch message).');
-      if ((w.assignments || []).some(a => a.id === e.assignmentId)) fail(`${e.assignmentId} is already recorded on ${w.id}; report its stage with progress.`);
+      if ((w.assignments || []).some(a => a.id === e.assignmentId)) fail(`${e.assignmentId} is already recorded on ${w.id}; report its stage with progress, or move it to another owner by assigning a new id with --supersedes ${e.assignmentId}.`);
       // Work Alex asked for (local-head or his dashboard) is his decision to pick the record back up (W-504).
       if (ctx.now >= ALEX_LIFTS_DEFERRAL_FROM && /^(local-head$|Alex\b)/.test(ctx.by || '')) for (const d of w.externalDeps.filter(d => /^alex$/i.test(d.deferred || ''))) {
         w.externalDeps = w.externalDeps.filter(x => x !== d);

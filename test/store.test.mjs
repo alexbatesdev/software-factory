@@ -140,6 +140,18 @@ test("a supervisor starting a round on another stream's record takes the record 
   assert.match(s.state.work[id].updates.at(-1).text, /Stream moved from sup: stream-2 to sup: stream-1: it started R1/);
 });
 
+test("a job queued for another stream's supervisor takes the record to that stream, so it holds the right one (W-1394: W-1000 R7)", () => {
+  const A = 'sup: stream-2', B = 'sup: stream-1', at = { now: '2026-12-29T02:00:00.000Z' };
+  const s = openStore(':memory:', { supervisors: [A, B] });
+  const { id } = s.append(build, ctx(at));
+  s.append({ kind: 'update', target: id, payload: { owner: A } }, ctx({ ...at, by: A }));
+  s.append({ kind: 'event', target: id, payload: { type: 'assign', assignmentId: 'R1', kind: 'fixes', owner: B, status: 'queued', evidence: 'brief' } }, ctx({ ...at, by: 'local-head' }));
+  assert.equal(s.state.work[id].stream, B);
+  s.append({ kind: 'event', target: id, payload: { type: 'assign', assignmentId: 'R2', kind: 'fixes', owner: 'sbx: stream-2', status: 'queued', supersedes: 'R1', expectedVersion: 1, evidence: 'brief' } }, ctx({ ...at, by: 'local-head' }));
+  assert.equal(s.state.work[id].stream, B, 'a worker label is not a stream');
+  assert.deepEqual(s.replay(), s.state);
+});
+
 test('acking a request closes the message that told the seat about it, so no wake follows', () => {
   const s = openStore();
   const { id } = s.append(build, ctx());

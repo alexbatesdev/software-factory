@@ -6,8 +6,11 @@ const RETRY_MS = 10 * 60000;
 
 // W-1232 (12-14): a restart queued at 16:38 never ran, since each stream took a new job as its last one finished.
 export const RESTART_HOLD_MS = 3600000;
-/** A restart that has waited an hour holds new jobs on every stream, so running jobs finish and quiet comes: [[stream, why]]. Pure. */
-export const restartHolds = (request, streams, nowMs) => request && !request.startedAt && nowMs - Date.parse(request.at) >= RESTART_HOLD_MS
+/**
+ * A restart that has waited an hour holds new jobs on every stream for one more hour, so running jobs finish and quiet
+ * comes; after that idle streams take work again (W-1394: one long job held stream 2 idle). [[stream, why]]. Pure.
+ */
+export const restartHolds = (request, streams, nowMs, age = request && nowMs - Date.parse(request.at)) => request && !request.startedAt && age >= RESTART_HOLD_MS && age < 2 * RESTART_HOLD_MS
   ? streams.map(s => [s, `the factory restart queued at ${request.at.slice(11, 16)}Z waits for running jobs to finish`]) : [];
 
 export function foldRestart(state, { kind, payload }, observed) {

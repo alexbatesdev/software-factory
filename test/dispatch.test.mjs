@@ -638,6 +638,17 @@ test('a record still in fixes after its last round finished, with its review que
   assert.equal(busyStreams([taken], cfg).get(S2), 'W-699', 'a round acked but not yet recorded started still holds it (W-554)');
 });
 
+test('a record still in fixes whose last round was cancelled after its request was acked holds no stream, so ownerless work reaches it (W-1394: W-708 R59 held stream-2 for 5 days)', async () => {
+  const { busyStreams } = await import('../core/dispatch.mjs');
+  const w708 = { id: 'W-708', kind: 'build', phase: 'fixes', stream: S2, head: 'h1',
+    assignments: [{ id: 'R55', kind: 'fixes', status: 'done', owner: 'sbx: stream-2' }, { id: 'R59', kind: 'fixes', status: 'cancelled', owner: 'sbx: stream-2', history: [{ status: 'queued', at: '2026-12-23T10:19:05Z' }] }],
+    requests: [{ id: 'R59', type: 'fixes', head: 'h1', at: '2026-12-22T22:46:56Z', ack: { outcome: 'received', at: '2026-12-23T10:03:55Z' } }] };
+  assert.equal(busyStreams([w708], cfg).has(S2), false);
+  const busyS1 = w('W-1010', { phase: 'fixes', assignments: [{ id: 'R15', kind: 'fixes', status: 'started', owner: S1 }] });
+  const p = plan([w708, busyS1, loose('W-1380', { owner: null, stream: null })])['W-1380'];
+  assert.deepEqual([p.action, p.to], ['queue', S2]);
+});
+
 test('a resume its stream passed over for another job is told again once the stream is free (W-811: W-643 R7, M-6577)', async () => {
   const { resumeTold } = await import('../core/dispatch.mjs');
   const S = 'sup: stream-2', key = 'W-643/R7/v2';

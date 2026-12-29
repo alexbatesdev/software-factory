@@ -85,4 +85,6 @@ test('a restart that has waited an hour holds new jobs on every stream so quiet 
   assert.deepEqual(restartHolds({ at }, streams, t(60)).map(([s]) => s), streams);
   assert.match(restartHolds({ at }, streams, t(60))[0][1], /restart queued at 16:38Z waits for running jobs/);
   assert.deepEqual(restartHolds({ at, startedAt: at }, streams, t(300)), [], 'once it runs, nothing to hold');
+  assert.equal(restartHolds({ at }, streams, t(119)).length, streams.length);
+  assert.deepEqual(restartHolds({ at }, streams, t(120)), [], 'after an hour of holding, idle streams take work again (W-1394)');
 });

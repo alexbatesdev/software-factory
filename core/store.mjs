@@ -266,7 +266,7 @@ export function fold(state, row, { supervisors = [] } = {}) {
   return touched;
 }
 
-const STREAM_FOLLOWS_FROM = '2026-12-03T18:30:00.000Z';
+const STREAM_FOLLOWS_FROM = '2026-12-03T18:30:00.000Z', ASSIGN_MOVES_STREAM_FROM = '2026-12-29T01:00:00.000Z';
 function finish(state, row, observed, touched, supervisors) {
   // A record takes its stream once, from a supervisor that owns or owned it, so owner and stream never drift apart.
   const t = state.work[touched];
@@ -276,6 +276,10 @@ function finish(state, row, observed, touched, supervisors) {
   const live = started && t?.assignments?.find(a => a.id === p.assignmentId && ['started', 'blocked'].includes(a.status));
   if (live && t.stream && t.stream !== observed.by && !t.streamPin && (observed.supervisors || []).includes(observed.by) && observed.now >= STREAM_FOLLOWS_FROM)
     state.work[touched] = { ...t, stream: observed.by, updates: [...t.updates, { at: observed.now, by: 'board', text: `Stream moved from ${t.stream} to ${observed.by}: it started ${live.id} there.` }] };
+  // W-1394 (W-1000 R7): a job queued for another stream's supervisor takes the record there, so its queue slot holds that stream.
+  const to = row.kind === 'event' && p.type === 'assign' && p.status === 'queued' && p.owner, moved = state.work[touched];
+  if (to && moved?.stream && moved.stream !== to && (observed.supervisors || []).includes(to) && observed.now >= ASSIGN_MOVES_STREAM_FROM)
+    state.work[touched] = { ...moved, stream: to, updates: [...moved.updates, { at: observed.now, by: 'board', text: `Stream moved from ${moved.stream} to ${to}: ${p.assignmentId} was queued for it.` }] };
   // A record waiting on another W-n is released once that record is done or cancelled, as an answered question releases (W-375).
   if (t && W.TERMINAL.includes(t.phase) && observed.now >= RECORD_RELEASES_FROM)
     for (const r of Object.values(state.work)) if (r.waitingOn?.who === t.id)

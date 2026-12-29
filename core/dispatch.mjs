@@ -51,11 +51,11 @@ const parkedOnly = w => ((w.assignments || []).some(parked) || !!w.waitingOn) &&
 // A record whose every assignment ended (cancelled or superseded) has no job, whatever its phase still says (W-770: W-693).
 const ended = w => !!w.assignments?.length && w.assignments.every(a => ['cancelled', 'superseded'].includes(a.status));
 const holdsNone = w => w.kind === 'scout' || onAlex(w) || parkedOnly(w) || ended(w);
-// W-784 (W-699 R11): a building phase whose last work round is done, with no round queued or running and its last request
+// W-784 (W-699 R11), W-1394 (W-708 R59 cancelled): a building phase whose last work round ended, with no round queued or running and its last request
 // settled by that round, holds no stream; what comes next (a review, a heal) is queued on its own.
 const roundDone = w => {
   const work = (w.assignments || []).filter(a => a.kind !== 'review'), last = work.at(-1);
-  if (!last || last.status !== 'done' || work.some(a => LIVE_ASSIGNMENT.includes(a.status))) return false;
+  if (!last || !['done', 'cancelled', 'superseded'].includes(last.status) || work.some(a => LIVE_ASSIGNMENT.includes(a.status))) return false;
   const r = (w.requests || []).filter(x => ['fixes', 'dispatch'].includes(x.type)).at(-1);
   return !r || ['done', 'declined'].includes(r.ack?.outcome) || (!!r.ack && (last.history?.at(-1)?.at || '') > r.ack.at);
 };
