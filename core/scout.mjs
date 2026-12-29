@@ -69,9 +69,13 @@ function nextScan(scouts, sc, now, occupied) {
     const last = history[0];
     const covered = history.find(w => w.phase === 'done' && /^Coverage: complete\s*(?:\n|$)/i.test(w.completion?.evidence || ''));
     if (last?.source.scan.end >= end) continue;
-    const retry = last && last !== covered;
+    // W-1407: a window still incomplete after maxRetries reruns has a gap a rerun can't close; its end becomes the watermark.
+    const same = w => w.source.scan.start === last.source.scan.start && w.source.scan.end === last.source.scan.end;
+    const spent = last && last !== covered && history.filter(same).length > (sc.maxRetries ?? 2);
+    const retry = last && last !== covered && !spent;
     if (retry && time - Date.parse(finishedAt(last)) < (sc.retryHours ?? 6) * hour) continue;
-    const start = covered?.source.scan.end > oldest ? covered.source.scan.end : oldest;
+    const mark = spent ? last.source.scan.end : covered?.source.scan.end;
+    const start = mark > oldest ? mark : oldest;
     const bounds = retry ? { start: last.source.scan.start, end: last.source.scan.end } : { start, end };
     choices.push({ project, pass, ...bounds, ...(last && { previous: last.id }), attempted: last?.source.scan.end || '' });
   }

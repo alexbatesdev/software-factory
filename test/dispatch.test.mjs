@@ -209,6 +209,18 @@ test('a scout dropped or expired before any stream started it starts no gap: the
   assert.equal(scoutPlan([{ ...scoped, assignments: [{ id: 'R1', status: 'done' }] }], [], scfg, NOW).create.source.scan.project, 'app-eu', 'a scout that ran spaces only its own search');
 });
 
+test('a window still incomplete after two reruns is not scouted again: the next scout starts after it (W-1407: six scouts of 12-18T08-09Z)', () => {
+  const one = { scout: { ...SC, projects: ['web'], enterprise: { projects: [] } } }, cf = { ...scfg, ...one };
+  const window = { project: 'web', pass: 'other', start: '2026-11-09T08:00:00.000Z', end: '2026-11-09T09:00:00.000Z' };
+  const run = (id, at) => scout(id, { source: { scan: window }, completion: { at, kind: 'no-change', evidence: 'Coverage: incomplete\nUntiered events a rerun cannot classify' } });
+  const history = [run('W-1', '2026-11-09T09:10:00.000Z'), run('W-2', '2026-11-09T15:10:00.000Z')];
+  const later = '2026-11-10T03:30:00.000Z';
+  assert.deepEqual(scoutPlan(history, [], cf, later).create.source.scan.start, window.start, 'a first rerun still retries the same bounds');
+  history.push(run('W-3', '2026-11-09T21:10:00.000Z'));
+  const next = scoutPlan(history, [], cf, later).create.source.scan;
+  assert.deepEqual([next.start, next.end, next.previous], [window.end, '2026-11-10T03:00:00.000Z', 'W-3']);
+});
+
 test('W-908: distinct priority searches precede general errors, and only fully covered windows advance', () => {
   const history = [];
   const next = (now = NOW) => scoutPlan(history, [], scfg, now).create;

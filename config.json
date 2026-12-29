@@ -64,11 +64,12 @@
   "ignoreRepos": ["built-architecture"],
   "_ignoreRepos": "W-926 (Alex 12-09, narrowed 01:20Z): repos the factory never reads PRs from, and dispatches only a job Alex asked for in his own words (alexAsked: a reviewer's suggestion as written); reviews and fix rounds there wait for him (W-982).",
   "scout": {
-    "_doc": "Spare sandbox capacity scans unresolved production issues by project, Enterprise Client Error first. Each complete pass advances its own hourly UTC watermark. retryHours spaces incomplete attempts on the same scope.",
+    "_doc": "Spare sandbox capacity scans unresolved production issues by project, Enterprise Client Error first. Each complete pass advances its own hourly UTC watermark. retryHours spaces incomplete attempts on the same scope; after maxRetries reruns an incomplete window counts as searched, its gap named on its last scout (W-1407).",
     "projects": ["built", "built-rails-eu"],
     "enterprise": { "_doc": "W-909: Enterprise events carry built.customer_tier=cedar; built-rails-eu events carry no tier, so its enterprise pass is skipped.", "query": "built.customer_tier:cedar", "projects": ["built"] },
     "maxProposals": 3,
     "retryHours": 6,
+    "maxRetries": 2,
     "maxUntriaged": 5
   },
   "claudeFailover": { "enabled": true, "_doc": "W-1232 (Alex 12-14): a provider usage-limit stop on a host seat (Claude subscription limit, or Codex usage_limit_exceeded) fails every seat, stream, review and host launch on that provider over to the other (models.*.<agent>). If the fallback stops, reverse only after a recent successful response from the original provider since the switch. Otherwise hold dispatch. Manual return stays available on the dashboard or via POST /api/failover {on:false}." },
