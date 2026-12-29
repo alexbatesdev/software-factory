@@ -108,7 +108,7 @@ test('a quiet two-hour slot checks eligible idle work and alerts the lead once p
   const s = store({ work: { 'W-1': work({ phase: 'queued', updatedAt: '2026-11-05T00:30:00Z', requests: [],
     assignments: [{ id: 'R1', kind: 'implementation', status: 'queued', version: 1 }] }) } });
   const unit = { id: 'u1', supervisor: { label: S1, status: 'idle' }, worker: { label: 'sbx: stream-1', status: 'idle' } };
-  const dispatch = { plan: [], holds: new Map(), heldWorks: new Set(), reviewStreams: new Set([S1]) };
+  const dispatch = { plan: [], holds: new Map(), heldWorks: new Set() };
   let watches;
   const run = now => {
     const r = inboxCommands(s.state, { ...cfg, checkIn: { seat: 'board lead', now } }, { units: [unit], now: Date.parse(now), watches, dispatch });
@@ -138,7 +138,7 @@ test('an already delivered review remains visible to the stall check until it st
   const s = store({ work: { 'W-1': work({ phase: 'review', head: 'h1', assignments: [], requests: [{ id: 'R2', type: 'review', head: 'h1' }] }) } });
   const to = { ...cfg, checkIn: { seat: 'board lead', now: '2026-11-05T01:00:00Z' } };
   const session = { units: [{ id: 'u1', supervisor: { label: S1, status: 'idle' }, worker: { label: 'sbx: stream-1', status: 'idle' } }],
-    now: Date.parse(to.checkIn.now), dispatch: { plan: [], holds: new Map(), heldWorks: new Set(), questionWorks: new Set(['W-1']), reviewStreams: new Set([S1]) } };
+    now: Date.parse(to.checkIn.now), dispatch: { plan: [], holds: new Map(), heldWorks: new Set(), questionWorks: new Set(['W-1']) } };
   s.append({ kind: 'message', payload: { to: S1, work: 'W-1', about: { requests: 'W-1/R2' }, text: 'Review delivered.' } }, { now: to.checkIn.now, by: 'factory' });
   session.watches = inboxCommands(s.state, to, session).watches;
   to.checkIn.now = '2026-11-05T03:00:00Z';
@@ -177,7 +177,7 @@ test('the stall timer skips blocked assignments, a review waiting for its model,
   s.state.work['W-914'].requests = [{ id: 'R1', type: 'dispatch', at: '2026-11-04T11:00:00Z', ack: { outcome: 'received' } }];
   const seat = (label, id) => ({ id, supervisor: { label, status: 'idle' }, worker: { label: `sbx: ${id}`, status: 'idle' } });
   const dispatch = { plan: [{ id: 'W-1007', to: other, action: 'resume', assignmentId: 'R1', version: 3 }], holds: new Map(), heldWorks: new Set(),
-    cleared: new Set(['W-1007/R1']), reviewStreams: new Set([S1, other]), needsReviewTune: () => true };
+    cleared: new Set(['W-1007/R1']), needsReviewTune: () => true };
   let watches;
   const run = now => {
     const r = inboxCommands(s.state, { ...cfg, supervisors: [S1, other], checkIn: { seat: 'board lead', now } },

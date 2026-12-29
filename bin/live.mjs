@@ -71,7 +71,7 @@ import { rerequestPlan } from '../core/rerequest.mjs';
 import { escalationAsk, escalationPlan, openEscalationAsk, currentDev } from '../core/escalation.mjs';
 import { syncStandards, skillSyncNotice } from '../hosts/standards.mjs';
 import { agentOf, seatAgent } from '../fleet/factory.mjs';
-import { refreshAgents, failedOver, quotaDecision, failoverWay, isCodex, codexReviewTuning, takesReview } from '../core/agents.mjs';
+import { refreshAgents, failedOver, quotaDecision, failoverWay, isCodex, codexReviewTuning } from '../core/agents.mjs';
 
 // Dry run (FACTORY_DRY=1, FACTORY_DB=<a copy of data/factory.db>): reads are real, nothing is typed, marked or moved.
 const DRY = process.env.FACTORY_DRY === '1';
@@ -180,8 +180,7 @@ function autoDispatchTick() {
   // A stream whose worker isn't running takes no new work either (W-698); only a fresh fleet read says so.
   const hung = hungWorkers(failing, Date.now()).map(h => fleet?.units.find(u => u.id === h.unit)).filter(u => u?.supervisor).map(u => [u.supervisor.label, `${u.worker.label}'s sandbox isn't answering`]);
   const held = new Map([...(fleet ? workersDown(fleet.units, config.routing.supervisors) : []), ...hung, ...drain, ...retuning, ...streamsOff(store.state), ...restartHolds(store.state.restartRequest, Object.keys(config.routing.supervisors), Date.now()), ...store.state.quotaPark ? Object.keys(config.routing.supervisors).map(k => [k, 'Provider quota hold']) : []]);
-  const reserveReviews = supervisors.filter(to => config.routing.supervisors[to]?.worker && !held.has(to) && isCodex(config.routing.supervisors, to)
-    && takesReview(config, config.routing.supervisors, to) && !startedOn(s.work, [to, config.routing.supervisors[to].worker]));
+  const reserveReviews = supervisors.filter(to => config.routing.supervisors[to]?.worker && !held.has(to) && isCodex(config.routing.supervisors, to) && !startedOn(s.work, [to, config.routing.supervisors[to].worker]));
   const sent = Object.fromEntries(Object.values(s.messages).filter(m => m.about?.idleQueue).map(m => [m.about.idleQueue, true]));
   const reviewHeads = new Map(notifiedReviewHeads(reserveReviews.flatMap(to => queuedForStream(s.work, to)), sent).map(d => [d.to, d]));
   const reserved = new Map([...held, ...[...reviewHeads].map(([to, d]) => [to, d.work])]);
@@ -191,8 +190,7 @@ function autoDispatchTick() {
   const heldWorks = new Set([...holds, ...plan.filter(p => !p.action)].map(w => w.id));
   const questionWorks = new Set(views.filter(w => w.openQuestions).map(w => w.id));
   const cleared = new Set(views.flatMap(w => w.parked.filter(a => a.cleared).map(a => `${w.id}/${a.assignmentId}`)));
-  const reviewStreams = new Set(supervisors.filter(to => takesReview(config, config.routing.supervisors, to)));
-  dispatchObservation = { plan, holds: held, heldWorks, questionWorks, cleared, reviewHeads, reviewStreams, needsReviewTune, ignoreRepos: config.ignoreRepos };
+  dispatchObservation = { plan, holds: held, heldWorks, questionWorks, cleared, reviewHeads, needsReviewTune, ignoreRepos: config.ignoreRepos };
   // One factory queue (W-505): a waiting round moves to the free stream; its owner follows when it was the old stream's.
   for (const p of plan.filter(p => p.action === 'route')) {
     const w = s.work[p.id], old = config.routing.supervisors[w.stream];

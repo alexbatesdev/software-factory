@@ -19,7 +19,7 @@ export function dispatchCandidates(works, dispatch, ready, waiting) {
     const reserved = dispatch.reviewHeads?.get(d.to);
     if (!ready.has(d.to) || heads.has(d.to) || dispatch.heldWorks.has(d.work) || isBlocked(work, d.assignment, (d.acked || d.unacked || d.request) ? d.kind : null)
       || (reserved && reserved.key !== d.key)
-      || (review && !dispatch.reviewStreams.has(d.to)) || (dispatch.questionWorks?.has(d.work) && !review && !dispatchPastQuestions(request))
+      || (dispatch.questionWorks?.has(d.work) && !review && !dispatchPastQuestions(request))
       || ignoresDispatch(dispatch, work, ['review', 'fixes'].includes(d.kind))) continue;
     heads.set(d.to, d);
   }

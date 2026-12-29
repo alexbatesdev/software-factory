@@ -9,11 +9,8 @@ const streamOf = (supervisors = {}, label) => Object.hasOwn(supervisors, label) 
 export const streamAgent = (supervisors = {}, label) => supervisors[streamOf(supervisors, label)]?.agent || 'claude';
 export const isCodex = (supervisors, label) => streamAgent(supervisors, label) === 'codex';
 
-/** The agent internal reviews run on (config.reviewAgent, default claude: W-556). */
+/** The agent an internal review prefers when streams tie (config.reviewAgent, default claude); any agent's stream may take one (W-1424). */
 export const reviewAgent = cfg => cfg?.reviewAgent || 'claude';
-
-/** Whether a stream, or its worker, may take an internal review. A label that is no stream's (a trusted reviewer, a host job worker) isn't refused here. */
-export const takesReview = (cfg, supervisors, label) => !streamOf(supervisors, label) || streamAgent(supervisors, label) === reviewAgent(cfg);
 
 /**
  * Copy every agent choice from a fresh read of config.json onto the running config (W-891 item 2), so flipping a seat's
