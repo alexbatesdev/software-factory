@@ -34,11 +34,12 @@ export function sentryTracked(works, projects, text) {
 const ENTERPRISE = { query: 'built.customer_tier:cedar' };
 
 /** W-994: how an sbx worker reads Sentry (DQ-351: the read-only sbx token, never the Sentry MCP's OAuth). */
-export const SENTRY_READS = 'Read Sentry only with built-rails `bin/obs` (it uses the read-only $SENTRY_AUTH_TOKEN the sandbox already has): `bin/obs issues --since 14d` and `bin/obs issue <ID>`, `-e eu-prod` for built-rails-eu, `--tier enterprise` for the tier filter, `bin/obs raw sentry /api/0/…` for any other read, `-n` to see the call. Never the Sentry MCP or an OAuth consent. A 401 or 403 is a blocker: report it and name ~/Code/plans/spamton-sentry-token-check.sh for Alex.';
+export const SENTRY_READS = 'Read Sentry only with built-rails `bin/obs` (it uses the read-only $SENTRY_AUTH_TOKEN the sandbox already has): `bin/obs issues --from <start> --to <end>` (UTC, whole seconds; `--since` refuses windows over 7d) and `bin/obs issue <ID>`, `-e eu-prod` for built-rails-eu, `--tier enterprise` for the tier filter, `bin/obs raw sentry /api/0/…` for any other read, `-n` to see the call. Never the Sentry MCP or an OAuth consent. A 401 or 403 is a blocker: report it and name ~/Code/plans/spamton-sentry-token-check.sh for Alex.';
 
 /** The scout's brief, one template. */
 export function scoutBrief({ projects, maxProposals, enterprise: { query } = ENTERPRISE }, skip, recheck = [], scan) {
-  const scope = scan ? `Project ${scan.project} only. Search unresolved production issues with lastSeen >= ${scan.start} and lastSeen < ${scan.end} (UTC).` : `Search unresolved production issues seen in the last 14 days in ${projects.join(', ')}.`;
+  const sec = t => t.replace(/\.\d+Z$/, 'Z');
+  const scope = scan ? `Project ${scan.project} only. Search unresolved production issues with lastSeen >= ${scan.start} and lastSeen < ${scan.end} (UTC): \`bin/obs issues --from ${sec(scan.start)} --to ${sec(scan.end)}\`.` : `Search unresolved production issues seen in the last 14 days in ${projects.join(', ')}.`;
   const priority = `Enterprise Client Error: any production error from an Enterprise tenant, JS or Ruby. Select it with the event tag (W-909, verified on BUILT-GJ5): \`is:unresolved environment:production ${query || ENTERPRISE.query}\`, on issues, or on errors with fields issue, count(), count_unique(user), min/max(timestamp). The tier value is an alias, not the word; free-text "enterprise" finds nothing. Some Ruby events carry built.company_id but no tier, so this can under-count.`;
   const pass = scan?.pass === 'other' ? 'Search other fixable errors. Exclude verified Enterprise Client Error matches already covered by the priority pass.' : `Check ${priority}${scan ? ' This pass covers that class only.' : ' Check this class across the configured projects before other fixable errors.'}`;
   return [

@@ -875,3 +875,10 @@ test('a ready record with no owner is any stream\'s: the factory queues it on a 
   for (const [why, over] of [['an open question', { openQuestions: 1 }], ['a deferral', { externalDeps: [{ ref: 'deferred product', deferred: 'product', text: 'deferred to product' }] }], ['an open dependency', { openDeps: ['W-9'] }]])
     assert.equal(plan([loose('W-2', { owner: null, ...over })])['W-2'].action, null, `held by ${why}`);
 });
+
+test('the scout brief names a bin/obs issues window bin/obs accepts: --from/--to in whole UTC seconds, never --since over 7d (W-1434: W-1433)', () => {
+  const brief = scoutBrief({ projects: ['built'], maxProposals: 3 }, [], ['W-5 (BUILT-1)'], { project: 'built', pass: 'other', start: '2026-12-18T09:00:00.000Z', end: '2026-12-29T05:00:00.000Z' });
+  assert.match(brief, /`bin\/obs issues --from 2026-12-18T09:00:00Z --to 2026-12-29T05:00:00Z`/);
+  for (const [, n, unit] of brief.matchAll(/--since (\d+)([dw])/g)) assert.ok(n * (unit === 'w' ? 7 : 1) <= 7, `--since ${n}${unit} is refused by bin/obs`);
+  for (const [, t] of brief.matchAll(/--(?:from|to) (\d[^`\s]*)/g)) assert.match(t, /^[0-9T:Z-]+$/, 'bin/obs to_epoch takes digits, T, colons, Z and dashes only');
+});
