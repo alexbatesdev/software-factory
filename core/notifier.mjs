@@ -204,7 +204,8 @@ export const roundMatchesAssignment = (a, id, type) => a.id === id
 // W-651, W-791: review and fixes rounds count only while they still match the current phase and head.
 const ackedUnstarted = (r, q) => ['dispatch', 'review', 'fixes'].includes(q.type) && q.ack?.outcome === 'received'
   && (q.type === 'dispatch' || (REVIEWING.includes(r.phase) && q.type === 'review' && q.head === r.head) || (q.type === 'fixes' && r.phase === 'fixes' && q.head === r.head))
-  && !(r.assignments || []).some(a => a.status !== 'cancelled' && ((a.at || '') >= (q.at || '') || (a.status === 'blocked' && roundMatchesAssignment(a, q.id, q.type))));
+  && !(r.assignments || []).some(a => roundMatchesAssignment(a, q.id, q.type) ? ['cancelled', 'blocked'].includes(a.status) || (a.at || '') >= (q.at || '')
+    : a.status !== 'cancelled' && (a.at || '') >= (q.at || ''));
 
 /** W-791: the rounds on a stream nobody has started: queued assignments, requests acked but unbriefed, and current unacked requests. */
 export function openRounds(works, to) {
