@@ -26,6 +26,7 @@ const BUILD = {
   assign: ({ work, branch, ...a }) => { need({ work, ...a }, 'work', 'assignmentId', 'kind', 'status'); return [...branchLink(work, branch), ev(work, { ...a, type: 'assign' })]; },
   progress: a => {
     need(a, 'work'); if (a.discovery) need(a, 'text');
+    if (a.discovery && typeof a.discovery !== 'string') fail('discovery is the new record\'s title, one line of text (not a flag); text is its objective.');
     // A wait on prose states whose action it is; a typed reference (question, record, PR) already says (W-317).
     // A Teamwork task proposal is a receipt for the work, not permission to do it (Alex, 11-11): nothing waits on one.
     if (/\bNT-\d+\b/.test(String(a.waitingOn || ''))) fail(`A task proposal (${String(a.waitingOn).match(/NT-\d+/)[0]}) is a receipt for the work, not a blocker: keep working and don't wait on it.`);
@@ -100,7 +101,9 @@ const BUILD = {
     const tuning = Object.fromEntries(['model', 'effort'].filter(k => a[k] !== undefined).map(k => [k, a[k] === 'default' ? null : a[k]]));
     // The record tracking a check red on main (W-510): PRs failing that check inherit it while this record is open.
     const tracks = a.tracksCheck ? [{ kind: 'update', target: a.work, payload: { addAliases: [`ci:${a.repo || DEFAULT_REPO}:${String(a.tracksCheck).trim()}`] } }] : [];
-    return [...tracks, ...(a.repo ? [{ kind: 'update', target: a.work, payload: { repo: a.repo } }] : []), ...(Object.keys(tuning).length ? [{ kind: 'update', target: a.work, payload: tuning }] : []), ...asked, ...(typeof a.support === 'boolean' ? [{ kind: 'update', target: a.work, payload: { support: a.support } }] : []), ...(typeof a.designCheck === 'boolean' ? [{ kind: 'update', target: a.work, payload: { designCheck: a.designCheck } }] : []), { kind: 'sync_intake', target: a.work, payload: { bucket: a.bucket, note: a.note } }, ...(a.releaseHold ? [ev(a.work, { type: 'hold_released', text: String(a.releaseHold) })] : []), ...holds.map(h => ev(a.work, { type: 'hold', ...h })), ...(a.carriesOut ? [ev(a.work, { type: 'carries_out', question: String(a.carriesOut) })] : []), ...proposal];
+    if (a.title !== undefined && !String(a.title).trim()) fail('title, when given, is the record\'s new title.');
+    const retitle = a.title ? [{ kind: 'update', target: a.work, payload: { title: String(a.title).trim() } }] : [];
+    return [...retitle, ...tracks, ...(a.repo ? [{ kind: 'update', target: a.work, payload: { repo: a.repo } }] : []), ...(Object.keys(tuning).length ? [{ kind: 'update', target: a.work, payload: tuning }] : []), ...asked, ...(typeof a.support === 'boolean' ? [{ kind: 'update', target: a.work, payload: { support: a.support } }] : []), ...(typeof a.designCheck === 'boolean' ? [{ kind: 'update', target: a.work, payload: { designCheck: a.designCheck } }] : []), { kind: 'sync_intake', target: a.work, payload: { bucket: a.bucket, note: a.note } }, ...(a.releaseHold ? [ev(a.work, { type: 'hold_released', text: String(a.releaseHold) })] : []), ...holds.map(h => ev(a.work, { type: 'hold', ...h })), ...(a.carriesOut ? [ev(a.work, { type: 'carries_out', question: String(a.carriesOut) })] : []), ...proposal];
   },
   // A complete request, so the dashboard's Resolve button can act on GitHub with no agent in the loop.
   // A new Teamwork task waits for Alex's click on the dashboard (W-382); the factory creates it, never a seat.

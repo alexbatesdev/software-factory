@@ -62,6 +62,12 @@ test('triage can set the repo a record works in, so a host-repo record reaches i
   assert.deepEqual(cmds[0], { kind: 'update', target: 'W-1', payload: { repo: 'teamwork-mini-mcp' } });
 });
 
+test('triage can retitle a record, so a proposal stored as "true" gets its real title (W-1450: W-1449)', () => {
+  const cmds = commandsFor('triage', { work: 'W-1', bucket: 'intake', note: 'n', title: ' AutoMatch spec fails for ADP Lyric ' });
+  assert.deepEqual(cmds.find(c => c.payload.title), { kind: 'update', target: 'W-1', payload: { title: 'AutoMatch spec fails for ADP Lyric' } });
+  assert.throws(() => commandsFor('triage', { work: 'W-1', bucket: 'intake', note: 'n', title: ' ' }), /title/);
+});
+
 test('triage untilMerged holds the record on those PRs', () => {
   const cs = commandsFor('triage', { work: 'W-1', bucket: 'intake', note: 'held', untilMerged: '#8606, https://github.com/o/r/pull/9' });
   assert.deepEqual(cs.at(-1), { kind: 'event', target: 'W-1', payload: { type: 'hold', prs: ['#8606', 'https://github.com/o/r/pull/9'] } });

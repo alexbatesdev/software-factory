@@ -528,6 +528,8 @@ test("a worker's discovery with no text is refused even when it names its assign
     const [ok] = await act({ assignmentId: 'R2', discovery: 'Projection stores system_identifier unstripped', text: 'app/x.rb:12 keeps it' });
     assert.equal(ok, 200);
     assert.match(Object.values(store.state.work).at(-1).objective, /^app\/x\.rb:12 keeps it$/, "the worker's own text, no assignment prefix");
+    const [flag, why] = await act({ assignmentId: 'R2', discovery: true, text: 'AutoMatch spec fails for ADP Lyric' });
+    assert.equal(flag, 400, 'W-1450: discovery sent as a flag would title the record "true"'); assert.match(why.error, /title/);
   } finally { server.close(); }
 });
 
