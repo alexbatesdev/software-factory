@@ -205,7 +205,7 @@ test('a job blocked on a wait nothing in the factory clears reaches the lead aft
   assert.deepEqual(audit(rec(wait), '2026-12-18T10:00:00.000Z'), [], 'blocked under twelve hours: within the limit');
   const [c] = audit(rec(wait));
   assert.match(c.evidence, /R6 \(fixes\) has been blocked since 2026-12-17T22:34:54.297Z on "Same-head CircleCI result for F7 at 2f5d447", which nothing the factory watches will clear/);
-  assert.match(c.next, /nothing reruns CI at this head on its own: have sup: stream-2 fix F7, or settle it naming one CircleCI rerun \(DQ-332\); if trigger_run is denied to it, that is a blocker for local-head/);
+  assert.match(c.next, /nothing reruns CI at this head on its own: have sup: stream-2 fix F7, or, for a flake, park it on Alex \(actor alex\) with the CircleCI workflow link: he starts the rerun \(DQ-389 c\)/);
   assert.equal(c.key, 'blocked-unwatched/W-1000/R6/v2');
   assert.match(audit(rec('the designer to reply'))[0].next, /re-block it on what clears it \(a DQ, a W-n or a PR\), resume it, or cancel it/);
   for (const watched of ['DQ-9', 'W-652', '#9318', 'its stream recycle', 'a vendor safety stop'])

@@ -469,3 +469,12 @@ test('a repo the factory ignores is never read: neither Alex\'s open PRs there n
   assert.deepEqual([...own], ['built-rails:9228']);
   assert.deepEqual(read, ['built-rails:9228', 'built-rails:9300']);
 });
+
+test('the health read carries the link of each red check, so a rerun ask can point Alex at its CircleCI workflow (DQ-389 c)', async () => {
+  const { readPrHealth } = await import('../sources/github.mjs');
+  const nodes = [{ context: 'ci/circleci: test', state: 'FAILURE', targetUrl: 'https://app.circleci.com/workflow/wf-1/job/j-1' }, { name: 'lint', conclusion: 'FAILURE', detailsUrl: 'https://github.com/o/app/runs/2' }, { context: 'ci/circleci: build', state: 'SUCCESS', targetUrl: 'https://x/ok' }];
+  const data = { p0: { pullRequest: { baseRefName: 'main', mergeable: 'MERGEABLE', headRefOid: 'aaaaaaa1', commits: { nodes: [{ commit: { statusCheckRollup: { state: 'FAILURE', contexts: { nodes } } } }] } } } };
+  const h = (await readPrHealth(['app:1'], 'o', async () => ({ stdout: JSON.stringify({ data }) }), 'alexbatesdev')).get('app:1');
+  assert.deepEqual(h.failing, ['ci/circleci: test', 'lint']);
+  assert.deepEqual(h.failingLinks, { 'ci/circleci: test': 'https://app.circleci.com/workflow/wf-1/job/j-1', lint: 'https://github.com/o/app/runs/2' });
+});

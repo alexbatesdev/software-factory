@@ -16,7 +16,7 @@ async function serve({ enabled = true, failing = [C] } = {}) {
   const w = store.state.work['W-1'];
   Object.assign(w, { head: H, phase: 'awaiting_human_approval' });
   w.findings = [{ id: 'F1', text: 'red', status: 'open', note: null, reviewHead: null, source: { type: 'ci', head: H, tests: { [C]: [T] } } }];
-  const server = http.createServer(createApi({ store, config: { ...config, ciRerun: { enabled } }, now: () => NOW, observed: () => ({ prChecks: new Map([[PR, { head: H, failing }]]) }) }));
+  const server = http.createServer(createApi({ store, config: { ...config, ciRerun: { enabled } }, now: () => NOW, observed: () => ({ prChecks: new Map([[PR, { head: H, failing, links: { [C]: 'https://app.circleci.com/workflow/wf-1/job/job-1' } }]]) }) }));
   await new Promise(ok => server.listen(0, '127.0.0.1', ok));
   const base = `http://127.0.0.1:${server.address().port}`;
   const act = async (action, args) => { const r = await fetch(`${base}/api/actions`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-seat': S1, 'x-factory': '1' }, body: JSON.stringify({ action, args }) }); return [r.status, await r.json()]; };
@@ -24,11 +24,13 @@ async function serve({ enabled = true, failing = [C] } = {}) {
   return { store, act, settle, close: () => server.close() };
 }
 
-test('while the PR is red at its head, a flake verdict needs the id of one CircleCI rerun, and the factory then follows it', async () => {
+test('while the PR is red at its head, a flake verdict waits on Alex to rerun it, and the refusal gives him the workflow page to rerun from (DQ-389 c)', async () => {
   const f = await serve();
   try {
     const [code, body] = await f.settle({ note: `flake: ${T}, passes locally` });
-    assert.equal(code, 409); assert.match(body.error, /trigger_run tool on branch alex\/cal at bbbbbbb/);
+    assert.equal(code, 409);
+    assert.match(body.error, /actor "alex" and waitingOn "Alex: rerun CircleCI at bbbbbbb for F1: https:\/\/app\.circleci\.com\/workflow\/wf-1"/);
+    assert.doesNotMatch(body.error, /trigger_run/);
     assert.equal((await f.settle({ note: `flake: ${T}`, rerun: 'pipe-1' }))[0], 200);
     assert.deepEqual(f.store.state.work['W-1'].findings[0].rerun, { id: 'pipe-1', head: H, at: NOW });
     assert.deepEqual(rerunsDue(f.store.state), [{ work: 'W-1', finding: 'F1', id: 'pipe-1', head: H }]);

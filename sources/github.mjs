@@ -66,8 +66,10 @@ export async function readPrs(urls, run = exec) {
 }
 
 const RED = ['FAILURE', 'ERROR', 'TIMED_OUT', 'STARTUP_FAILURE'];
-const CONTEXTS = 'contexts(first:50){nodes{... on CheckRun{name conclusion} ... on StatusContext{context state}}}';
-const redChecks = roll => (roll?.contexts?.nodes || []).filter(c => RED.includes(c.conclusion || c.state)).map(c => c.name || c.context);
+const CONTEXTS = 'contexts(first:50){nodes{... on CheckRun{name conclusion detailsUrl} ... on StatusContext{context state targetUrl}}}';
+const redNodes = roll => (roll?.contexts?.nodes || []).filter(c => RED.includes(c.conclusion || c.state));
+const redChecks = roll => redNodes(roll).map(c => c.name || c.context);
+const redLinks = roll => Object.fromEntries(redNodes(roll).filter(c => c.detailsUrl || c.targetUrl).map(c => [c.name || c.context, c.detailsUrl || c.targetUrl]));
 /** Merge and CI state of each repo:num spec at its head, 30 per GraphQL call. `conflict` is only true once GitHub has computed it. */
 /** @param me Alex's login: his own reviews and threads are not feedback to act on. */
 // A bot (a GitHub app, or a 🤖-signed account like Hermes) counts only when it reports a finding.
@@ -83,7 +85,7 @@ export async function readPrHealth(specs, owner, run = exec, me = null, since = 
     chunk.forEach(([repo, n], j) => {
       const p = data?.[`p${j}`]?.pullRequest; if (!p) return;
       const roll = p.commits?.nodes?.[0]?.commit?.statusCheckRollup;
-      const failing = redChecks(roll);
+      const failing = redChecks(roll), failingLinks = redLinks(roll);
       // Only named checks count: a cancelled bot run (Teamwork Sync) turns the rollup red without any CI failing.
       const by = x => x?.author?.login || 'ghost';
       // Feedback still to act on: a change request on the current head (a later push answered older ones), and an
@@ -102,7 +104,7 @@ export async function readPrHealth(specs, owner, run = exec, me = null, since = 
         .filter(x => x.state === 'OPEN' && by(x) !== me && x.author?.__typename !== 'Bot' && by(x.comments?.nodes?.[0]) !== me && x.createdAt > since).map(x => [x.id, { id: x.id, by: by(x), url: x.url }])).values()];
       // The Teamwork tasks the body links (W-519: a PR links only the task it completes); a bare number is a mention.
       const bodyTasks = [...new Set([...String(p.body || '').matchAll(/teamwork\.com\/app\/tasks\/(\d+)/g)].map(m => m[1]))];
-      out.set(`${repo}:${n}`, { head: p.headRefOid, base: p.baseRefName, conflict: p.mergeable === 'CONFLICTING', failing, changesRequested, threads, comments: [...said, ...issues], bodyTasks });
+      out.set(`${repo}:${n}`, { head: p.headRefOid, base: p.baseRefName, conflict: p.mergeable === 'CONFLICTING', failing, failingLinks, changesRequested, threads, comments: [...said, ...issues], bodyTasks });
     });
   }
   return out;
