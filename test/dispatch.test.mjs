@@ -889,3 +889,9 @@ test("an untiered project's scout pass never asks for an Enterprise split its ev
   assert.match(eu, /missing tier is not a coverage gap/);
   assert.match(scoutBrief(sc, [], [], scan('built')), /Exclude verified Enterprise Client Error matches/, 'the tiered project keeps its split');
 });
+
+test("a tiered project's other pass reviews untagged events itself, so a missing tier doesn't send the window back for retries (W-1478: W-1440, W-1462, W-1475)", () => {
+  const sc = { projects: ['built', 'built-rails-eu'], maxProposals: 3, enterprise: { query: 'built.customer_tier:cedar', projects: ['built'] } };
+  const other = scoutBrief(sc, [], [], { project: 'built', pass: 'other', start: '2026-12-29T05:00:00.000Z', end: '2026-12-29T17:00:00.000Z' });
+  assert.match(other, /no tier tag is not a verified match: review it here, and a missing tier is not a coverage gap/);
+});
