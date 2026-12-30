@@ -880,3 +880,12 @@ test('the scout brief names a bin/obs issues window bin/obs accepts: --from/--to
   for (const [, n, unit] of brief.matchAll(/--since (\d+)([dw])/g)) assert.ok(n * (unit === 'w' ? 7 : 1) <= 7, `--since ${n}${unit} is refused by bin/obs`);
   for (const [, t] of brief.matchAll(/--(?:from|to) (\d[^`\s]*)/g)) assert.match(t, /^[0-9T:Z-]+$/, 'bin/obs to_epoch takes digits, T, colons, Z and dashes only');
 });
+
+test("an untiered project's scout pass never asks for an Enterprise split its events can't carry, so a missing tier isn't incomplete coverage (W-1470: W-1463, W-1469)", () => {
+  const sc = { projects: ['built', 'built-rails-eu'], maxProposals: 3, enterprise: { query: 'built.customer_tier:cedar', projects: ['built'] } };
+  const scan = project => ({ project, pass: 'other', start: '2026-12-29T18:00:00.000Z', end: '2026-12-30T01:00:00.000Z' });
+  const eu = scoutBrief(sc, [], [], scan('built-rails-eu'));
+  assert.doesNotMatch(eu, /Exclude verified Enterprise/);
+  assert.match(eu, /missing tier is not a coverage gap/);
+  assert.match(scoutBrief(sc, [], [], scan('built')), /Exclude verified Enterprise Client Error matches/, 'the tiered project keeps its split');
+});
