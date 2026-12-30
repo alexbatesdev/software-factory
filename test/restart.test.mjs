@@ -21,6 +21,14 @@ test('a queued restart waits for a quiet factory and names what it waits on', ()
   assert.equal(restartGate({ ...quiet, request: null }).go, false, 'nothing queued, nothing runs');
 });
 
+// W-1492: the 12-30 11:54Z restart killed stream-2's recycle after the old sandbox went and before the new one got its
+// baseline, so its worker had no factory MCP and every stream-2 job parked for hours.
+test('a queued restart waits while a worker sandbox is mid-recycle, but not on a failed one', () => {
+  const request = queued().state.restartRequest;
+  assert.deepEqual(restartGate({ ...quiet, request, recycling: { u2: { step: 'replacing the sandbox' } } }), { go: false, waiting: ['u2 is mid-recycle (replacing the sandbox)'] });
+  assert.equal(restartGate({ ...quiet, request, recycling: { u2: { step: 'failed', failed: 'sbx rm timed out' } } }).go, true, 'a failed recycle is the lead\'s to fix; a restart may help it');
+});
+
 test('one restart carries every request made before it starts; a request after it starts queues the next one', () => {
   const s = queued();
   s.append({ kind: 'restart_request', payload: { reason: '34fa023 for W-911' } }, { now: '2026-12-08T22:01:00.000Z', by: 'local-head' });

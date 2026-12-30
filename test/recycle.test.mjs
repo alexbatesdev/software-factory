@@ -457,6 +457,7 @@ test('a sandbox agent session with no factory MCP handshake since it started is 
   assert.deepEqual(toollessWorkers({ units, health, inits: {}, since: boot, now: started + 60_000 }), [], 'a just-started session gets time to connect');
   const plan = (status, works) => planRecycles({ units: [{ ...units[0], worker: { ...units[0].worker, status } }], health, works, supervisors: [S], restartStale: true, toolless: new Set(['u']), sessions: {}, now });
   assert.equal(plan('idle', free).due[0]?.restart, true, 'restarted between jobs');
+  assert.equal(plan('idle', free).due[0]?.toolless, true, 'marked toolless, so its baseline is restored before the restart (W-1492)');
   assert.equal(plan('working', busy).due.length, 0, 'never mid-job');
 });
 

@@ -956,6 +956,8 @@ async function recycleTick() {
         return store.state.work[work]?.assignments?.some(a => a.id === round && a.kind === 'review');
       });
       const want = reviews.length && isCodex(config.routing.supervisors, d.to) && codexReviewTuning(config, store.state.work[reviews[0].split(' ')[0]]);
+      // A toolless session may sit in a sandbox that never got its baseline (W-1492): a restart alone can't fix that.
+      if (d.toolless && host.restoreBaseline) log(`restart ${d.worker.label}: ${await host.restoreBaseline(d.worker.sandbox, d.worker.agent).then(() => 'baseline restored', e => `baseline NOT restored: ${e.message}`)}`);
       const r = want ? await restartTunedWorker(d.to, d.worker, want) : await host.restart(d.worker).catch(e => ({ ok: false, detail: e.message }));
       log(`restart ${d.worker.label}: ${r.ok ? 'done' : 'FAILED'}: ${r.detail}`);
       if (r.ok) {
@@ -1071,7 +1073,7 @@ async function restartQueueTick() {
   const gitClean = !(await run('git', ['-C', ROOT, 'status', '--porcelain']).then(r => r.stdout.trim(), () => 'unknown'));
   const agents = [...(fleet.others || []), ...fleet.units.flatMap(u => [u.supervisor, u.worker])].filter(Boolean);
   const head = await run('git', ['-C', ROOT, 'rev-parse', '--short', 'HEAD']).then(r => r.stdout.trim(), () => null);
-  const gate = restartGate({ request, agents, works: store.state.work, supervisors, gitClean, nowMs: Date.now(), head });
+  const gate = restartGate({ request, agents, works: store.state.work, supervisors, gitClean, nowMs: Date.now(), head, recycling });
   restartWaiting = gate.waiting;
   if (!gate.go) return;
   apply([{ kind: 'restart_start', payload: {} }], 'factory (restart)');

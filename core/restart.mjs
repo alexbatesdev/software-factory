@@ -26,8 +26,9 @@ export function foldRestart(state, { kind, payload }, observed) {
  * Whether the queued restart can run now, and if not, what it waits on. Quiet means: nothing uncommitted in the repo,
  * no agent working, and no stream holding a started job.
  * @param agents [{label, status}] every seat and worker herdr reports
+ * @param recycling {unitId: {step, failed?}} sandbox recycles under way
  */
-export function restartGate({ request, agents, works, supervisors, gitClean, nowMs, head }) {
+export function restartGate({ request, agents, works, supervisors, gitClean, nowMs, head, recycling = {} }) {
   if (!request) return { go: false, waiting: [] };
   // The checks failed on this commit; a new push is the only thing that can change that.
   if (request.failed && request.failed.head === head) return { go: false, waiting: [`a fix: the restart checks failed on ${head} (${request.failed.why})`] };
@@ -36,6 +37,8 @@ export function restartGate({ request, agents, works, supervisors, gitClean, now
     ...(gitClean ? [] : ['uncommitted changes in the factory repo']),
     ...agents.filter(a => a.status === 'working').map(a => `${a.label} is working`),
     ...supervisors.filter(s => streamBusy(works, s)).map(s => `${s} has a job running`),
+    // W-1492: a restart mid-recycle kills it between the new sandbox and its baseline, leaving the worker toolless.
+    ...Object.entries(recycling).filter(([, r]) => !r.failed).map(([unit, r]) => `${unit} is mid-recycle (${r.step})`),
   ];
   return { go: !waiting.length, waiting };
 }

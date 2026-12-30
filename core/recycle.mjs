@@ -41,7 +41,7 @@ export function planRecycles({ units, health = {}, works, threshold = 0.75, hard
     // With no agent in the pane at all, two readings as well: `factory.mjs up` may be between its quit and its relaunch (W-652).
     if (restartStale && h && h.agentSince === null && u.worker.status !== 'working' && (goneTwice.has(u.id) || (!streamBusy(works, to) && u.worker.running !== null))) { due.push({ unit: u.id, to, worker: u.worker, restart: true, dead: true }); continue; }
     // A session with no factory tools (W-804) can't report: start a fresh one at the next gap.
-    if (restartStale && toolless.has(u.id) && !streamBusy(works, to) && ['idle', 'done'].includes(u.worker.status)) { due.push({ unit: u.id, to, worker: u.worker, restart: true }); continue; }
+    if (restartStale && toolless.has(u.id) && !streamBusy(works, to) && ['idle', 'done'].includes(u.worker.status)) { due.push({ unit: u.id, to, worker: u.worker, restart: true, toolless: true }); continue; }
     // W-824: a job parked on a fresh session gets one now, not after a quiet spell its own parks and new dispatches keep resetting.
     const fresh = freshWaits(works, to);
     if (restartStale && fresh.length && sessions[u.id] && sessions[u.id] < Math.max(...fresh.map(f => f.at)) && !streamBusy(works, to) && ['idle', 'done'].includes(u.worker.status)) { due.push({ unit: u.id, to, worker: u.worker, restart: true, resume: fresh.map(f => f.job) }); continue; }
