@@ -770,7 +770,7 @@ export function applyEvent(work, e, ctx) {
       if (!e.assignmentId || !['implementation', 'fixes', 'review', 'discovery'].includes(e.kind)) fail('assign needs an assignment id and a kind (implementation, fixes, review, discovery).');
       if (!['queued', 'started', 'done'].includes(e.status)) fail('An assignment is recorded as queued, started or done.');
       if (!e.evidence) fail('assign needs evidence (the brief or dispatch message).');
-      if ((w.assignments || []).some(a => a.id === e.assignmentId)) fail(`${e.assignmentId} is already recorded on ${w.id}; report its stage with progress, or move it to another owner by assigning a new id with --supersedes ${e.assignmentId}.`);
+      if ((w.assignments || []).some(a => a.id === e.assignmentId)) fail(`${e.assignmentId} is already recorded on ${w.id}; report its stage with progress, or move it to another owner by assigning a new id with supersedes: "${e.assignmentId}".`);
       // Work Alex asked for (local-head or his dashboard) is his decision to pick the record back up (W-504).
       if (ctx.now >= ALEX_LIFTS_DEFERRAL_FROM && /^(local-head$|Alex\b)/.test(ctx.by || '')) for (const d of w.externalDeps.filter(d => /^alex$/i.test(d.deferred || ''))) {
         w.externalDeps = w.externalDeps.filter(x => x !== d);
@@ -786,10 +786,11 @@ export function applyEvent(work, e, ctx) {
       }
       // Reviews and work (implementation, fixes, discovery) are separate lanes, each with one current assignment.
       const live = liveAssignment(w, laneOf(e)), other = liveAssignment(w, laneOf(e) === 'review' ? 'work' : 'review');
-      const waits = e.afterAssignments || [];
-      if (other && laneOf(e) === 'work' && !e.parallel && !waits.includes(other.id)) fail(`${other.id} (${other.kind}) is running on ${w.id}; queue this with --after-assignment ${other.id}, or --parallel to run alongside it.`);
+      const waits = e.afterAssignments ?? [];
+      if (!Array.isArray(waits) || !waits.every(id => typeof id === 'string')) fail(`afterAssignments is a list of R-n ids, e.g. ["R3"], not ${JSON.stringify(waits)}.`);
+      if (other && laneOf(e) === 'work' && !e.parallel && !waits.includes(other.id)) fail(`${other.id} (${other.kind}) is running on ${w.id}; queue this with afterAssignments: ["${other.id}"], or parallel: true to run alongside it.`);
       for (const id of waits) if (!(w.assignments || []).some(x => x.id === id)) fail(`${id} isn't recorded on ${w.id}.`);
-      if (live && e.supersedes !== live.id) fail(`${live.id} is the current assignment on ${w.id}; to replace it, assign with --supersedes ${live.id} --expect-version ${live.version}.`);
+      if (live && e.supersedes !== live.id) fail(`${live.id} is the current assignment on ${w.id}; to replace it, assign with supersedes: "${live.id}" and expectedVersion: ${live.version}.`);
       if (live && Number(e.expectedVersion) !== live.version) fail(`${live.id} is at version ${live.version}, not ${e.expectedVersion}; re-read it before replacing it.`);
       if (live) { live.history.push({ status: live.status, at: ctx.now, by: ctx.by, note: `superseded by ${e.assignmentId}` }); live.status = 'superseded'; }
       if (e.dependsOn?.length) w.deps = [...new Set([...(w.deps || []), ...e.dependsOn])];

@@ -532,7 +532,8 @@ test('a review request is refreshed at the current head once, keeping the old on
 test('a running review and a queued fix round coexist; the fix waits for the review unless marked parallel', () => {
   const w = run(inReview(), { type: 'assign', assignmentId: 'R3', kind: 'review', owner: 'pr-8363-trusted-review', status: 'started', evidence: 'x' });
   const fx = { type: 'assign', assignmentId: 'R4', kind: 'fixes', owner: 'sup: s', status: 'queued', evidence: 'blocker' };
-  assert.throws(() => applyEvent(w, fx, ctx()), /--after-assignment R3|--parallel/);
+  assert.throws(() => applyEvent(w, fx, ctx()), /afterAssignments: \["R3"\], or parallel: true/);
+  assert.throws(() => applyEvent(w, { ...fx, afterAssignments: '["R3"]' }, ctx()), /afterAssignments is a list of R-n ids/, 'a list sent as text is refused, not read letter by letter (W-1484)');
   const q = run(w, { ...fx, afterAssignments: ['R3'] });
   assert.deepEqual(q.assignments.map(a => [a.id, a.status]), [['R3', 'started'], ['R4', 'queued']], 'the review is not superseded');
   const start = { type: 'progress', assignmentId: 'R4', expectedVersion: 1, stage: 'started' };

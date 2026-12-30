@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createMcp, readTool } from '../mcp/server.mjs';
+import { createMcp, readTool, toolsFor } from '../mcp/server.mjs';
 
 const config = { roles: { 'local-head': 'local-head', 'questions router': 'questions-router' }, routing: { supervisors: { 'sup: s1': {} } } };
 const rpc = (method, params) => ({ jsonrpc: '2.0', id: 1, method, params });
@@ -86,4 +86,12 @@ test('a seat reads through the API, which knows the dispatch plan', async () => 
   const out = JSON.parse((await mcp(rpc('tools/call', { name: 'read', arguments: { work: 'W-1' } }))).result.content[0].text);
   assert.deepEqual(calls, [['read', { work: 'W-1' }]]);
   assert.equal(out.queueWait, 'held');
+});
+
+test("the assign tool takes the queueing options the assign event reads, a list as a list (W-1484)", () => {
+  const props = toolsFor('local-head').find(t => t.name === 'assign').inputSchema.properties;
+  assert.equal(props.afterAssignments.type, 'array');
+  assert.equal(props.parallel.type, 'boolean');
+  assert.equal(props.expectedVersion.type, 'number');
+  assert.ok(props.supersedes);
 });
