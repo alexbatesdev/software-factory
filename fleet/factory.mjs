@@ -153,7 +153,11 @@ const pause = ms => new Promise(r => setTimeout(r, ms));
 const home = p => String(p || '~/Code').replace(/^~/, os.homedir());
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 /** The pane's foreground command lines, joined. */
-export const argvOf = async (herdr, pane) => ((await herdr('pane', 'process-info', '--pane', pane).catch(() => null))?.process_info?.foreground_processes || []).map(x => (x.argv || []).join(' ')).join(' | ');
+export const processesOf = async (herdr, pane) => (await herdr('pane', 'process-info', '--pane', pane).catch(() => null))?.process_info?.foreground_processes || [];
+export const joinArgv = procs => procs.map(x => (x.argv || []).join(' ')).join(' | ');
+export const argvOf = async (herdr, pane) => joinArgv(await processesOf(herdr, pane));
+/** A Claude pane's session: --resume <id> on its argv, else Claude's own pid record, since a bare --resume picks from a list (W-1498). */
+export const claudeSession = (procs, sessionOfPid) => resumedSession(joinArgv(procs)) || procs.filter(p => p.argv?.[0] === 'claude').map(p => sessionOfPid(p.pid)).find(Boolean) || null;
 
 /** The arguments a seat's agent starts with (pure). */
 export function seatArgs(seat, pane) {

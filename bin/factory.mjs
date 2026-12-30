@@ -11,7 +11,7 @@ import path from 'node:path';
 import readline from 'node:readline/promises';
 import { herdrRaw as herdr } from '../fleet/herdr.mjs';
 import { toolsDrift } from '../fleet/stream-tools.mjs';
-import { seatsOf, planFactory, planStop, slotFor, startSeat, stopSeat, argvOf as argvIn, resumedSession, agentSettingIn, atShellArgv } from '../fleet/factory.mjs';
+import { seatsOf, planFactory, planStop, slotFor, startSeat, stopSeat, argvOf as argvIn, processesOf, joinArgv, claudeSession, agentSettingIn, atShellArgv } from '../fleet/factory.mjs';
 import { bridgeLine, adoptSandbox, sandboxOf, restoreBaseline, settleReconnected, warm } from '../hosts/sbx.mjs';
 import { openStore, replayCheck } from '../core/store.mjs';
 import { syncStandards } from '../hosts/standards.mjs';
@@ -30,8 +30,9 @@ const serverLabel = seats.find(s => s.expect === 'live.mjs')?.label;
 
 const argvOf = pane => argvIn(herdr, pane);
 const PROJECTS = path.join(os.homedir(), '.claude/projects');
-const agentSettingOf = argv => {
-  const id = resumedSession(argv);
+const pidSession = pid => { try { return JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude/sessions', `${pid}.json`), 'utf8')).sessionId; } catch { return null; } };
+const agentSettingOf = procs => {
+  const id = claudeSession(procs, pidSession);
   if (!id) return null;
   const dir = (() => { try { return fs.readdirSync(PROJECTS); } catch { return []; } })().find(d => fs.existsSync(path.join(PROJECTS, d, `${id}.jsonl`)));
   return dir ? agentSettingIn(fs.readFileSync(path.join(PROJECTS, dir, `${id}.jsonl`), 'utf8')) : null;
@@ -43,9 +44,9 @@ async function observe() {
   const out = await Promise.all(panes.map(async p => {
     return { pane: p.pane_id, label: p.label || '', agentName: ag.get(p.pane_id)?.name, status: ag.get(p.pane_id)?.agent_status, focused: p.focused,
       workspaceId: p.workspace_id, tabId: p.tab_id, workspace: ws.get(p.workspace_id)?.label || '', tab: tb.get(p.tab_id)?.label || '',
-      argv: await argvOf(p.pane_id) };
+      procs: await processesOf(herdr, p.pane_id) };
   }));
-  for (const p of out) p.agentSetting = agentSettingOf(p.argv);
+  for (const p of out) { p.argv = joinArgv(p.procs); p.agentSetting = agentSettingOf(p.procs); delete p.procs; }
   return { panes: out, tabs, workspaces };
 }
 

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { seatsOf, planFactory, planStop, slotFor, planSeatRestarts, resumedSession, agentSettingIn } from '../fleet/factory.mjs';
+import { seatsOf, planFactory, planStop, slotFor, planSeatRestarts, resumedSession, agentSettingIn, claudeSession } from '../fleet/factory.mjs';
 
 const config = {
   routing: { supervisors: { 'sup: s1': { workspace: 'Stream 1', worker: 'sbx: s1' } } },
@@ -290,6 +290,11 @@ test('a resumed Claude seat whose session recorded its role is running in role; 
   const id = 'bf4f7134-e093-4b28-a3e0-215051502771', argv = `claude --resume ${id}`;
   assert.equal(resumedSession(argv), id);
   assert.equal(resumedSession('claude --agent local-head'), null);
+  // W-1498: a bare --resume (picked from Claude's list) names no session; Claude's own pid record does.
+  const picked = [{ argv: ['node', 'bin/mcp.mjs'], pid: 1 }, { argv: ['claude', '--resume'], pid: 98488 }];
+  assert.equal(claudeSession(picked, pid => pid === 98488 ? id : null), id);
+  assert.equal(claudeSession([{ argv: ['claude', '--resume', id], pid: 5 }], () => 'other'), id, 'an id on the argv wins');
+  assert.equal(claudeSession(picked, () => null), null, 'no record, no session');
   assert.equal(agentSettingIn('{"type":"agent-setting","agentSetting":"stream-supervisor"}\n{"type":"agent-setting","agentSetting":"local-head"}'), 'local-head', 'the last one recorded wins');
   const head = setting => actionsOf(planFactory(seatsOf(config), [pane('local-head', 'Main', 'Local head', argv, { agentSetting: setting })]))['local-head'];
   assert.equal(head('local-head'), 'none');
