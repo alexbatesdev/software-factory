@@ -95,3 +95,10 @@ test("the assign tool takes the queueing options the assign event reads, a list 
   assert.equal(props.expectedVersion.type, 'number');
   assert.ok(props.supersedes);
 });
+
+test("a session with no seat gets tools/list's reason as an error, not a result without a tools list (12-30: local-head's pane lost its label)", async () => {
+  const mcp = createMcp({ config, seatOf: async () => { throw new Error('Pane w1:p2 has no label.'); }, api: fake() });
+  const r = await mcp(rpc('tools/list'));
+  assert.equal(r.result, undefined);
+  assert.match(r.error.message, /has no label/);
+});

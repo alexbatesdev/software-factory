@@ -129,7 +129,7 @@ export function createMcp({ config, seatOf, api, toolsWaitMs = 5000 }) {
         case 'tools/call': return reply(await call(msg.params?.name, msg.params?.arguments));
         default: return { jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `Unknown method ${msg.method}` } };
       }
-    } catch (e) { return reply(text(e.message, true)); }
+    } catch (e) { return msg.method === 'tools/call' ? reply(text(e.message, true)) : { jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: e.message } }; }
   }
   // Only the server's table counts: a server blip must not announce this process's older table.
   handle.changed = async () => {

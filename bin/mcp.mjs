@@ -16,7 +16,7 @@ const seatOf = async () => {
   const pane = process.env.HERDR_PANE_ID;
   if (!pane) throw new Error('Not in a herdr pane (no HERDR_PANE_ID), so this session has no factory seat.');
   const { panes } = await herdrRaw('pane', 'list');
-  return panes.find(p => p.pane_id === pane)?.label || (() => { throw new Error(`Pane ${pane} has no label.`); })();
+  return panes.find(p => p.pane_id === pane)?.label || (() => { throw new Error(`Pane ${pane} has no label, so this session has no factory seat. Label it with its seat: herdr pane rename ${pane} <seat>.`); })();
 };
 const api = {
   get: async (path, seat) => (await boardFetch(BASE + path, { headers: { 'x-seat': seat } })).json(),
