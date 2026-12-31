@@ -210,6 +210,9 @@ test('a job blocked on a wait nothing in the factory clears reaches the lead aft
   assert.match(audit(rec('the designer to reply'))[0].next, /re-block it on what clears it \(a DQ, a W-n or a PR\), resume it, or cancel it/);
   for (const watched of ['DQ-9', 'W-652', '#9318', 'its stream recycle', 'a vendor safety stop'])
     assert.deepEqual(audit(rec(watched)), [], `${watched} is cleared by the factory, so it is not stuck`);
+  const onAlex = rec('Alex to rerun CircleCI at d05ae92 for F29');
+  onAlex.assignments[0].waitingActor = 'alex';
+  assert.deepEqual(audit(onAlex), [], 'a wait parked on Alex is on his list, so the lead has nothing to chase (W-1546)');
 });
 
 test('a conflict open past two hours with no round running reaches the lead, once per finding (W-1300: #9485 on W-1003)', () => {
