@@ -16,7 +16,7 @@ import { randomBytes } from 'node:crypto';
 import { projectPrs, projectTasks, headCommands, ancestryWanted, healthCommands, trackedRedOnMain, checksToCompare, recordPrKey, taskIdOf, projectCommands, auditMissed } from '../core/observe.mjs';
 import { sourceCommands, sourceIndex } from '../core/correlate.mjs';
 import { parseAcs } from '../core/derive.mjs';
-import { inboxCommands, expiredMessages, restartCommands } from '../core/inbox.mjs';
+import { inboxCommands, expiredMessages, restartCommands, TUNED_RULE } from '../core/inbox.mjs';
 import { wakePlan, waitsForInput } from '../core/wake.mjs';
 import { loadNotifierCache, saveNotifierCache } from '../core/notifier-cache.mjs';
 import { serverBehindNote, routeOf, openRounds, queuedForStream, notifiedReviewHeads } from '../core/notifier.mjs';
@@ -1056,7 +1056,7 @@ async function seatRestartTick() {
     log(`seat restart ${seat.label} (${why}): ${started ? 'fresh session, verified up' : stopped ? 'at its shell, NOT STARTED: started again in 30 min, or run factory.mjs up' : 'did not exit; left running; retried in 30 min'}`);
     // W-791: a fresh supervisor forgets what its last session acked; tell it what's still its to start.
     const open = started && supervisors.includes(seat.label) ? openRounds(store.state.work, seat.label) : [];
-    if (open.length) apply([{ kind: 'message', payload: { to: seat.label, about: { freshRounds: `${seat.label}/${now()}` }, text: `[software factory] You restarted fresh (${why}). These rounds on your stream wait on you: ${open.join("; ")}. Read each record, ack what is unacked, resume a round already started from its handoff, and start the rest in queue order. Before briefing a Codex review, verify the worker model and effort. If they do not match, wait for the factory retune.` } }], 'factory');
+    if (open.length) apply([{ kind: 'message', payload: { to: seat.label, about: { freshRounds: `${seat.label}/${now()}` }, text: `[software factory] You restarted fresh (${why}). These rounds on your stream wait on you: ${open.join("; ")}. Read each record, ack what is unacked, resume a round already started from its handoff, and start the rest in queue order. ${TUNED_RULE}` } }], 'factory');
   }
 }
 
