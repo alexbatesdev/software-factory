@@ -69,7 +69,7 @@ function nextScan(scouts, sc, now, occupied) {
     const history = scouts.filter(w => w.source?.scan?.project === project && w.source.scan.pass === pass && w.assignments?.length)
       .sort((a, b) => finishedAt(b).localeCompare(finishedAt(a)) || Number(b.id.slice(2)) - Number(a.id.slice(2)));
     const last = history[0];
-    const covered = history.find(w => w.phase === 'done' && /^Coverage: complete\s*(?:\n|$)/i.test(w.completion?.evidence || ''));
+    const covered = history.find(w => w.phase === 'done' && /^Coverage: complete[.;]?(?:\s|$)/i.test(w.completion?.evidence || ''));
     if (last?.source.scan.end >= end) continue;
     // W-1407: a window still incomplete after maxRetries reruns has a gap a rerun can't close; its end becomes the watermark.
     const same = w => w.source.scan.start === last.source.scan.start && w.source.scan.end === last.source.scan.end;

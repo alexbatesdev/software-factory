@@ -250,6 +250,16 @@ test('W-908: distinct priority searches precede general errors, and only fully c
   assert.deepEqual([afterRetry.previous, afterRetry.start], ['W-5', NOW]);
 });
 
+test('a window reported "Coverage: complete." on one line counts as covered and is never searched again (W-1587: W-1565, W-1586)', () => {
+  const single = { ...scfg, scout: { ...SC, projects: ['app-eu'], enterprise: { projects: [] } } };
+  const scan = { project: 'app-eu', pass: 'other', start: '2026-11-09T03:00:00.000Z', end: NOW };
+  const history = [scout('W-1', { source: { scan }, completion: { at: NOW, kind: 'no-change', evidence: 'Coverage: complete. app-eu, 0 proposals filed, 2 skipped' } })];
+  const next = scoutPlan(history, [], single, '2026-11-09T18:30:00.000Z').create.source.scan;
+  assert.deepEqual([next.start, next.previous], [NOW, 'W-1'], 'the next window starts where the covered one ended');
+  history[0].completion.evidence = 'Coverage: completely unclear';
+  assert.equal(scoutPlan(history, [], single, '2026-11-09T18:30:00.000Z').create.source.scan.start, scan.start, 'anything else is still a retry');
+});
+
 test('W-908: an older ready scout yields to queued delivery even at equal priority; a draining stream cannot scout', () => {
   const works = [w('W-1', { kind: 'scout', priority: 4 }), w('W-2', { priority: 4, phase: 'queued' })];
   const planned = plan(works);
