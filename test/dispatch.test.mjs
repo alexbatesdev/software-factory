@@ -886,9 +886,18 @@ test('a ready record with no owner is any stream\'s: the factory queues it on a 
 
 test('the scout brief names a bin/obs issues window bin/obs accepts: --from/--to in whole UTC seconds, never --since over 7d (W-1434: W-1433)', () => {
   const brief = scoutBrief({ projects: ['built'], maxProposals: 3 }, [], ['W-5 (BUILT-1)'], { project: 'built', pass: 'other', start: '2026-12-18T09:00:00.000Z', end: '2026-12-29T05:00:00.000Z' });
-  assert.match(brief, /`bin\/obs issues --from 2026-12-18T09:00:00Z --to 2026-12-29T05:00:00Z`/);
+  assert.match(brief, /`bin\/obs issues --from 2026-12-18T09:00:00Z --to 2026-12-29T05:00:00Z /);
   for (const [, n, unit] of brief.matchAll(/--since (\d+)([dw])/g)) assert.ok(n * (unit === 'w' ? 7 : 1) <= 7, `--since ${n}${unit} is refused by bin/obs`);
   for (const [, t] of brief.matchAll(/--(?:from|to) (\d[^`\s]*)/g)) assert.match(t, /^[0-9T:Z-]+$/, 'bin/obs to_epoch takes digits, T, colons, Z and dashes only');
+});
+
+test("every scout search command reads production issues only, EU on eu-prod (W-1620: W-1618 counted 3 issues across environments, 2 in production)", () => {
+  const sc = { projects: ['built', 'built-rails-eu'], maxProposals: 3 };
+  const scan = project => scoutBrief(sc, [], [], { project, pass: 'other', start: '2026-12-31T00:00:00.000Z', end: '2026-12-31T06:00:00.000Z' });
+  for (const brief of [scan('built'), scan('built-rails-eu'), scoutBrief(sc, [])])
+    for (const [cmd] of brief.matchAll(/`bin\/obs issues[^`]*`/g)) assert.match(cmd, /--query 'environment:production'/, cmd);
+  assert.match(scan('built-rails-eu'), /`bin\/obs issues -e eu-prod --from/);
+  assert.doesNotMatch(scan('built'), /-e eu-prod --from/);
 });
 
 test("an untiered project's scout pass never asks for an Enterprise split its events can't carry, so a missing tier isn't incomplete coverage (W-1470: W-1463, W-1469)", () => {
