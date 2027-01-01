@@ -26,7 +26,7 @@ const BUILD = {
   assign: ({ work, branch, ...a }) => { need({ work, ...a }, 'work', 'assignmentId', 'kind', 'status'); return [...branchLink(work, branch), ev(work, { ...a, type: 'assign' })]; },
   progress: a => {
     need(a, 'work'); if (a.discovery) need(a, 'text');
-    if (a.discovery && typeof a.discovery !== 'string') fail('discovery is the new record\'s title, one line of text (not a flag); text is its objective.');
+    if (a.discovery && (typeof a.discovery !== 'string' || /^\s*(true|false|yes|no)\s*$/i.test(a.discovery))) fail('discovery is the new record\'s title, one line of text (not a flag); text is its objective.');
     // A wait on prose states whose action it is; a typed reference (question, record, PR) already says (W-317).
     // A Teamwork task proposal is a receipt for the work, not permission to do it (Alex, 11-11): nothing waits on one.
     if (/\bNT-\d+\b/.test(String(a.waitingOn || ''))) fail(`A task proposal (${String(a.waitingOn).match(/NT-\d+/)[0]}) is a receipt for the work, not a blocker: keep working and don't wait on it.`);
