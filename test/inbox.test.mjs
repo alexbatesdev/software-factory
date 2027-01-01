@@ -605,3 +605,10 @@ test("a worker pane whose every job is over tells its supervisor once to close i
     assert.equal(told(pane()).length, 0, `not while a job is ${s}`);
   }
 });
+
+test('a request for a record with its own model or effort tells the supervisor the factory already tuned the worker (W-1602: stream-2 waited on "Opus/high" for W-1553)', () => {
+  const rec = x => ({ id: 'W-1', title: 'x', phase: 'queued', stream: S1, owner: S1, createdAt: '2027-01-01T00:00:00Z', requests: [{ id: 'R1', type: 'dispatch', ack: null }], ...x });
+  const text = r => inboxCommands({ work: { 'W-1': r }, questions: {}, messages: {}, notifications: {} }, { supervisors: [S1], seats: [] }, null).cmds[0].payload.text;
+  assert.match(text(rec({ model: 'opus', effort: 'high' })), /a Codex worker runs the effort and ignores the model\. Start the job on your worker as it is; never wait for a retune\./);
+  assert.doesNotMatch(text(rec({})), /retune/, 'a record on the stream defaults has nothing to say');
+});

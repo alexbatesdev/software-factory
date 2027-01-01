@@ -59,12 +59,14 @@ function dupeNote(w, works) {
 const DOUBT = /meant otherwise|means? otherwise|say so\b|I read it as|\bif \(?[a-z]\)? meant\b/i;
 const DOUBT_FROM = '2026-12-14T18:00:00Z';
 
+// W-1602: a Codex supervisor read "model: opus" as a worker it must wait for.
+const TUNED = " Its model and effort are the factory's: it tunes your worker before sending this, and a Codex worker runs the effort and ignores the model. Start the job on your worker as it is; never wait for a retune.";
 export function inboxCommands(state, cfg, fleet = null) {
   const told = toldKeys(state, cfg.v1Before), cmds = [];
   for (const e of eligibleRequests(state.work, cfg.cutoff, cfg.supervisors)) {
     // A round the dispatch plan holds in the factory queue (W-505) is told to a stream only once one is free for it.
     if (!e.to || told.has(`requests:${e.key}`) || cfg.heldRequests?.has(e.key)) continue;
-    cmds.push(msg(e.to, e.work, { requests: e.key }, `${e.key} ${e.type}${e.synthetic ? ' [SYNTHETIC]' : ''} ${quote(e.title)}: read the record and handle it per your role; ack the request when you have.${state.work[e.work]?.designCheck ? DESIGN_NOTE[e.type] || '' : ''}${e.type === 'dispatch' && supportOf(state, e.work) ? ` Support (W-797): ${HOTFIX_RULE}. Put that in the worker's brief.` : ''}${e.type === 'fixes' ? ' Same class (W-596): for each item the worker addresses, have it look through the PR for other problems of the same shape and fix them, or say why leaving them is the better call.' : ''}${cfg.hostHowTo?.[e.to] ? ` Host stream: spawn this job's worker per ${cfg.hostHowTo[e.to]}.` : ''}${cfg.projectNotes?.[e.work] ? ` ${cfg.projectNotes[e.work]}` : ''}`));
+    cmds.push(msg(e.to, e.work, { requests: e.key }, `${e.key} ${e.type}${e.synthetic ? ' [SYNTHETIC]' : ''} ${quote(e.title)}: read the record and handle it per your role; ack the request when you have.${state.work[e.work]?.model || state.work[e.work]?.effort ? TUNED : ''}${state.work[e.work]?.designCheck ? DESIGN_NOTE[e.type] || '' : ''}${e.type === 'dispatch' && supportOf(state, e.work) ? ` Support (W-797): ${HOTFIX_RULE}. Put that in the worker's brief.` : ''}${e.type === 'fixes' ? ' Same class (W-596): for each item the worker addresses, have it look through the PR for other problems of the same shape and fix them, or say why leaving them is the better call.' : ''}${cfg.hostHowTo?.[e.to] ? ` Host stream: spawn this job's worker per ${cfg.hostHowTo[e.to]}.` : ''}${cfg.projectNotes?.[e.work] ? ` ${cfg.projectNotes[e.work]}` : ''}`));
   }
   for (const [id, q] of Object.entries(state.questions)) {
     if (q.status !== 'answered' || !q.answer || q.answer.supersededBy || told.has(`answers:${id}`) || q.answer.sentTo || (cfg.answersSince && q.answer.at < cfg.answersSince)) continue;
